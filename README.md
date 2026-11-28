@@ -57,8 +57,11 @@ LoongArch64-NixOS/
 │   ├── 00-overview.md             # 完整使用说明（环境→网络→构建→安装→首次使用→排错）
 │   ├── 01-environment.md          # 目标机器探测结果、网络与代理配置、抹盘目标判定
 │   ├── 02-build.md                # 配方内容、Nix 安装、构建过程与实测输出
-│   └── 03-install.md              # 抹盘分区、nixos-install、首启验证与踩坑记录
+│   ├── 03-install.md              # 抹盘分区、nixos-install、首启验证与踩坑记录
+│   ├── 04-github.md               # GitHub 仓库地址与推送记录
+│   └── 05-acceptance.md           # 对照总卡要求的验收核对表
 └── nixos/                         # NixOS 配方（flake）
+    ├── README.md                  # 配方逐文件说明与可改项
     ├── flake.nix                  # 入口：nixpkgs 来源、整机配置、安装工具
     ├── flake.lock                 # 锁定 nixpkgs 精确提交，保证构建结果可复现
     ├── configuration.nix          # 主配置：拼装硬件配置与各功能模块
@@ -157,7 +160,7 @@ cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=
 | 用户名、SSH 公钥、首次密码 | `nixos/modules/users.nix` | `userName`、`adminKeys`、`initialHashedPassword`（`openssl passwd -6` 生成） |
 | 主机名 | `nixos/configuration.nix` | `networking.hostName` |
 | 磁盘设备路径、文件系统 | `nixos/hardware-configuration.nix` | 或用 `nixos-generate-config` 自动生成 |
-| ESP 大小 | 分区时决定 | 配方默认 `/boot` 在 ESP 上，且只保留 10 代系统（每代约 100 MB），建议 ESP ≥ 2 GiB |
+| ESP 大小 | 分区时决定 | 配方默认 `/boot` 在 ESP 上，只保留 10 代系统；实测每代约 49 MB（内核 22.7 + initrd 26.1），按 100 MB/代保守估算保留 10 代约 0.5–1 GB，建议 ESP ≥ 2 GiB |
 
 ## 参考
 

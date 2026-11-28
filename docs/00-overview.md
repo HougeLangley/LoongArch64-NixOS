@@ -202,9 +202,9 @@ mkdir -p /mnt/boot
 mount /dev/nvme0n1p1 /mnt/boot
 ```
 
-ESP 大小说明：配方设了 `boot.loader.systemd-boot.configurationLimit = 10`，每代系统在 ESP 上
-占约 100 MB（内核 + initrd）。1 GiB 的 ESP 会很快吃满，所以建议 **2 GiB**；如果坚持用原盘的 1 GiB ESP，
-请把 `configurationLimit` 调到 4–5。
+ESP 大小说明：配方设了 `boot.loader.systemd-boot.configurationLimit = 10`。实测每代在 ESP 上占约
+49 MB（内核 22.7 MB + initrd 26.1 MB）；按 100 MB/代保守估算，保留 10 代约 0.5–1 GB。所以建议 **2 GiB**；
+若坚持用 1 GiB 的 ESP，请把 `configurationLimit` 调到 4–5。
 
 ### 5.2 安装
 
