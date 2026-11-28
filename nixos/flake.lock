@@ -1,0 +1,27 @@
+{
+  "nodes": {
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1795821342,
+        "narHash": "sha256-6bDn7GATqDqHFHMMiv9WRcPOc3q0s2el/yER5z6M09Q=",
+        "owner": "loongson-community",
+        "repo": "nixpkgs",
+        "rev": "6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792",
+        "type": "github"
+      },
+      "original": {
+        "owner": "loongson-community",
+        "ref": "loong-master",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

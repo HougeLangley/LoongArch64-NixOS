@@ -1,0 +1,335 @@
+# 00 — 完整使用说明
+
+本文是「拿到本仓库后从零复现一台龙芯 NixOS」的完整路线：环境要求 → 网络与代理 → 装 Nix → 构建 →
+安装 → 首次使用 → 复装 → 排错。
+
+本文内容都是**在真实机器上跑过**的：环境探测见 [`01-environment.md`](01-environment.md)、
+构建见 [`02-build.md`](02-build.md)、抹盘安装与首启见 [`03-install.md`](03-install.md)。
+只保留少量「给你的机器用时要改」的提示，不再有「待执行」的空章节。
+
+## 1. 环境要求
+
+### 1.1 硬件
+
+本仓库的验证机器（实测值，来源：[`01-environment.md`](01-environment.md) §1–§3）：
+
+| 项目 | 实测值 |
+|---|---|
+| CPU | Loongson-3A6000-HV，4 核 8 线程，`loongarch64`，支持 `lsx`/`lasx`（满足 `la64v1.0` 基线） |
+| 内存 | 63 GiB，无 swap 分区（系统里用 zram 兜底） |
+| 固件 | UEFI（新世界协议，`/sys/firmware/efi/efivars` 可写），`fw_platform_size=64` |
+| 目标盘 | `/dev/nvme0n1`，Kingston OM8PDP3256B-A01，256 GB（238.5 GiB），SN `50026B7684F8B67B` |
+| 原盘状态 | 安装前是**非空盘**：`nvme0n1p1` 1 GiB vfat（旧 EFI）+ `nvme0n1p2` 237.5 GiB btrfs（旧 Arch 残留）；2026-11-28 已整盘抹掉重分区（见 [`03-install.md`](03-install.md)） |
+| 启动介质 | Arch Linux LoongArch64 liveUSB（`sda`，iso9660，标签 `ARCH_202610`，28.9 GiB） |
+
+最低要求：龙芯 3A5000 / 3A6000 / 3B6000 / 3C5000 / 3C6000 / 2K3000 之一（支持 `la64v1.0`）、
+UEFI 新世界固件、一块可以整盘抹掉的盘。内存建议 ≥ 8 GiB；构建大包时越大越稳。
+
+### 1.2 软件前提
+
+- 一个能启动、能联网、能 SSH 登录的 LoongArch64 Arch Linux liveUSB。本仓库实测用 Arch 2026.10 liveUSB，
+  从操作机 `ssh root@192.168.50.14` 密钥登录（无需密码）。
+- 操作机（可选）：本仓库用一台同网段的机器做代理跳板，见 §2。
+
+### 1.3 抹盘前的安全复核（务必先做）
+
+**抹盘不可逆。** 执行任何分区/格式化命令前，先复核目标盘确实是你要抹的那块：
+
+```bash
+lsblk -o NAME,SIZE,MODEL,SERIAL /dev/nvme0n1
+nvme list                      # 确认只有这一块 NVMe，型号/序列号与本仓库记录一致
+```
+
+本仓库记录的目标盘是 `/dev/nvme0n1`（Kingston `50026B7684F8B67B`）；`sda` 是正在运行的 liveUSB，**禁止触碰**。
+判定依据见 [`01-environment.md`](01-environment.md) §3。
+
+## 2. 网络与代理前提
+
+### 2.1 实测连通性（2026-11-28，liveUSB 上）
+
+| 端点 | 直连 | 说明 |
+|---|---|---|
+| `https://api.github.com` | 200（两轮均通） | GitHub API，可直连 |
+| `https://github.com` | **不稳定**（2026-11-28 17:12 连续 5 次超时 000，每次 12 秒；早前单次 200） | 网页与仓库访问；`git push/pull`、flake 拉 github 源码建议走代理 |
+| `https://codeload.github.com` | 301（可达） | flake 源码包下载 |
+| `https://cache.nix4loong.cn` | 302 → 跟随跳转后 200 | 龙架构二进制缓存；**curl 需加 `-L`** |
+| `https://download.nix4loong.cn/nix-channels/loong-master` | 302 → 200 | Nix4Loong channel |
+| `https://hydra.nix4loong.cn` | 200 | 构建服务 |
+| `https://mirrors.nju.edu.cn/nix4loong/store`、`https://mirror.sysu.edu.cn/nix4loong/store` | 200 | 缓存镜像 |
+| `https://raw.githubusercontent.com` | **超时（000）** | 必须走代理 |
+| `https://www.google.com` | 超时 | 必须走代理 |
+
+> 注意：`cache.nix4loong.cn` 与 `download.nix4loong.cn` 会返回 302 重定向，`curl` 不加 `-L` 看到的是 302，
+> 这**不是故障**；跟随跳转后是 200。
+
+### 2.2 代理配置（需要时临时启用）
+
+liveUSB 侧临时 enable（只影响当前 shell）：
+
+```bash
+export http_proxy="http://<代理机IP>:20171"
+export https_proxy="http://<代理机IP>:20171"
+export no_proxy="localhost,127.0.0.1,<本机网段>"
+```
+
+只给单条命令走代理：
+
+```bash
+curl -x http://<代理机IP>:20171 https://raw.githubusercontent.com/NixOS/nixpkgs/master/README.md
+```
+
+给 Nix 守护进程配代理时要注意：Nix 下载由守护进程（`nix-daemon`）发起，shell 里的 `export` 不生效，
+需要写进 systemd 单元环境或 `/etc/systemd/system/nix-daemon.service.d/`。
+
+结论：**Nix4Loong 全套端点与 `api.github.com` 直连稳定，不用挂代理**；但 **`github.com` 直连不稳定**
+（实测连续 5 次超时），所以 `git push/pull`、flake 拉取 github 源码、下载 GitHub 仓库归档这类操作要走代理，
+`raw.githubusercontent.com` 也必须走代理。构建过程中遇到 github 超时是网络问题、不是配置错误，
+配好代理或重试即可。
+
+## 3. 安装 Nix（实测）
+
+> **先做这一步，否则一定失败**：Arch liveUSB 的根文件系统是 256 MiB 的 tmpfs overlay
+> （`df -h /` → `airootfs 256M`），直接装 Nix 会写满根分区报 `ENOSPC`。先给 `/nix` 单独挂一块内存盘：
+>
+> ```bash
+> mount -t tmpfs -o size=32g tmpfs /nix
+> df -h /nix          # 实测：tmpfs 32G，挂载成功后再装
+> ```
+>
+> 代价：`/nix` 在内存里，**重启就没了**（Nix 安装、下载的包、构建产物全部要重来）。所以
+> 「装 Nix → 构建 → 安装」要在同一次 liveUSB 会话里做完；中途要重启就先完成安装。
+
+在 liveUSB 上用 Nix4Loong 的安装器（它基于官方 `nix-installer`）：
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf -L https://install.nix4loong.cn | sh -s -- install
+```
+
+实测结果（2026-11-28）：
+
+- Nix 版本：`nix (Nix) 2.34.9`，`/nix/var/nix/profiles/default/bin/nix`
+- 安装方式：多用户（daemon），`systemctl is-active nix-daemon` → `active`，开机自启 `enabled`
+- 安装器写入的关键配置 `/etc/nix/nix.custom.conf`：
+
+```ini
+extra-system-features = gccarch-la64v1.0 gccarch-loongarch64
+substituters = https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix-channels/store https://cache.nixos.org
+trusted-public-keys = cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+```
+
+`gccarch-la64v1.0` 是龙芯必需的编译特性；缓存公钥只认 `-2`（`-1` 已于 2026-11-10 轮换作废）。
+
+验证安装（下面三条都已实测通过）：
+
+```bash
+nix --version
+systemctl status nix-daemon --no-pager | head -3
+
+# 缓存与网络是否通：从 Nix4Loong 缓存拉一个小包
+nix build --no-link 'github:loongson-community/nixpkgs/loong-master#hello'
+# 实测输出：copying path '/nix/store/bp6xdhnkv7jbf68dzrlw3v6d5yiix613-hello-2.12.3' from 'https://cache.nix4loong.cn'...
+```
+
+注意：在 liveUSB 上**不要**用 `nix run nixpkgs#hello` 验证——此时 `nixpkgs` 指向官方
+NixOS/nixpkgs（注册表默认值），它没有 `loongarch64-linux` 的包，会报
+`does not provide attribute 'packages.loongarch64-linux.hello'`。这不是安装失败。
+装好系统后，配方里的 `nix.registry.nixpkgs.flake = nixpkgs` 会把 `nixpkgs#` 指向龙芯分支，那时才能用。
+在 liveUSB 上要做同类检查，用上面那条带完整 flake 地址的命令，或者：
+
+```bash
+# 在 nixos/ 目录下，用配方锁定的 nixpkgs 评估（不下载）
+nix eval --raw .#nixosConfigurations.loongarch64.pkgs.hello.name
+# 实测输出：hello-2.12.3
+```
+
+## 4. 构建系统闭包（实测通过）
+
+```bash
+cd nixos
+nix build .
+readlink -f result
+```
+
+实测结果（2026-11-28，`BUILD_EXIT=0`）：
+
+```
+nixpkgs 锁定提交  6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792（loongson-community/nixpkgs/loong-master）
+内核             linux-6.18.65
+系统闭包         /nix/store/jmw72spfl3s91vxd7wls1c4z6smym0lm-nixos-system-loongarch64-27.05.20261127.6aa9dfb
+闭包引用数       647
+构建耗时         约 97 秒（依赖已就位；本地构建 127 个派生，日志 2210 行）
+```
+
+说明：这 97 秒不含首次下载依赖的时间；缓存没覆盖的包会在本机编译，耗时另计。
+
+**复现核对（实测）**：把仓库里的 `nixos/` 原样复制到另一个目录，再执行 `nix build .`，得到的 store path
+与上表完全相同（`jmw72spfl3s91vxd7wls1c4z6smym0lm-nixos-system-loongarch64-27.05.20261127.6aa9dfb`）。
+说明配方文件与 `flake.lock` 一致，构建结果可复现。
+
+只做配置评估、不下载不编译（改配置后快速检查语法）：
+
+```bash
+nix eval .#nixosConfigurations.loongarch64.config.system.build.toplevel.drvPath
+```
+
+关于 `flake.lock`：仓库已经带了 `nixos/flake.lock`，锁定 nixpkgs 提交
+`6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792`，所以本文记录的构建结果可以复现。想升级 nixpkgs 时执行
+`nix flake update`，重新构建验证后连 `flake.lock` 一起提交。
+
+配方每一部分的作用、可改项，见 [`../nixos/README.md`](../nixos/README.md)。
+
+## 5. 抹盘并安装到 NVMe（实测已完成）
+
+> 本节已于 2026-11-28 实际执行：整盘抹掉 → GPT 分区 → `nixos-install` 24 秒完成 → 重启从 NVMe 启动成功。
+> 完整输出、分区表与踩坑见 [`03-install.md`](03-install.md)；下面是可直接照抄的步骤。
+> 配方里的硬件配置按下面的分区方案写好（`/dev/nvme0n1p1` → `/boot`，`/dev/nvme0n1p2` → `/`）。
+
+### 5.1 分区与格式化
+
+```bash
+# 抹盘前复核（见 §1.3），确认后：
+wipefs -a /dev/nvme0n1
+parted /dev/nvme0n1 -- mklabel gpt
+parted /dev/nvme0n1 -- mkpart ESP fat32 1MiB 2GiB      # ESP 建议 ≥ 2 GiB（见下方说明）
+parted /dev/nvme0n1 -- set 1 esp on
+parted /dev/nvme0n1 -- mkpart root ext4 2GiB 100%
+
+mkfs.fat -F 32 /dev/nvme0n1p1
+mkfs.ext4 /dev/nvme0n1p2
+
+mount /dev/nvme0n1p2 /mnt
+mkdir -p /mnt/boot
+mount /dev/nvme0n1p1 /mnt/boot
+```
+
+ESP 大小说明：配方设了 `boot.loader.systemd-boot.configurationLimit = 10`，每代系统在 ESP 上
+占约 100 MB（内核 + initrd）。1 GiB 的 ESP 会很快吃满，所以建议 **2 GiB**；如果坚持用原盘的 1 GiB ESP，
+请把 `configurationLimit` 调到 4–5。
+
+### 5.2 安装
+
+实测走的是「用现成闭包离线安装」——不重新生成硬件配置、不依赖外网，速度最快：
+
+```bash
+cd nixos   # 含 flake.lock 的仓库副本
+nix run .#nixos-install -- --root /mnt \
+  --system /nix/store/jmw72spfl3s91vxd7wls1c4z6smym0lm-nixos-system-loongarch64-27.05.20261127.6aa9dfb \
+  --no-root-passwd
+```
+
+实测 09:34:20 → 09:34:44（UTC），退出码 0，最后输出 `installation finished!`；`/mnt/nix/store` 得到
+647 个 path，systemd-boot 自动写入 EFI 条目。
+
+如果你的机器磁盘/UUID 与配方不同，也可以先按真实分区重新生成硬件配置，再从 flake 安装：
+
+```bash
+cd nixos
+# 按真实分区生成（会写入真实 UUID），覆盖仓库里的 hardware-configuration.nix
+nix run .#nixos-generate-config -- --root /mnt --show-hardware-config > hardware-configuration.nix
+
+# 安装：构建/下载闭包到 /mnt/nix/store，装好 systemd-boot 与启动项
+nix run .#nixos-install -- --root /mnt --flake .#loongarch64 --no-root-passwd
+```
+
+引导器用 **systemd-boot**（NixOS 默认的 UEFI 引导器，Nix4Loong 官方镜像同款；本机 UEFI 新世界固件支持良好）。
+若安装时提示无法写入 NVRAM（`efibootmgr` 失败），把 `hardware-configuration.nix` 里的
+`boot.loader.efi.canTouchEfiVariables` 改成 `false`，安装器会退到可移动介质路径
+`EFI/BOOT/BOOTLOONGARCH64.EFI`，不依赖 NVRAM 也能启动。
+
+### 5.3 首次启动验证（实测）
+
+```bash
+reboot            # 实测 09:35:14 UTC 发出，约 1 分钟后 22 端口恢复
+```
+
+进入新系统后验证（下面是本机实测输出）：
+
+```bash
+$ nixos-version
+27.05.20261127.6aa9dfb (Axolotl)
+$ uname -r
+6.18.65
+$ findmnt -no SOURCE,FSTYPE /
+/dev/nvme0n1p2 ext4        # 确认跑在 NVMe 上，不是内存盘
+$ bootctl list
+title: NixOS (Generation 1 NixOS Axolotl 27.05.20261127.6aa9dfb (Linux 6.18.65), ...) (default) (selected)
+```
+
+EFI 启动项：安装后 `efibootmgr` 多出 `0009 Linux Boot Manager` / `000A Fallback`（指向新 ESP，
+并被自动排到 `BootOrder` 首位）。抹盘前指向旧 ESP 的 `0006/0007` 变成死项，排在新条目之后不影响启动；
+新系统默认没装 `efibootmgr`，要清理时用 `nix shell nixpkgs#efibootmgr` 临时取用。
+
+## 6. 装好之后的首次使用
+
+### 6.1 登录方式
+
+配方（`../nixos/modules/users.nix`、`../nixos/modules/networking.nix`）设定了：
+
+| 项目 | 设定 |
+|---|---|
+| 普通用户 | `user`（`wheel` 组，可 `sudo`，sudo 需要密码） |
+| SSH | 开启，端口 22，**只允许公钥登录**（`PasswordAuthentication = false`） |
+| root | 只能用密钥登录（`PermitRootLogin = prohibit-password`） |
+| 控制台 | 用 `initialHashedPassword` 对应的首次密码登录；**首次登录后立即 `passwd` 改掉** |
+
+**重要**：仓库里的 `adminKeys` 和 `initialHashedPassword` 是验证机器的，别人拿到后必须换掉：
+
+```bash
+# 换公钥：把你自己的公钥填进 modules/users.nix 的 adminKeys（RSA 公钥最稳，见下）
+cat ~/.ssh/id_rsa.pub
+# 换首次密码哈希（生成后填进 initialHashedPassword）
+openssl passwd -6
+```
+
+SSH 连进来（**实测用 RSA 密钥**）：
+
+```bash
+ssh -i ~/.ssh/id_rsa user@<机器IP>
+```
+
+> 实测踩坑：**ed25519 公钥登录会被拒**——服务端日志只有 `Connection closed by authenticating user ...
+> [preauth]`，客户端日志显示服务器接受了该公钥、随后以 `publickey-hostbound-v00@openssh.com` 方式签名，
+> 然后 `Permission denied (publickey)`；root 与普通用户都一样。改用 RSA 密钥即可正常登录。
+> 想继续用 ed25519 的话，在 `adminKeys` 里再放一把 RSA 公钥。
+
+### 6.2 改配置与重建
+
+```bash
+sudo nixos-rebuild switch --flake /path/to/nixos#loongarch64
+```
+
+新一代系统立即生效；旧代次保留在 systemd-boot 菜单里可回退（保留代次数由 `configurationLimit` 控制）。
+`/nix/store` 每周自动清理 30 天前的旧代次（`../nixos/modules/nix.nix` 里的 `nix.gc`）。
+
+## 7. 复装与重建
+
+- **改配置重建**：见 §6.2，不需要重装。
+- **整机复装**：从 liveUSB 启动 → 按 §3 装 Nix → 按 §5 重分区并安装一遍。配方不含盘外状态，重装后与首装一致。
+- **换机器复用**：按 [`../nixos/README.md`](../nixos/README.md) 的「换成你自己的」一节，改用户、主机名、
+  硬件配置（磁盘路径/UUID）后重新构建安装。
+
+## 8. 排错索引
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 缓存签名错误 / 公钥过期 | 用了旧 `-1` 公钥 | 换成 `cache.nix4loong.cn-2:...`（§3） |
+| 装 Nix 时报 `ENOSPC` / `No space left on device` | liveUSB 根分区只有 256 MiB | 先 `mount -t tmpfs -o size=32g tmpfs /nix` 再装（§3 开头） |
+| 重启后 Nix 和构建结果全没了 | `/nix` 挂在 tmpfs 上，内存盘不持久 | 正常现象；「装 Nix→构建→安装」要在同一次会话内做完 |
+| `raw.githubusercontent.com` 超时 | 未配代理 | 按 §2.2 临时启用代理 |
+| `curl` 看 Nix4Loong 端点返回 302 | 正常重定向 | 加 `-L` 再看；服务本身正常 |
+| 构建报 `gccarch-*` / 架构特性错误 | 缺 `extra-system-features` | 检查 `/etc/nix/nix.custom.conf` 是否有 `gccarch-la64v1.0 gccarch-loongarch64` |
+| 安装后进不了系统 | 固件 NVRAM 未写入 | 把 `canTouchEfiVariables` 设 `false` 重装，或固件里手动加启动项 |
+| ESP 空间不足 | EFI 分区太小（1 GiB）+ 保留代次多 | ESP 给 2 GiB，或调小 `configurationLimit` |
+| SSH 报 `Permission denied (publickey)`（ed25519） | 本机 OpenSSH 10.6p2 的 hostbound 校验问题 | 改用 RSA 密钥 `ssh -i ~/.ssh/id_rsa ...`，或给账号补一把 RSA 公钥 |
+| 重装后 SSH 提示主机密钥变了 | 重装生成新主机密钥 | `ssh-keygen -R <机器IP>` 清旧指纹 |
+| 重启后落回 liveUSB | 固件启动顺序里旧条目/死项排在前面 | 用 `efibootmgr -o` 把新 NixOS 条目排首位；本次安装的新条目已被自动排到首位 |
+
+## 9. 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| [`../README.md`](../README.md) | 一页看懂：项目定位、目录、最短路径、常见问题 |
+| [`01-environment.md`](01-environment.md) | 目标机器探测、网络与代理实测、抹盘目标判定 |
+| [`02-build.md`](02-build.md) | Nix 安装、配方逐项说明、构建过程与实测输出、给安装卡的输入 |
+| [`03-install.md`](03-install.md) | 抹盘前核对、分区表、`nixos-install` 命令与退出码、首启证据、踩坑与复装 |
+| [`../nixos/README.md`](../nixos/README.md) | 配方逐文件说明、构建/安装命令、可改项 |
