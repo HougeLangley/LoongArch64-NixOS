@@ -50,6 +50,27 @@ PUSH_EXIT=0
 
 两次收尾提交的推送输出分别为 `d452bc0..03ab7db  main -> main` 与 `03ab7db..97adcee  main -> main`（PUSH_EXIT=0）。
 
+### 2026-11-29 桌面成果推送（#19）
+
+在收尾提交之后，把 caelestia 桌面相关成果一次性推送：
+
+| 项 | 值 |
+|---|---|
+| 提交 | `5fc2a67`（短号，完整见 `git log`），2026-11-29 01:15:42 +0800 |
+| 提交信息 | `docs: 补充 caelestia 桌面成果与配方（docs/06-09、真机截图、桌面模块）` |
+| 改动规模 | 34 个文件，+2458 / −130；仓库文件数 15 → 40 |
+| 新增文档 | `docs/06-caelestia-probe.md`、`docs/07-caelestia-build.md`、`docs/08-caelestia-deploy.md`、`docs/09-upstream-feedback.md`、`docs/images/`（3 张 2560×1440 真机截图） |
+| 配方变更 | `nixos/modules/kernel.nix`（7.3.6）、`nixos/modules/desktop/*`、`nixos/modules/services/v2raya.nix`、`nixos/modules/home.nix`、`nixos/packages/*`（vendor caelestia 三包 + v2raya 2.5.16）、`nixos/patches/utmp-raw-loongarch64.patch`、`nixos/dots/*`、`configuration.nix` / `flake.nix` / `flake.lock` / `hardware-configuration.nix` |
+| 文档更新 | `README.md` 新增「caelestia 桌面（已真实运行）」节与桌面 FAQ；`docs/00-overview.md` 新增 §8 桌面构建/部署/首次使用/排错；本文件补记本次推送 |
+| 推送输出 | `435e111..5fc2a67  main -> main`，PUSH_EXIT=0 |
+
+推送后验证（`git clone --depth 3` 独立拉取）：
+
+- 远端 `HEAD` = `5fc2a67`，文件数 40；`docs/` 含 00–09 与 `images/`（3 张 PNG）；
+- `README.md`、`docs/00-overview.md` 与本地工作区逐字节一致；
+- 全历史与工作区扫描 `ghp_[A-Za-z0-9]{36}`、`github_pat_`、明文口令：0 命中；
+- 仓库匿名访问 200（公开）。
+
 ## 3. 仓库目录清单（API 实测）
 
 `GET /repos/HougeLangley/LoongArch64-NixOS/git/trees/9ce018a...?recursive=1` 返回 13 个文件、3 个目录节点（目录节点不计入文件数）：
