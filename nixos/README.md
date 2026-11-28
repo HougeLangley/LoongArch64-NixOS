@@ -23,6 +23,7 @@
 - **引导**：systemd-boot（NixOS 默认 UEFI 引导器，Nix4Loong 官方镜像同款）。
 - **内核**：nixpkgs 自带（≥ 6.16 才支持 LoongArch）。本机硬件全部是主线驱动。
 - **分区方案**：ESP（vfat，建议 ≥ 2 GiB）挂 `/boot`，根分区 ext4，不用磁盘 swap（用 zram）。
+  ESP 占用：实测每代内核 22.7 MB + initrd 26.1 MB ≈ 49 MB，按 100 MB/代保守估算，保留 10 代也只需约 0.5–1 GB。
 
 ## 构建系统闭包（在龙芯机器上）
 

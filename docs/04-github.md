@@ -41,6 +41,8 @@ PUSH_EXIT=0
 
 第二次提交（本文件 `docs/04-github.md` 入库）在首次推送之后完成，提交信息为「docs: 记录 GitHub 仓库与推送结果」。
 
+之后的「收尾提交」在第二次推送基础上追加，内容包括：本文件 §5 审计表述修正、`docs/05-acceptance.md`（验收核对表）入库、`nixos/README.md` 补 ESP 每代占用口径（白砚在 #10/#11 验收备忘中提出的三项）。
+
 ## 3. 仓库目录清单（API 实测）
 
 `GET /repos/HougeLangley/LoongArch64-NixOS/git/trees/9ce018a...?recursive=1` 返回 13 个文件、3 个目录节点（目录节点不计入文件数）：
@@ -83,9 +85,11 @@ $ curl -s https://api.github.com/repos/HougeLangley/LoongArch64-NixOS | grep -E 
 ## 5. token 与口令安全
 
 - token 仅用于建仓与推送，**未写入任何文件**：推送时通过一次性 URL 传入，`.git/config` 里的 remote 保留不带凭据的地址 `https://github.com/HougeLangley/LoongArch64-NixOS.git`。
-- `git log -p --all` 全历史 `grep -c 'ghp_'` = **0**。
-- 工作区（排除 `.git`）`grep -rl 'ghp_'` 命中文件数 = **0**。
-- `nixos/modules/users.nix` 中的 `initialHashedPassword` 是 SHA-512（`$6$`）哈希，属配方正常内容；初始明文密码从未写入仓库，设备上已于首启后修改（见 `docs/03-install.md` §6）。
+- 扫描按「完整 token 形态」做，避免把审计说明里的前缀字样误判成命中。正则：`ghp_[A-Za-z0-9]{36}` 或 `github_pat_[A-Za-z0-9_]{22,}`：
+  - `git log -p --all | grep -cE '<上述正则>'` = **0 行**（全历史无 token）；
+  - 工作区（排除 `.git`）`grep -rlE '<上述正则>'` 命中文件数 = **0**。
+- 说明：本文与 `docs/05-acceptance.md` 的审计段落里会出现 `ghp_` 字样，那只是描述扫描方法用的模式串，不是凭据；按完整形态扫描已排除。
+- `nixos/modules/users.nix` 中的 `initialHashedPassword` 是 SHA-512（`$6$`）哈希，属配方正常内容；初始明文密码从未写入仓库，设备上已于首启后修改（见 `docs/03-install.md` §6），并在 2026-11-28 因一次证据文本意外暴露而再次轮换（新值未写入任何文档）。
 - 文档与配方中出现的 `user` 是登录用户名，不是口令。
 
 ## 6. 后续更新方式
