@@ -1,0 +1,107 @@
+# 04 — GitHub 仓库与推送记录
+
+- 日期：2026-11-28
+- 执行：观澜（业务），关联任务 #11（死锁替身卡，替代原链 #5）
+- 仓库：<https://github.com/HougeLangley/LoongArch64-NixOS>
+
+## 1. 仓库信息
+
+| 项 | 值 |
+|---|---|
+| 仓库 URL | <https://github.com/HougeLangley/LoongArch64-NixOS> |
+| 可见性 | 公开（`private=false`，`visibility=public`） |
+| 默认分支 | `main` |
+| 创建时间 | 2026-11-28T09:40:31Z（北京时间 17:40:31） |
+| 创建方式 | GitHub API `POST /user/repos`，使用总卡 #1 中 Human 提供的 token |
+| 仓库描述 | 在龙芯（LoongArch64）机器上从零构建并安装 NixOS 的可复用配方与实测记录 |
+| 是否 auto_init | 否（仓库先建成空仓库，内容由首次推送带入） |
+
+## 2. 推送结果
+
+首次推送的提交与输出（摘录）：
+
+```
+$ git init -b main
+$ git add -A
+$ git commit -m "初始化仓库：LoongArch64 NixOS 配方、构建与安装实测记录、使用文档"
+[main 9ce018a] 初始化仓库：LoongArch64 NixOS 配方、构建与安装实测记录、使用文档
+ 13 files changed, 1807 insertions(+)
+
+$ git push https://x-access-token:***@github.com/HougeLangley/LoongArch64-NixOS.git main
+ * [new branch]      main -> main
+PUSH_EXIT=0
+```
+
+| 项 | 值 |
+|---|---|
+| 首次提交 | `9ce018a57b7ddc08744afb976b1f67c4d2bb2b2b`（短号 9ce018a） |
+| 提交时间 | 2026-11-28 17:41:32 +0800 |
+| 改动规模 | 13 个文件，+1807 行 |
+| 远端 main 头 | `GET /repos/HougeLangley/LoongArch64-NixOS/git/refs/heads/main` → sha `9ce018a57b7ddc08744afb976b1f67c4d2bb2b2b` |
+
+第二次提交（本文件 `docs/04-github.md` 入库）在首次推送之后完成，提交信息为「docs: 记录 GitHub 仓库与推送结果」。
+
+## 3. 仓库目录清单（API 实测）
+
+`GET /repos/HougeLangley/LoongArch64-NixOS/git/trees/9ce018a...?recursive=1` 返回 13 个文件、3 个目录节点（目录节点不计入文件数）：
+
+```
+README.md
+docs/00-overview.md
+docs/01-environment.md
+docs/02-build.md
+docs/03-install.md
+nixos/README.md
+nixos/configuration.nix
+nixos/flake.lock
+nixos/flake.nix
+nixos/hardware-configuration.nix
+nixos/modules/networking.nix
+nixos/modules/nix.nix
+nixos/modules/users.nix
+```
+
+目录节点：`docs/`、`nixos/`、`nixos/modules/`。
+
+与本地 `git ls-files`（13 个文件）逐一对上，无遗漏、无多余。
+
+## 4. 公开可访问验证
+
+不携带任何凭据（匿名）实测：
+
+```
+$ curl -s -o /dev/null -w "%{http_code}" https://github.com/HougeLangley/LoongArch64-NixOS
+200
+
+$ curl -s https://api.github.com/repos/HougeLangley/LoongArch64-NixOS | grep -E 'visibility|default_branch'
+"visibility": "public",
+"default_branch": "main",
+```
+
+直连与经 host 的 v2rayA 代理（`http://127.0.0.1:20171`）均为 200。
+
+## 5. token 与口令安全
+
+- token 仅用于建仓与推送，**未写入任何文件**：推送时通过一次性 URL 传入，`.git/config` 里的 remote 保留不带凭据的地址 `https://github.com/HougeLangley/LoongArch64-NixOS.git`。
+- `git log -p --all` 全历史 `grep -c 'ghp_'` = **0**。
+- 工作区（排除 `.git`）`grep -rl 'ghp_'` 命中文件数 = **0**。
+- `nixos/modules/users.nix` 中的 `initialHashedPassword` 是 SHA-512（`$6$`）哈希，属配方正常内容；初始明文密码从未写入仓库，设备上已于首启后修改（见 `docs/03-install.md` §6）。
+- 文档与配方中出现的 `user` 是登录用户名，不是口令。
+
+## 6. 后续更新方式
+
+- 仓库内容以本地工作区为准，本地目录 `/home/user/LoongArch64-NixOS` 就是仓库根目录。
+- 更新流程：改文件 → `git add` → `git commit -m "说明改了什么"` → `git push origin main`（推送凭据由 Human 保管，不写入仓库）。
+- 本仓库为公开仓库，任何人不需登录即可浏览与克隆。
+
+## 7. 复现（在新机器上重建本仓库）
+
+```bash
+git init -b main
+git add -A
+git commit -m "初始化仓库：LoongArch64 NixOS 配方、构建与安装实测记录、使用文档"
+git remote add origin https://github.com/<你的账号>/<仓库名>.git
+git push -u origin main
+```
+
+推送时按 GitHub 的提示输入 token 或使用 SSH 密钥；不要把 token 写进任何被提交的文件。
