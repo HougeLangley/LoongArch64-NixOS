@@ -41,7 +41,14 @@ PUSH_EXIT=0
 
 第二次提交（本文件 `docs/04-github.md` 入库）在首次推送之后完成，提交信息为「docs: 记录 GitHub 仓库与推送结果」。
 
-之后的「收尾提交」在第二次推送基础上追加，内容包括：本文件 §5 审计表述修正、`docs/05-acceptance.md`（验收核对表）入库、`nixos/README.md` 补 ESP 每代占用口径（白砚在 #10/#11 验收备忘中提出的三项）。
+之后的**收尾提交**在第二次推送基础上追加，共两批：
+
+| 批次 | 提交 | 内容 |
+|---|---|---|
+| 第一批 | `03ab7db`（03ab7db23a7a0709ea6dfbdf07c503d2021f6cb5） | 本文件 §5 敏感信息审计改用完整 token 形态并补口令轮换说明；`docs/05-acceptance.md` 验收核对表入库；`nixos/README.md` 补 ESP 每代占用口径（白砚 #10/#11 验收备忘 b/d） |
+| 第二批 | `97adcee`（97adcee…，见下） | `README.md` 目录树补 `docs/04-github.md`、`docs/05-acceptance.md`、`nixos/README.md` 三行；README 与 `docs/00-overview.md` 的 ESP 口径统一为「实测每代约 49 MB，按 100 MB 保守估算」（白砚 #10 验收备忘 a/b） |
+
+两次收尾提交的推送输出分别为 `d452bc0..03ab7db  main -> main` 与 `03ab7db..97adcee  main -> main`（PUSH_EXIT=0）。
 
 ## 3. 仓库目录清单（API 实测）
 
