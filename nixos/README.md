@@ -1,70 +1,80 @@
-# nixos/ — LoongArch64（龙芯）NixOS 基础系统配方
+# nixos/ — LoongArch64（龙芯）NixOS 配方：基础系统 + Caelestia 桌面 + v2rayA
 
 这是整套系统的「配方」：用 NixOS 官方的声明式写法描述一台龙芯机器应该长什么样，
-然后在龙芯机器上 `nix build` 一下就得到一个完整的系统闭包（可以装进硬盘启动）。
+`nix build` 一下就得到一个完整的系统闭包（可以装进硬盘启动）。在基础系统之上，这一版加了
+Caelestia 桌面（Hyprland + quickshell shell）、v2rayA、最新内核与工具链。
 
 ## 目录
 
-| 文件 | 作用 | 改它的时机 |
+| 文件 / 目录 | 作用 | 改它的时机 |
 |---|---|---|
-| `flake.nix` | 入口：声明 nixpkgs 来源、输出整机配置和安装工具 | 换 nixpkgs 分支 / 改机器名 |
-| `flake.lock` | 锁定 nixpkgs 精确提交（自动生成，务必一起提交） | `nix flake update` 时会变 |
-| `configuration.nix` | 主配置：拼装硬件配置 + 各模块；主机名、时区、基础软件 | 加软件、改主机名 |
-| `hardware-configuration.nix` | 磁盘分区、引导加载器、initrd 内核模块 | 换机器 / 改分区 |
+| `flake.nix` | 入口：nixpkgs（龙芯社区分支）+ home-manager 两个输入；输出整机配置、vendor 的三个 Caelestia 包、安装工具 | 换 nixpkgs / home-manager 版本 |
+| `flake.lock` | 锁定两个输入的精确提交（自动生成，务必一起提交） | `nix flake update` 时会变 |
+| `configuration.nix` | 主配置：拼装硬件配置 + 各模块；主机名、时区；可选的 `heavy-apps` 特化 | 加模块 |
+| `hardware-configuration.nix` | 磁盘分区、引导加载器、显卡（AMD RX 460 + 固件）、内核模块 | 换机器 / 改分区 |
 | `modules/nix.nix` | Nix 设置 + Nix4Loong 龙架构二进制缓存 | 基本不用动 |
-| `modules/networking.nix` | DHCP、防火墙、SSH | 改固定 IP / 开端口 |
-| `modules/users.nix` | 普通用户、SSH 公钥、首次密码 | **换成你自己的公钥和密码哈希** |
+| `modules/networking.nix` | DHCP、防火墙、SSH（仅密钥） | 改固定 IP / 开端口 |
+| `modules/users.nix` | 用户 `user` 与 root：SSH 公钥、密码**哈希**、所属组、fish | **换成你自己的公钥和密码哈希** |
+| `modules/kernel.nix` | 最新内核（`linuxPackages_latest`）+ 最新 gcc/clang/go/rustc 工具链 | 换内核 |
+| `modules/desktop/hyprland.nix` | Hyprland、greetd→cage→foot→tuigreet 登录链、门户、polkit、keyring、Thunar、Docker；内含 tuigreet 的龙芯补丁包装 | 改登录器 |
+| `modules/desktop/audio.nix` | PipeWire | — |
+| `modules/desktop/fonts.nix` | 中英文字体、Nerd Font、图标字体、fontconfig 默认 | 加字体 |
+| `modules/desktop/input.nix` | fcitx5 中文输入法 + 环境变量 | — |
+| `modules/desktop/apps.nix` | 应用清单（只含龙芯上实测能构建的；文件头列了排除项和原因） | 加应用 |
+| `modules/desktop/heavy-apps.nix` | 可选：thunderbird / krita / telegram-desktop（本地编译数小时）；不在默认配置，走单独输出 `loongarch64-heavy` / `heavy-apps` | 按需 |
+| `modules/services/v2raya.nix` | v2rayA：官方最新 release 的本地打包（经 `packages/v2raya` + overlay）+ NixOS 服务模块 | 升级 v2rayA 时改 `packages/v2raya` 的版本与哈希 |
+| `packages/v2raya/default.nix` | v2raya 2.5.16 + 自带 v2raya_core 2.5.16，从官方 v2rayA/v2rayA 源码构建（2.5.x 不再用外部核心） | 同上 |
+| `modules/home.nix` | home-manager 用户层：Caelestia shell、dots 安装与覆写、fcitx5 图标兜底 | 改用户级配置 |
+| `packages/` | 从上游 vendor 的 `caelestia-shell` / `caelestia-cli` / `m3shapes` 表达式与 home-manager 模块（文件头写了来源 rev 与改动） | 跟进上游版本 |
+| `patches/` | 龙芯移植补丁（目前：`utmp-raw` 加 loongarch64） | 上游合并后可删 |
+| `dots/` | Caelestia dots 的两个 Lua 覆写 + fcitx5 键盘图标 | 改 Hyprland 个人配置 |
 
 ## 技术路线（为什么这样选）
 
-- **nixpkgs 来源**：`github:loongson-community/nixpkgs` 的 `loong-master` 分支（龙芯社区 / Nix4Loong 项目维护）。
-  官方 NixOS/nixpkgs 对 `loongarch64-linux` 只是 Tier 3 平台，flakes 支持等关键改动尚未上游化。
-- **二进制缓存**：`cache.nix4loong.cn`（+ 南京大学镜像），公钥 `cache.nix4loong.cn-2`。官方 cache.nixos.org 没有龙架构的包。
-- **引导**：systemd-boot（NixOS 默认 UEFI 引导器，Nix4Loong 官方镜像同款）。
-- **内核**：nixpkgs 自带（≥ 6.16 才支持 LoongArch）。本机硬件全部是主线驱动。
-- **分区方案**：ESP（vfat，建议 ≥ 2 GiB）挂 `/boot`，根分区 ext4，不用磁盘 swap（用 zram）。
-  ESP 占用：实测每代内核 22.7 MB + initrd 26.1 MB ≈ 49 MB，按 100 MB/代保守估算，保留 10 代也只需约 0.5–1 GB。
+- **nixpkgs**：`github:loongson-community/nixpkgs` 的 `loong-master` 分支（龙芯社区 / Nix4Loong 项目），
+  官方 nixpkgs 对 `loongarch64-linux` 只是 Tier 3。锁定的提交见 `flake.lock`。
+- **二进制缓存**：`cache.nix4loong.cn`（+ 南京大学镜像），公钥 `cache.nix4loong.cn-2`。
+  构建/安装时建议 `--option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"`：
+  官方 cache.nixos.org 没有龙架构包，而且在某些网络下高并发会超时拖慢构建。
+- **Caelestia 三包走 vendor 而不是上游 flake**：上游 flake 用 `systems.flakeExposed` 决定输出平台，
+  在它自己锁定的官方 nixpkgs 下没有 loongarch64-linux；把表达式拿进来用本地 `pkgs.callPackage` 构建，
+  不受它的 nixpkgs 输入限制，也省掉 git.outfoxxed.me 等额外输入的拉取。改动点见各文件头。
+- **quickshell / hyprland 用 nixpkgs 自带包**（0.3.2 / 0.57.2，都命中龙芯缓存）。
+- **内核 7.3.6（`linuxPackages_latest`）**，工具链 gcc 16.2.0 / clang 21.1.8 / go 1.27.4 / rustc 1.99.1——都是 loong-master 现值。
+- **v2rayA**：`packages/v2raya` 从官方仓库 v2rayA/v2rayA 的最新 release（v2.5.16，2026-11-18）源码构建，同时产出主程序和 2.5.x 自带的
+  `v2raya_core`（基于 xray-core），overlay 让 `services.v2raya` 模块直接用它；nixpkgs 自带的 2.2.7.5 + 外部 v2ray 核心模型已被替换。
 
-## 构建系统闭包（在龙芯机器上）
-
-前提：机器上已装好 Nix（安装步骤见 `../docs/02-build.md`），能访问 `cache.nix4loong.cn` 和 GitHub（nixpkgs 来源）。
+## 构建（在龙芯机器上，长命令放 tmux）
 
 ```bash
 cd nixos
-nix build .          # 结果在 ./result -> /nix/store/<hash>-nixos-system-loongarch64-<版本>
-readlink -f result   # 这就是系统闭包的 store path
+tmux new -s build
+nix build . --out-link /root/result-desktop --print-build-logs \
+  --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"
+readlink -f /root/result-desktop      # 系统闭包的 store path
+nix flake check
 ```
 
-只检查配置能不能评估（不构建、不下载）：
+首次构建会在本地编译 Hyprland 栈、v2ray/v2raya、quickshell、Caelestia 三包等（3A6000 上实测约 2.5 小时含排障，
+纯编译约 1.5 小时）；之后再构建基本只做系统装配，几分钟。可选重件：`nix build .#heavy-apps`（数小时）。
+实测闭包（#21 后）：1794 个路径 / 19.9 GB，内核 7.3.6，v2raya 2.5.16；详见 `../docs/07-caelestia-build.md`。
+
+## 部署（已装好 NixOS 的机器上）
 
 ```bash
-nix eval .#nixosConfigurations.loongarch64.config.system.build.toplevel.drvPath
+# 先在 test 模式验证（立即生效但不设为默认启动项），确认能登录再固化
+sudo nixos-rebuild test --flake /root/nixos#loongarch64 \
+  --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"
+sudo nixos-rebuild switch --flake /root/nixos#loongarch64    # 固化为默认
+sudo nixos-rebuild switch --rollback                          # 回滚到上一代
 ```
 
-## 装到硬盘（安装阶段）
-
-目标盘分区、格式化并挂到 `/mnt`（ESP 挂 `/mnt/boot`）后：
-
-```bash
-# 按真实分区重新生成硬件配置（会写入 UUID），覆盖 hardware-configuration.nix 后再构建
-nix run .#nixos-generate-config -- --root /mnt --show-hardware-config > hardware-configuration.nix
-
-# 安装（会构建/下载闭包到 /mnt/nix/store 并装好引导器）
-nix run .#nixos-install -- --root /mnt --flake .#loongarch64 --no-root-passwd
-```
-
-完整安装记录见 `../docs/03-install.md`。
-
-## 装好以后怎么改系统
-
-```bash
-sudo nixos-rebuild switch --flake /path/to/nixos#loongarch64
-```
-
-改配置 → 执行上面命令 → 新一代系统立即生效；旧的代次保留在启动菜单里可以回退。
+全新安装（分区挂到 /mnt 后）：`nix run .#nixos-install -- --root /mnt --flake .#loongarch64 --no-root-passwd`。
+完整记录见 `../docs/02-build.md`（基础系统）、`../docs/03-install.md`（安装）、`../docs/07-caelestia-build.md`（桌面）。
 
 ## 换成你自己的
 
-1. `modules/users.nix`：改 `userName`、`adminKeys`（放你的公钥）、`initialHashedPassword`（`openssl passwd -6` 生成）。
-2. `configuration.nix`：改 `networking.hostName`。
-3. `hardware-configuration.nix`：按你的磁盘改设备路径/文件系统，或用上面 `nixos-generate-config` 自动生成。
+1. `modules/users.nix`：改 `userName`、`adminKeys`（你的公钥）、`passwordHash`（`openssl passwd -6` 生成）。
+2. `dots/hypr-user.lua` / `hypr-vars.lua`：你的 Hyprland 个人配置（显示器、输入法、自启程序）。
+3. `modules/desktop/apps.nix`：加你需要的应用（注意文件头列出的龙芯不可用项）。
+4. `configuration.nix`：改 `networking.hostName`。

@@ -1,45 +1,47 @@
-# 用户：一个可登录的普通用户（有 sudo 权限）+ root 的 SSH 公钥
+# 用户：user（管理员）+ root
 #
-# 登录方式：SSH 用公钥（下面 adminKeys）；SSH 禁止密码登录（见 networking.nix），
-# 本机控制台则用首次密码登录。换人使用时，把 adminKeys 换成你自己的公钥
-# （cat ~/.ssh/id_ed25519.pub），首次密码哈希也换成自己的。
+# 密码：按 Human 指定值设置，只以 sha512-crypt 哈希进仓库（openssl passwd -6 生成），
+# 明文不出现在任何文件、文档或提交历史。用 hashedPassword（不是 initialHashedPassword）
+# 是为了在已建好的账号上也生效：每次系统激活都会把哈希写回，日常 passwd 改的密码会在
+# 下次 nixos-rebuild 时被覆盖——想改密码就改这里的哈希。
+#
+# SSH 策略（本卡决定）：root 与普通用户都只允许公钥登录，禁止密码登录（networking.nix）。
+# 公钥来自 host 机的 ~/.ssh/id_ed25519.pub 与 id_rsa.pub（公钥可公开）。
 {
-  lib,
+  pkgs,
   ...
 }:
 
 let
-  # 普通用户名（登录名）。想换名字改这里即可。
   userName = "user";
 
-  # 管理员的 SSH 公钥列表（公钥可以公开，写进仓库没有安全问题）。
-  # 来自 host 机的 ~/.ssh/*.pub：ed25519 为主，rsa 兼容旧客户端。
   adminKeys = [
     "ssh-ed25519 AAAA_PLACEHOLDER_FILL_IN_YOUR_OWN_PUBLIC_KEY user@host"
     "ssh-rsa AAAA_PLACEHOLDER_FILL_IN_YOUR_OWN_PUBLIC_KEY user@host"
   ];
+
+  # Human 指定的密码（明文由 Human 在总卡给出，不入库、不进文档）
+  passwordHash = "$6$vEUGdHj.cShl2iDP$Jgtx1UeY40uUm6J8xUlQQ9pDvH4AsAqSmbNCXLHta23zJ8LlrySrT2ei8BBlkodMPZazTw/.lfiJDNy67Rk0d1";
 in
 {
   users.users.${userName} = {
     isNormalUser = true;
     description = "管理员";
-    # wheel 组成员可以用 sudo（sudo 时要输密码）
-    extraGroups = [ "wheel" ];
+    # wheel: sudo；video/input: 桌面会话需要的设备权限；docker: 免 sudo 用 Docker
+    extraGroups = [
+      "wheel"
+      "video"
+      "input"
+      "docker"
+    ];
+    shell = pkgs.fish;
     openssh.authorizedKeys.keys = adminKeys;
-
-    # 首次创建用户时写入的密码（sha512-crypt 哈希，不是明文；NixOS 只在用户第一次创建时应用，
-    # 之后用 passwd 改即可，改这里不会覆盖已有密码）。
-    # 生成自己的哈希：openssl passwd -6
-    initialHashedPassword = "$6$VIgUFd3oHx94GDds$JXqnzFLZnzNhrkrUDxtTmpRKrQqPPgHzVoTAIC9Bel70Epiq3.VuuLGZj1.uRwp71WdQfPJQxziSxZXx9QBEU.";
+    hashedPassword = passwordHash;
   };
 
-  # root 也放同一组公钥，方便 ssh root@... 直接登录（仅密钥，禁止密码）。
-  # 不需要 root 直登的话，删掉这一行即可。
-  users.users.root.openssh.authorizedKeys.keys = adminKeys;
-
-  # 允许 passwd 等命令直接改密码（NixOS 默认 true）
-  users.mutableUsers = lib.mkDefault true;
-
-  # wheel 组 sudo 需要密码（NixOS 默认 true，写明以免误关）
-  security.sudo.wheelNeedsPassword = lib.mkDefault true;
+  # root 同一组公钥（仅密钥直登），密码同样按 Human 指定值（控制台用）
+  users.users.root = {
+    openssh.authorizedKeys.keys = adminKeys;
+    hashedPassword = passwordHash;
+  };
 }

@@ -308,7 +308,93 @@ sudo nixos-rebuild switch --flake /path/to/nixos#loongarch64
 - **换机器复用**：按 [`../nixos/README.md`](../nixos/README.md) 的「换成你自己的」一节，改用户、主机名、
   硬件配置（磁盘路径/UUID）后重新构建安装。
 
-## 8. 排错索引
+## 8. caelestia 桌面（构建与部署）
+
+本仓库在基础系统之上提供一套 caelestia 桌面（Hyprland + Caelestia Shell）。配方事实来自
+[`07-caelestia-build.md`](07-caelestia-build.md)，部署与验证来自 [`08-caelestia-deploy.md`](08-caelestia-deploy.md)；
+上游反馈见 [`09-upstream-feedback.md`](09-upstream-feedback.md)。
+
+### 8.1 配方结构（相对基础系统的增量）
+
+```
+nixos/
+├── modules/kernel.nix              # linuxPackages_latest 7.3.6 + gcc/clang/rustc 工具链
+├── modules/desktop/hyprland.nix    # Hyprland、greetd→cage→foot→tuigreet、门户、polkit、thunar、qt
+├── modules/desktop/audio.nix       # PipeWire + wireplumber + rtkit
+├── modules/desktop/fonts.nix       # CJK/emoji/Nerd Font/图标字体
+├── modules/desktop/input.nix       # fcitx5 + 中文输入 + 主题
+├── modules/desktop/apps.nix        # 实测可构建的应用清单
+├── modules/desktop/heavy-apps.nix  # 可选变体：thunderbird/krita/telegram（不在默认闭包）
+├── modules/services/v2raya.nix     # v2rayA 2.5.16（官方上游源码构建），放行 2017
+├── modules/home.nix                # home-manager：Caelestia、dots 覆写、hyprland-session.target
+├── packages/                       # vendor：caelestia-shell / cli / m3shapes + hm-module
+├── patches/utmp-raw-loongarch64.patch  # tuigreet 的 Rust 依赖补 loongarch64
+└── dots/                           # Hyprland 覆写（hypr-user.lua / hypr-vars.lua）与图标
+```
+
+上游 caelestia 三个 flake 不导出 loongarch64-linux（由 `systems.flakeExposed` 决定），所以走 vendor + 本地
+`callPackage` 路线；quickshell 0.3.2 在 nixpkgs 中已可用。
+
+### 8.2 构建
+
+```bash
+cd nixos
+nix build . --out-link result-desktop --max-jobs 3 --cores 3 --keep-going   --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"
+nix flake check --option substituters "…"
+```
+
+实测（2026-11-28 22:39）：构建成功，桌面闭包
+`/nix/store/q1hhg5l1qyfnnvgxrm5804kz8i58qcc2-nixos-system-loongarch64-27.05.20261127.6aa9dfb`
+（部署代；1794 path / 19.9 GB，内核 linux 7.3.6，v2raya 2.5.16）。首次构建在 3A6000 上要本地编译
+Hyprland/quickshell/ffmpeg/python3 等重件，约 3 小时（依赖多为缓存时更快）。
+
+### 8.3 部署（保证随时可登录）
+
+```bash
+# ① 记录回滚锚点
+nixos-rebuild list-generations | tail -3
+# ② 先 test：立即激活但不动默认启动项
+sudo nixos-rebuild test --flake /root/nixos#loongarch64 --option substituters "…"
+# ③ 验证 SSH 仍可登录、v2raya active、/proc/sys/vm/mmap_rnd_bits = 18
+# ④ 预检 greetd 配置（command 必须单行）
+cat /etc/greetd/config.toml
+# ⑤ 固化默认启动项后重启
+sudo nixos-rebuild boot --flake /root/nixos#loongarch64 --option substituters "…"
+systemctl reboot
+```
+
+回滚：`sudo nixos-rebuild switch --rollback`，或在 systemd-boot 菜单里选上一代（内核 6.18.65、无桌面）。
+
+### 8.4 首次进入桌面
+
+- 开机 → greetd/tuigreet 登录 → 会话选择 Hyprland（或 `start-hyprland`）→ Caelestia 桌面。
+- 输入法：首次用 `fcitx5-configtool` 添加拼音，之后 Ctrl+Space 切换。
+- 截屏/录屏：`grim` / `slurp` / `swappy` / gpu-screen-recorder；截图例见 [`images/desktop-03-lock.png`](images/desktop-03-lock.png)。
+- 配色初始化：首次登录后 `caelestia scheme set -n caelestia`（`~/.config/hypr` 由 home-manager 生成且只读时，
+  先 `chmod -R u+w ~/.config/hypr`，下次 rebuild 会恢复只读）。
+
+### 8.5 v2rayA
+
+`services.v2raya.enable = true`（v2raya 2.5.16 + 自带 v2raya_core，由本仓库 packages/v2raya 从官方源码构建）。
+浏览器打开 `http://<机器IP>:2017` 创建管理员、导入订阅；局域网共享在「设置 → 地址与端口」开启。
+注意：代理的端到端连通性取决于你自己的节点，属一次性人工配置。
+
+### 8.6 已知限制（如实记录）
+
+- QQ/微信/QQ音乐：龙芯无官方包；Chromium 系与 Electron 应用（obsidian、chrome、android-studio）不可构建；
+  LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam 同样不可用——原因见 `07` §4。
+- GTK 应用使用默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。
+- 未使用 NetworkManager（沿用 dhcpcd），Caelestia 的网络状态小组件不显示。
+- thunderbird/krita/telegram 在 `loongarch64-heavy` 变体里，本地编译数小时，不在默认闭包。
+- 部署后若需长期开机直进桌面，可把 greetd 的 autologin 配置从临时（`/run`）迁到持久配置（见 `08` §6/§7）。
+
+### 8.7 上游反馈
+
+已就 6 个上游提交 7 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
+loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的记录：见
+[`09-upstream-feedback.md`](09-upstream-feedback.md)。
+
+## 9. 排错索引
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
@@ -323,8 +409,15 @@ sudo nixos-rebuild switch --flake /path/to/nixos#loongarch64
 | SSH 报 `Permission denied (publickey)`（ed25519） | 本机 OpenSSH 10.6p2 的 hostbound 校验问题 | 改用 RSA 密钥 `ssh -i ~/.ssh/id_rsa ...`，或给账号补一把 RSA 公钥 |
 | 重装后 SSH 提示主机密钥变了 | 重装生成新主机密钥 | `ssh-keygen -R <机器IP>` 清旧指纹 |
 | 重启后落回 liveUSB | 固件启动顺序里旧条目/死项排在前面 | 用 `efibootmgr -o` 把新 NixOS 条目排首位；本次安装的新条目已被自动排到首位 |
+| `nixos-rebuild test` 退出码 4、报 sysctl 失败 | 新内核 `vm.mmap_rnd_bits` 上限是 18，nixpkgs 默认写 20 | 已在 `modules/kernel.nix` 设 `boot.kernel.sysctl."vm.mmap_rnd_bits" = 18`（`08` §3.1） |
+| tuigreet 编译报 `target platform is not supported` | `utmp-raw` 无 loongarch64 分支 | 配方已带 `patches/utmp-raw-loongarch64.patch`（`07` §5.1） |
+| 首次登录 Caelestia 读不到配置/桌面残缺 | dots 目录属主不是 1000:100 | `chown -R 1000:100 ~/.config/caelestia`（home-manager 正常会自动处理） |
+| 开机弹出「Failed to save config」 | `caelestia/shell.json` 被 home-manager 托管为只读 store 链接 | 本配方不托管 settings（留空），改 GUI 保存即可 |
+| `caelestia scheme set` 不生效或报 scheme.current 缺失 | `~/.config/hypr` 只读、CLI 需完整 PATH | `chmod -R u+w ~/.config/hypr` 后重跑；并把 `current.lua` 链接到 `default.lua`（`08` §3.5） |
+| 桌面里 `hyprctl dispatch exec` 报 Lua 语法错 | Hyprland 0.57 的 Lua 配置引擎差异 | 改用会话内环境直接拉起应用（`08` §3.2） |
+| 部署后出网异常/机器从外部不可达 | 待排查：r8169 与新内核、v2rayA TUN 规则、断电 | 现场先看 `ip a`、`ip r`、`dmesg` 里的 r8169 记录、`nft list ruleset`、`systemctl status dhcpcd` |
 
-## 9. 文档索引
+## 10. 文档索引
 
 | 文档 | 内容 |
 |---|---|
@@ -332,4 +425,8 @@ sudo nixos-rebuild switch --flake /path/to/nixos#loongarch64
 | [`01-environment.md`](01-environment.md) | 目标机器探测、网络与代理实测、抹盘目标判定 |
 | [`02-build.md`](02-build.md) | Nix 安装、配方逐项说明、构建过程与实测输出、给安装卡的输入 |
 | [`03-install.md`](03-install.md) | 抹盘前核对、分区表、`nixos-install` 命令与退出码、首启证据、踩坑与复装 |
+| [`06-caelestia-probe.md`](06-caelestia-probe.md) | 桌面可行性探测：组件清单、loong-master 包可用性、风险与移植路线 |
+| [`07-caelestia-build.md`](07-caelestia-build.md) | 桌面配方、vendor 三包、utmp-raw 补丁、构建记录、上游反馈素材 |
+| [`08-caelestia-deploy.md`](08-caelestia-deploy.md) | 部署序列、进桌面取证、遇到的问题、回滚与已知限制 |
+| [`09-upstream-feedback.md`](09-upstream-feedback.md) | 对 6 个上游的 7 条反馈（链接、复现、被拒记录） |
 | [`../nixos/README.md`](../nixos/README.md) | 配方逐文件说明、构建/安装命令、可改项 |

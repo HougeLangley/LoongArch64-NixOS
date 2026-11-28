@@ -4,7 +4,8 @@
 
 NixOS 官方目前**不支持** LoongArch 架构；nixpkgs 只把 `loongarch64-linux` 列为 Tier 3 平台，
 NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓库把这条「官方不管、社区能用」
-的路走通了：系统闭包构建成功、已抹盘装进 NVMe 并重启验证（见下），配方与每一步的实测记录都在 `docs/`。
+的路走通了：系统闭包构建成功、已抹盘装进 NVMe 并重启验证，并在其上部署了**可真实进入的 caelestia 桌面**
+（Hyprland + Caelestia Shell）。配方与每一步的实测记录都在 `docs/`。
 
 ## 现在能用到什么程度
 
@@ -14,6 +15,8 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | NixOS 配方 | ✅ 已完成 | `nixos/` |
 | 构建系统闭包 | ✅ 已通过 | `docs/02-build.md` |
 | 抹盘安装到 NVMe | ✅ 已完成并首启验证 | `docs/03-install.md` |
+| caelestia 桌面 | ✅ 已部署并验证真实进桌面 | `docs/07-caelestia-build.md`、`docs/08-caelestia-deploy.md` |
+| 上游反馈 | ✅ 7 条 issue / 6 个上游 | `docs/09-upstream-feedback.md` |
 | 推送 GitHub | ✅ 已完成 | https://github.com/HougeLangley/LoongArch64-NixOS |
 
 ### 先看结论：构建真的通过了
@@ -37,6 +40,30 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 `27.05.20261127.6aa9dfb (Axolotl)`、`uname -r` 输出 `6.18.65`、`findmnt /` 指向 `/dev/nvme0n1p2`，
 即系统真的从 NVMe 启动。
 
+## caelestia 桌面（已真实运行）
+
+在基础系统之上，本仓库还包含一套**可真实进入的 caelestia 桌面**（Hyprland + Caelestia Shell），
+已在龙芯 3A6000 + AMD RX 460 的机器上部署验证（真机 2560×1440）：
+
+![caelestia 锁屏（真机）](docs/images/desktop-03-lock.png)
+
+- **桌面**：Hyprland 0.57.2 + Caelestia Shell 1.0.0（quickshell 0.3.2）；登录链 greetd 0.10.3 → cage → foot → tuigreet。
+- **内核**：linux **7.3.6**（`linuxPackages_latest`，比基础系统的 6.18.65 新；旧代次保留在启动菜单，可回滚）。
+- **应用**：firefox、mpv、kate、gwenview、thunar 等实测启动（5 应用抽查见 `docs/08`；截图证据见该文）。
+- **v2rayA**：**2.5.16（官方上游最新版）**，由本仓库 `nixos/packages/v2raya` 从 [v2rayA/v2rayA](https://github.com/v2rayA/v2rayA) 源码构建，Web 界面 `http://<机器IP>:2017`。
+- **桌面闭包**：`/nix/store/q1hhg5l1qyfnnvgxrm5804kz8i58qcc2-nixos-system-loongarch64-27.05.20261127.6aa9dfb`（1794 path / 19.9 GB）。
+
+怎么复现：见 [docs/07-caelestia-build.md](docs/07-caelestia-build.md)（配方结构、vendor 三包、补丁、8 次构建失败与处理）、
+[docs/08-caelestia-deploy.md](docs/08-caelestia-deploy.md)（部署序列、进桌面取证、回滚与已知限制）。
+
+**明确缺口**（龙芯上确实做不了，不回避）：QQ / 微信 / QQ音乐（无预编译包）、Chromium 系与所有 Electron 应用
+（obsidian、android-studio、google-chrome）、LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam；
+GTK 应用回落到默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。逐项原因见 [docs/07 §4](docs/07-caelestia-build.md)。
+
+**向上游反馈**：已就 6 个上游提交 7 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
+loongson-community/nixpkgs），链接、复现方法与一条被归档仓库拒绝的记录见
+[docs/09-upstream-feedback.md](docs/09-upstream-feedback.md)。
+
 ## 适合谁
 
 - 手上有龙芯 3A5000 / 3A6000 / 3B6000 / 3C6000 / 2K3000 之一、UEFI 新世界固件的机器，想装 NixOS 的人；
@@ -59,17 +86,29 @@ LoongArch64-NixOS/
 │   ├── 02-build.md                # 配方内容、Nix 安装、构建过程与实测输出
 │   ├── 03-install.md              # 抹盘分区、nixos-install、首启验证与踩坑记录
 │   ├── 04-github.md               # GitHub 仓库地址与推送记录
-│   └── 05-acceptance.md           # 对照总卡要求的验收核对表
+│   ├── 05-acceptance.md           # 对照总卡要求的验收核对表
+│   ├── 06-caelestia-probe.md      # 桌面可行性探测（组件清单、包可用性）
+│   ├── 07-caelestia-build.md      # 桌面配方、构建记录与龙芯补丁
+│   ├── 08-caelestia-deploy.md     # 部署、进桌面验证、回滚与已知限制
+│   ├── 09-upstream-feedback.md    # 对 6 个上游的反馈记录
+│   └── images/                    # 真机截图（2560×1440）
 └── nixos/                         # NixOS 配方（flake）
     ├── README.md                  # 配方逐文件说明与可改项
     ├── flake.nix                  # 入口：nixpkgs 来源、整机配置、安装工具
     ├── flake.lock                 # 锁定 nixpkgs 精确提交，保证构建结果可复现
     ├── configuration.nix          # 主配置：拼装硬件配置与各功能模块
     ├── hardware-configuration.nix # 磁盘、引导（systemd-boot）、initrd 内核模块
-    └── modules/
-        ├── nix.nix                # Nix 设置 + Nix4Loong 二进制缓存
-        ├── networking.nix         # DHCP、防火墙、SSH（仅公钥登录）
-        └── users.nix              # 普通用户、SSH 公钥、首次密码
+    ├── modules/
+    │   ├── kernel.nix             # 内核 7.3.6 + gcc/clang/rustc 工具链
+    │   ├── desktop/               # hyprland/audio/fonts/input/apps/heavy-apps
+    │   ├── services/v2raya.nix    # v2rayA 2.5.16（官方源码构建）
+    │   ├── home.nix               # home-manager：Caelestia、dots 覆写、会话 target
+    │   ├── nix.nix                # Nix 设置 + Nix4Loong 二进制缓存
+    │   ├── networking.nix         # DHCP、防火墙、SSH（仅公钥登录）
+    │   └── users.nix              # 普通用户、SSH 公钥、首次密码
+    ├── packages/                  # vendor：caelestia-shell / cli / m3shapes
+    ├── patches/                   # utmp-raw 的 loongarch64 补丁（tuigreet 依赖）
+    └── dots/                      # Hyprland 覆写与图标
 ```
 
 ## 从零到装好的最短路径
@@ -106,10 +145,15 @@ systemd-boot 自动写入 EFI 条目）；配方里每一项设置的含义见 [
 ```bash
 reboot                     # 从 NVMe 启动，约 1 分钟
 ssh -i ~/.ssh/id_rsa user@<机器IP>    # 登录（注意见下方 ed25519 的坑）
-nixos-version && uname -r                      # 应输出 27.05.20261127.6aa9dfb / 6.18.65
+nixos-version && uname -r                      # 基础系统：27.05.20261127.6aa9dfb / 6.18.65
 ```
 
 `modules/users.nix` 里的公钥和密码**必须换成你自己的**，见下文「换成你自己的机器」。
+
+**6.（可选）装上 caelestia 桌面**：本仓库 `nixos/` 已包含桌面配方，构建桌面闭包 →
+`nixos-rebuild test` 验证 SSH 仍可登录 → `boot` 固化 → 重启进 tuigreet 登录桌面。
+完整命令、取证与回滚见 [`docs/07-caelestia-build.md`](docs/07-caelestia-build.md)、
+[`docs/08-caelestia-deploy.md`](docs/08-caelestia-deploy.md)；该代内核为 7.3.6。
 
 ## 常见问题
 
@@ -150,6 +194,16 @@ cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=
 `ssh -i ~/.ssh/id_rsa user@<机器IP>` 登录；要长期用 ed25519 的话，给账号再补一把 RSA 公钥即可。
 另外重装后主机密钥会变，从旧机器连过来要先 `ssh-keygen -R <机器IP>`。
 
+**Q：真的能进 caelestia 桌面吗？**
+能。实测在龙芯 3A6000 + AMD RX 460 上通过 greetd 登录、以 uwsm 启动 Hyprland 0.57.2 + Caelestia Shell，
+真实显示器 2560×1440 输出，firefox/mpv/kate/gwenview/thunar 均启动成功；证据（截图、hyprctl 输出、会话记录）
+见 `docs/08-caelestia-deploy.md`，配方见 `docs/07-caelestia-build.md`。
+
+**Q：为什么桌面里没有微信 / QQ / Chrome / LibreOffice？**
+这些在龙芯上没有可用的原生构建：QQ/微信是 x86 预编译二进制；Chromium 系及其上的 Electron 应用（obsidian、
+chrome 等）的构建系统只支持 x64/x86/arm/arm64；LibreOffice 依赖的 openjdk 没有 loongarch64 包。逐项原因与
+替代路线见 `docs/07` §4，未回避。
+
 **Q：装坏之后怎么重装？**
 重新用 liveUSB 启动，按「最短路径」第 4 步重跑一遍即可。本配方不依赖盘外状态，重装后系统与首次安装完全一致。
 
@@ -161,6 +215,8 @@ cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=
 | 主机名 | `nixos/configuration.nix` | `networking.hostName` |
 | 磁盘设备路径、文件系统 | `nixos/hardware-configuration.nix` | 或用 `nixos-generate-config` 自动生成 |
 | ESP 大小 | 分区时决定 | 配方默认 `/boot` 在 ESP 上，只保留 10 代系统；实测每代约 49 MB（内核 22.7 + initrd 26.1），按 100 MB/代保守估算保留 10 代约 0.5–1 GB，建议 ESP ≥ 2 GiB |
+| 桌面模块（可选） | `nixos/modules/desktop/`、`nixos/modules/home.nix` | 不需要桌面就把 `configuration.nix` 里对 desktop/home 模块的 import 去掉，内核保持默认 6.18.65 |
+| 用户密码（桌面配方） | `nixos/modules/users.nix` | 桌面配方用 `hashedPassword`（每次激活写回，日常 `passwd` 会被 rebuild 覆盖）；生成哈希用 `mkpasswd -m sha-512` |
 
 ## 参考
 
@@ -168,3 +224,10 @@ cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=
 - [Nix4Loong 安装指南](https://nix4loong.cn/zh/installation)、[使用指南（缓存/公钥/channel）](https://nix4loong.cn/zh/usage)
 - [龙芯社区 nixpkgs 分支](https://github.com/loongson-community/nixpkgs)
 - [Nix4Loong 补丁内核 flake](https://github.com/Nix4Loong/nix-loongarch-kernel)
+- 本项目的上游反馈：tuigreet [#261](https://github.com/tuigreet/tuigreet/issues/261)、
+  cpptrace [#339](https://github.com/jeremy-rifkin/cpptrace/issues/339)、
+  caelestia-cli [#194](https://github.com/caelestia-dots/cli/issues/194)、
+  caelestia-shell [#2366](https://github.com/caelestia-dots/shell/issues/2366)、
+  v2rayA [#2157](https://github.com/v2rayA/v2rayA/issues/2157)、
+  loongson-community/nixpkgs [#18](https://github.com/loongson-community/nixpkgs/issues/18) /
+  [#19](https://github.com/loongson-community/nixpkgs/issues/19)（详见 `docs/09-upstream-feedback.md`）

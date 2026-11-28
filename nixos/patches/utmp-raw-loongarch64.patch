@@ -1,0 +1,10 @@
+--- a/lib.rs
++++ b/lib.rs
+@@ -59,6 +59,7 @@
+     ))] {
+         pub use x32::*;
+     } else if #[cfg(any(
++        target_arch = "loongarch64",
+         target_arch = "aarch64",
+         target_arch = "s390x",
+     ))] {

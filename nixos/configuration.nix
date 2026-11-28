@@ -1,14 +1,21 @@
 # NixOS 系统主配置（入口模块）
 #
 # 这个文件把「硬件相关」和「功能模块」拼成一台完整的机器：
-#   ./hardware-configuration.nix   磁盘、引导、内核模块（和具体机器绑定）
-#   ./modules/*.nix                Nix 设置、网络、SSH、用户（可以按需增删）
+#   ./hardware-configuration.nix        磁盘、引导、显卡、内核模块（和具体机器绑定）
+#   ./modules/nix.nix                   Nix 设置 + Nix4Loong 龙架构二进制缓存
+#   ./modules/networking.nix            网络（DHCP）、防火墙、SSH 服务
+#   ./modules/users.nix                 用户、SSH 公钥、密码哈希
+#   ./modules/kernel.nix                最新内核 + 最新编译器/工具链
+#   ./modules/desktop/*.nix             Hyprland 桌面、音频、字体、输入法、应用
+#   ./modules/services/v2raya.nix       v2rayA 上游真实构建 + 服务模块
+#   ./modules/home.nix                  home-manager 用户层（Caelestia shell、dots）
 #
 # 只用 NixOS 官方模块（nixos/modules）声明的选项，每个选项都能在
 # https://search.nixos.org/options 查到说明。
 {
   lib,
   pkgs,
+  home-manager-input, # flake 输入 home-manager（由 flake.nix 经 specialArgs 传入）
   ...
 }:
 
@@ -18,42 +25,60 @@
     ./modules/nix.nix
     ./modules/networking.nix
     ./modules/users.nix
+    ./modules/kernel.nix
+    ./modules/desktop/hyprland.nix
+    ./modules/desktop/audio.nix
+    ./modules/desktop/fonts.nix
+    ./modules/desktop/input.nix
+    ./modules/desktop/apps.nix
+    ./modules/services/v2raya.nix
+    home-manager-input.nixosModules.home-manager
+    (
+      # 用户层配置：modules/home.nix 需要的额外参数通过 extraSpecialArgs 传进去
+      {
+        caelestia-shell,
+        caelestia-cli,
+        caelestia-dots,
+        caelestia-hm-module,
+        ...
+      }:
+      {
+        home-manager.useGlobalPkgs = true;
+        home-manager.useUserPackages = true;
+        home-manager.extraSpecialArgs = {
+          inherit caelestia-shell caelestia-cli caelestia-dots caelestia-hm-module;
+        };
+        home-manager.users.user = import ./modules/home.nix;
+      }
+    )
   ];
 
   # ---------- 基础身份 ----------
-  # 主机名：终端提示符、SSH 登录横幅、局域网里的名字
   networking.hostName = "loongarch64";
-
-  # 不要随升级改动。它不是「当前 NixOS 版本号」，而是「这台机器第一次安装时的 NixOS 版本」，
-  # 决定了一些系统状态（数据库格式、用户目录等）的兼容基线。
   system.stateVersion = "26.05";
 
   # ---------- 时区与语言 ----------
   time.timeZone = "Asia/Shanghai";
   i18n.defaultLocale = "zh_CN.UTF-8";
-  # 程序提示信息用英文：终端里中英混排难读，日志也更好搜索
   i18n.extraLocaleSettings.LC_MESSAGES = "en_US.UTF-8";
 
   # ---------- 基础命令行工具 ----------
-  # 够用即可。装好系统后，更多软件用 environment.systemPackages 按需追加，
-  # 或者临时用 nix shell nixpkgs#<包名> 试试看。
   environment.systemPackages = with pkgs; [
-    vim # 编辑配置文件
-    git # nixos-rebuild 拉取 flake 时要用
+    vim
+    git
     curl
     wget
     htop
-    tmux # SSH 断开后进程不丢
+    tmux
   ];
 
   # ---------- 系统行为 ----------
-  # 重启时清空 /tmp
   boot.tmp.cleanOnBoot = true;
-
-  # 没有磁盘交换分区，用 zram（内存压缩）兜底，避免内存吃紧时直接 OOM
   zramSwap.enable = true;
 
-  # 本机无桌面环境（纯命令行服务器用法）。要桌面的话再加：
-  #   services.displayManager.gdm.enable / services.desktopManager.gnome.enable 等
-  # 并按需打开 hardware.enableRedistributableFirmware（AMD 显卡需要固件）。
+  # ---------- 可选：重型应用（thunderbird / krita / telegram-desktop）----------
+  # 不放进默认配置：NixOS 会把 specialisation 的 toplevel 一起构建进主系统的 toplevel，
+  # 放 specialisation 等于每次都要本地重编译几小时。改成单独的 flake 输出（见 flake.nix）：
+  #   nix build .#heavy-apps                 → 只构建这三个应用的环境（给 nix profile install 用）
+  #   nixosConfigurations.loongarch64-heavy  → 含这三个应用的完整系统（给 nixos-rebuild --flake 用）
 }

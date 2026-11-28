@@ -17,6 +17,13 @@
   # nixos-generate-config 也会生成这一行，是 NixOS 官方推荐的写法。
   nixpkgs.hostPlatform = lib.mkDefault "loongarch64-linux";
 
+  # ---------- 显卡 ----------
+  # 本机独显 AMD Radeon RX 460（POLARIS11，内核 amdgpu 驱动）。桌面需要 OpenGL/Vulkan 加速，
+  # 且 amdgpu 没有固件就不会初始化（之前无头基础系统没开，桌面必须开）。
+  # linux-firmware 20261124 全部命中 cache.nix4loong.cn，不用本地编译。
+  hardware.graphics.enable = true;
+  hardware.enableRedistributableFirmware = true;
+
   # ---------- 引导 ----------
   # 本机是 UEFI 固件，用 systemd-boot（NixOS 默认的 UEFI 引导器，Nix4Loong 官方镜像同款）。
   # 内核和 initrd 放在 /boot（即 EFI 系统分区，vfat）。
