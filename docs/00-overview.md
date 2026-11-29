@@ -369,7 +369,7 @@ systemctl reboot
 
 - 开机 → greetd/tuigreet 登录 → 会话选择 Hyprland（或 `start-hyprland`）→ Caelestia 桌面。
 - 输入法：首次用 `fcitx5-configtool` 添加拼音，之后 Ctrl+Space 切换。
-- 截屏/录屏：`grim` / `slurp` / `swappy` / gpu-screen-recorder；截图例见 [`images/desktop-03-lock.png`](images/desktop-03-lock.png)。
+- 截屏/录屏：`grim` / `slurp` / `swappy` / gpu-screen-recorder；真机截图见 [`images/desktop-01-caelestia.png`](images/desktop-01-caelestia.png)（桌面）与 [`images/desktop-02-apps.png`](images/desktop-02-apps.png)（五应用）。
 - 配色初始化：首次登录后 `caelestia scheme set -n caelestia`（`~/.config/hypr` 由 home-manager 生成且只读时，
   先 `chmod -R u+w ~/.config/hypr`，下次 rebuild 会恢复只读）。
 

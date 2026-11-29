@@ -45,7 +45,11 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 在基础系统之上，本仓库还包含一套**可真实进入的 caelestia 桌面**（Hyprland + Caelestia Shell），
 已在龙芯 3A6000 + AMD RX 460 的机器上部署验证（真机 2560×1440）：
 
-![caelestia 锁屏（真机）](docs/images/desktop-03-lock.png)
+![caelestia 桌面（龙芯真机 2560×1440）](docs/images/desktop-01-caelestia.png)
+
+五应用同屏（Firefox / Kate / gwenview / Thunar / foot）：
+
+![桌面五应用同屏](docs/images/desktop-02-apps.png)
 
 - **桌面**：Hyprland 0.57.2 + Caelestia Shell 1.0.0（quickshell 0.3.2）；登录链 greetd 0.10.3 → cage → foot → tuigreet。
 - **内核**：linux **7.3.6**（`linuxPackages_latest`，比基础系统的 6.18.65 新；旧代次保留在启动菜单，可回滚）。

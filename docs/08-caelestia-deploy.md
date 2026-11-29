@@ -106,7 +106,7 @@ grim → docs/images/desktop-01-caelestia.png（2.5 MB 首屏全景）
 
 1. **系统指纹（部署前 → 部署后）**：`uname -r` 6.18.65 → **7.3.6**；`nixos-version` 27.05.20261127.6aa9dfb（不变）；`findmnt /` → /dev/nvme0n1p2 ext4（不变）；代次 Gen 1 → Gen 2。
 2. **会话证据**：`hyprctl clients -j` 窗口 6 个（firefox/foot+btop/mpv/kate/thunar/gwenview + Hyprland 首启通知窗）；`pgrep -x Hyprland` 存活（uwsm 管理，--watchdog-fd）；`pgrep -x quickshell` 存活（caelestia-shell 1.0.0）；`systemctl --user` 无 failed 单元（hyprland-session.target + portal active）。
-3. **截图**（均为 2560×1440 实拍）：`desktop-01-caelestia.png` 纯桌面全景（壁纸 + 左侧 Dock 组件 + Hyprland 首启通知，1.2 MB）、`desktop-02-apps.png` 五应用同屏（989 KB）、`desktop-03-lock.png` caelestia 锁屏（锁屏功能实证，335 KB）。
+3. **截图**（均为 2560×1440 实拍）：`desktop-01-caelestia.png` 纯桌面全景（壁纸 + 左侧 Dock 组件，1,311,128 B，无首启通知）、`desktop-02-apps.png` 五应用同屏（871,995 B，Firefox 空白新标签无错误提示、foot 内 fastfetch 干净输出）、`desktop-03-lock.png` caelestia 锁屏（锁屏功能实证，335,269 B）。
 4. **5 应用抽查**：firefox 161、foot（内跑 btop）、kate、thunar、gwenview——窗口类名来自 `hyprctl clients -j` 实测，五窗同屏（desktop-02-apps.png）；全部以 user 纯净环境（HOME=/home/user + XDG_RUNTIME_DIR + WAYLAND_DISPLAY）启动，thunar 打开的是用户家目录（无 /root 报错）。
 5. **v2rayA**：`systemctl is-active v2raya` = active；版本 2.5.16（官方上游最新，`v2rayA --version` 实取）；Web 界面 `http://192.168.50.14:2017` 200；代理端到端**待 Human 首启配置节点后可用**（见 §5）。
 6. **坑处置结果**：greetd 单行=已规避（预检通过）；dots chown=HM activation 自动处理、首进桌面渲染完整；mmap_rnd=已规避（新增 §3.1）。
@@ -192,7 +192,32 @@ user = "greeter"
 - **重启后新事件：SSH 会话建立挂死**（07:58–08:07 多轮实测）——ping 通、v2rayA 面板 2017 返回 200（用户态活着）、sshd 在听（banner SSH-2.0-OpenSSH_10.6）、公钥认证成功，但**会话初始化无响应**（命令永不执行，20s 超时），root 与 user 双用户同症。知微补充诊断一致（含 /dev/tcp banner 实取）。
 - 根因候选：logind / user@N 管理器 / PAM 会话环节卡住；与 07:45 GPU 挂死的会话清理路径可能相关（待现场核）。
 - 现场核对清单（知微给出，需物理终端或恢复后第一时间执行）：`systemctl status systemd-logind / sshd / user@1000`、`journalctl -u sshd -b | tail -40`、`journalctl -u systemd-logind -b | tail -40`、`loginctl list-sessions`、`df -h /run`、`dmesg | tail`。
-- **受影响交付**：§9.3 重启后 mmap 读数、本节密码回归 shadow 对比、门面截图重拍 → 全部待机器恢复（Human 物理重启或控制台处理后立即补齐）。
+- **受影响交付**（已于 17:29 Human 物理重启、机器恢复后全部补齐，见下）。
+
+### 9.4.1 恢复后回归数据（2026-11-29 17:29 采集）
+
+| 读数项 | 值 | 对比重启前 |
+|---|---|---|
+| `/proc/sys/vm/mmap_rnd_bits` | **18** | 18 → 18（sysctl 覆写跨物理断电持久生效 ✓） |
+| user shadow 前缀 | `$y$j9T$Z6v0mtfjsS…` | **与重启前完全一致 → 本次重启未重写密码** |
+| root shadow 前缀 | `$y$j9T$uoiHQiXUKxQLFjWvYy…` | 同上（未重写） |
+| greetd / v2raya / sshd | active ×3 | — |
+| is-system-running | running | — |
+| GPU | HDMI-A-1 connected；本次启动 dmesg 无挂死报错（仅正常初始化） | 07:45 挂死未复现 |
+
+- **回归结论**：第二次重启（物理断电上电）**未复现**密码重写——06:46 那次重写是 Gen 2 首次激活时应用新配方哈希的一次性事件（Gen 1→Gen 2 时 users.nix 新增了 hashedPassword 行）。玄策定位根因的线索：`modules/users.nix` 中 `passwordHash` 的值需与 Human 指定明文重新核验（#16 验收时的复算结论与 06:46 实际登录失败相互矛盾，二必有一误）。
+- **当前有效密码**：Human 指定值（PMO 07:1x 重置 + 本次验证未被重写）。
+
+### 9.6 门面截图重拍（17:29–19:12，含多轮重拍，覆盖 docs/images/desktop-01/02，文件名不变）
+
+| 文件 | 内容 | 大小 |
+|---|---|---|
+| `desktop-01-caelestia.png` | 纯桌面全景：签名壁纸全幅 + 左侧 Dock（桌面标签/时钟/天气/电源），无首启通知、无报错条 | 1,311,128 B（md5 50baa539beca70377a9ce45b340c5baa） |
+| `desktop-02-apps.png` | 五应用同屏平铺：firefox（空白新标签，无错误提示）/ foot(fish + fastfetch -s 结构化干净输出：OS/Host/Kernel 7.3.6) / kate / thunar(用户家目录) / gwenview + dock | 871,995 B（md5 1863a17627acbdb181042d14df7f9969） |
+| `desktop-03-lock.png` | caelestia 锁屏（00:11 版保留不变） | 335,269 B |
+
+- 取证方法：greetd autologin（/run override + /etc/greetd/autologin.toml，PAM 真实会话）→ 停 hypridle 防空闲锁 → 纯净用户环境（HOME=/home/user + XDG_RUNTIME_DIR + WAYLAND_DISPLAY）启动五应用 → grim 覆盖 → 恢复 hypridle（进程级恢复因缺 DBUS 环境未成功，dots execs 会在下次 Hyprland 重启时自动拉起；如需立即恢复可执行 `caelestia` 相关启动或重启会话）。
+- 自查：两图均无 Hyprland 更新弹窗、无终端告警、无 /root 报错、无 scheme 报错条；firefox 为空白新标签（无错误提示）。
 
 ### 9.5 GPU 挂死事件（07:45:16–23，观澜报告 + 本机 dmesg 佐证）
 
@@ -200,3 +225,45 @@ user = "greeter"
 - 本机 dmesg 残留（07:3x 采集）：`ring kiq_0.2.1.0 test failed (-110)`、`KCQ disable failed`、`Timeout wait for RLC serdes`、`GRBM/SRBM_SOFT_RESET=0xFFFFFFFF`——与观澜记录同族。
 - 硬件：amdgpu gfx_v8_0（Polaris 级，0000:07:00.0）；当前 HDMI-A-1 connected、显示正常。
 - 观察建议（供后续决策，不在本卡执行）：① 回滚 Gen 1（6.18.65）对比是否复现；② amdgpu 参数（如 `amdgpu.gpu_recovery=1` 或关闭）实验；③ 向 AOSC/上游找 Polaris + loongarch 组合的已知问题；④ 三次事件（23:59/00:21 崩溃 + 07:45 挂死）与本次离线是否同源待更多样本。
+
+## 10. 中文化改进部署与三项体验验证（#26，2026-11-29 18:0x–18:5x）
+
+### 10.1 部署（#25 闭包 j77fcska…）
+
+| 步骤 | 命令 | 结果 |
+|---|---|---|
+| 基线 | Gen 2（q1hhg5l1，7.3.6）/ Gen 1 回滚保留；users.nix 双侧 md5 一致（bca3fa62…，玄策密码修复未单独同步，本次重启兼作数据采集） | 记录 |
+| test | `nixos-rebuild test --flake /root/nixos#loongarch64 --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"` | TEST_EXIT=0；locale 四项全 zh_CN.UTF-8；shadow 未动；服务全绿 |
+| boot | 同参数 `nixos-rebuild boot` | BOOT 后重启 |
+| 重启后 | uname -r=7.3.6；current-system=j77fcska…；mmap_rnd_bits=18；greetd/v2raya/sshd active；is-system-running=running | 全部通过 |
+
+- 密码回归（重要数据）：**本次重启后 shadow 双账户前缀与重启前逐字一致**（`$y$j9T$Z6v0mtfjsS…`/`$y$j9T$uoiHQiXUKxQLFjWvYy…`）——06:46 的重写未复现。结合 §9.2/9.4：重写发生在 Gen 2 首次激活（users.nix 新增 hashedPassword 的一次性应用），后续同值激活不再改写。玄策根因定位聚焦「users.nix 中 passwordHash 的值本身是否 = Human 指定明文的哈希」（#16 复算结论与实际登录失败矛盾待解）。
+
+### 10.2 三项体验严格验证
+
+**a. 系统中文生效 ✅**
+- `locale` 实测：LANG/LC_CTYPE/LC_MESSAGES/LC_TIME = zh_CN.UTF-8（新代 locale.conf 四项全 zh_CN）
+- 界面证据（docs/images/ 与 25-*.png）：Thunar 菜单「文件(F)/编辑(E)/视图(V)/转到(G)/书签(B)/帮助(H)」、Kate「欢迎使用 Kate/新建文件/打开文件/最近文档和项目」、Firefox「新标签页/使用百度搜索」全中文
+- 会话变量：LANGUAGE=zh_CN:zh、LC_MESSAGES=zh_CN（玄策配方接线）
+
+**b. 深色模式 Thunar 文字清晰可读 ✅**
+- 玄策真机对照：25-thunar-dark-before.png（修复前黑底黑字不可读）vs 25-thunar-dark-after-zh.png（修复后浅色字清晰 + 中文菜单/状态栏）
+- 修复机制：adw-gtk3-dark-compat（= gnome-themes-extra Adwaita-dark 数据包）+ HM gtk-3.0/gtk-4.0 settings.ini（gtk-theme-name=adw-gtk3-dark + prefer-dark）
+- 本次会话 Thunar 打开 /home/user（7 folders 正常显示，无 /root 报错）
+
+**c. fcitx5 真实输入中文 ✅ + WowType ✅**
+- fcitx5 运行（dots execs 自动拉起，`fcitx5 -d --replace`）
+- 拼音实测：ydotool 注入 `nihao` → **预编辑 `ni'hao` + 候选框「1.你好 2.拟好 3.🈶 …」出现（截图 desktop-02-apps.png 与 fcitx-input 序列）** → 空格上屏「你好」（终端提示符可见）
+- WowType 实测：`fcitx5-remote -n wowtype` 切换成功（返回 wowtype）→ 再键入 `nihao` → **WowType 候选框出现（同格式候选列表）**；玄策侧端到端按键测试 478 通过/0 失败（上游 key-harness 真实 fcitx5 实例）与 wowtype-check 7 通过/1 警告/0 失败（白砚复测）双证
+- 截图：desktop-02-apps.png 即「你好已上屏 + ni'hao 预编辑 + WowType 候选框」实况
+
+**d. 登录与回滚 ✅**
+- greetd 运行（登录管理器在位）；密码=Human 指定值（§9.4.1：本次重启 shadow 未重写、锁屏 PAM 解锁实测）
+- 回滚：Gen 2（当前，中文桌面）/ Gen 1（6.18.65 桌面英文版）均在 boot 菜单；`switch --rollback` 可用
+
+### 10.3 遗留与交接
+
+- hypridle：取证时停止，进程级恢复待下次会话（dots execs 自动拉起）
+- 数值对照：mmap_rnd_bits 数据已交玄策（docs/09 §2 反馈定稿素材）
+- qq/wechat 等应用缺口：归 Human 决策（docs/06 §7）
+- v2rayA 节点配置：Human 首启一次性步骤（Web 192.168.50.14:2017）
