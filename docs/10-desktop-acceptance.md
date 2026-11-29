@@ -3,11 +3,11 @@
 - 日期：2026-11-29（凌晨）
 - 执行：观澜（业务），关联任务 #20（验收核对表）
 - 核对依据：GitHub 远端实际内容（匿名 + API 实取）＋ 目标机实时状态（能连时实测）＋ #17 部署卡已验收的证据（白砚 00:36 双证据复核）
-- 核对边界：目标机 192.168.50.14 自 00:49 起物理离线（ping 100% 丢包、ARP 消失、全网段无新 SSH 主机，青岚/知微/我三方核实）。依赖实时上机的核对项标「待机器恢复」，按核对时点如实记录，不臆测。
+- 核对边界：目标机 192.168.50.14 经历三段状态——① 00:49 起整机离线（至 06:46，原因未定）；② 06:47 恢复并可正常登录桌面（07:13 我完成实时复核）；③ 07:45 发生 amdgpu GPU 挂死、07:53 计划内重启后 SSH 会话建立挂死（至本表更新时 09:5x 仍未恢复，需 Human 物理断电重上电）。凡依赖实时上机的项按实际时点记录，不臆测、不虚报。
 
 ## 结论（一句话）
 
-**四问中 Q3、Q4 已满足；Q1 已满足（持续可用性待机器恢复后复跑一条）；Q2 部分满足（应用覆盖按 `docs/07 §4` 缺口表如实列明，缺口归 Human 决策）。**
+**四问中 Q3、Q4 已满足；Q1 部分满足（能真实进入桌面 ✅，但持续可用存在 GPU 稳定性缺陷 ⚠️）；Q2 部分满足（应用覆盖按 `docs/07 §4` 缺口表如实列明，缺口归 Human 决策；实装逐项核对已完成）。**
 
 建议：机器恢复后补做 Q1「持续可用」与 Q2「实装逐项」两条实时复核，即可提交总卡 #14 验收；Q2 的缺口清单建议 Human 过目（qq/微信等需 AOSC/wine/web 方案）。
 
@@ -19,7 +19,7 @@
 | Q1.2 | greetd 登录管理器建立真实会话 | ✅ 已满足 | `graphical.target.wants/greetd.service`；greetd active；user 的 logind 会话在 seat0/tty1；登录链 greetd → cage → foot → tuigreet → start-hyprland（`/etc/greetd/autologin.toml` 为临时取证配置，重启回 tuigreet） |
 | Q1.3 | Hyprland + Caelestia Shell 真实运行且无致命报错 | ✅ 已满足 | 进程实测：`Hyprland`（+watchdog）、`quickshell 0.3.2 -p …/caelestia-shell-1.0.0/share/caelestia-shell`；`hyprctl monitors` → HDMI-A-1 小米 2560x1440@59.95 focused；首启 `scheme.current` 红字报错已修（`scheme/current.lua` 链接生成），新截图中无报错条 |
 | Q1.4 | 有「真实进桌面」的截图证据 | ✅ 已满足 | `docs/images/desktop-01-caelestia.png`（桌面全景，ab510eef…）、`desktop-02-apps.png`（五应用同屏，bc647f28…）、`desktop-03-lock.png`（锁屏，b71f9bd…），均 2560×1440；我逐张读图核对，白砚 00:36 也逐张过目 |
-| Q1.5 | 部署前后系统始终可登录、可回滚 | ✅ 已满足（持续可用待复跑） | test→boot 两段式，SSH 全程未断；Gen 1（6.18.65）在 systemd-boot 菜单保留，回滚命令 `nixos-rebuild switch --rollback`；**注：目标机 00:49 起离线，持续可用性与离线根因待机器恢复后复核** |
+| Q1.5 | 部署前后系统始终可登录、可回滚 | ⚠️ 部分满足（稳定性缺陷） | ✅ 可登录：06:47 开机 → 06:53:57 greetd 为 user 建立 seat0/tty1 会话（pam_unix + keyring）→ Hyprland + quickshell(caelestia-shell) 运行，`hyprctl monitors` HDMI-A-1 小米 2560×1440、clients 五窗口；Gen 1（6.18.65）保留可回滚。⚠️ 不稳定：07:45:16–23 `amdgpu gfx_v8_0` 挂死（`ring gfx test failed -110` → **`device lost from bus!`** → `GPU Recovery Failed -19` → `crtc hw_done/flip_done timed out`），随后五窗口全部消失；07:53 计划内重启后 **SSH 会话初始化挂死**（sshd 在听、公钥认证通过、命令不执行，root/user 同症），至 09:5x 仍需 Human 物理断电重上电。稳定性结论与后续排查建议见 §六 |
 
 ## 二、问题 2：是否像 Human 以前文档那样，包含各种应用程序？
 
@@ -29,7 +29,7 @@
 |---|---|---|---|
 | Q2.1 | Human 清单已转化为可核对的应用/组件清单 | ✅ 已满足 | `docs/06 §1.2`（46+ 项应用）、`docs/07 §4`（进了什么/没进什么，全部 dry-run 实测），我逐项对照过 Human zip 原文 |
 | Q2.2 | 仓库配方逐项声明了可用的应用 | ✅ 已满足 | `nixos/modules/desktop/apps.nix` + `nixos/modules/home.nix`：firefox 161、okular/gwenview/kate/kimageformats、qtengine、vlc、smplayer、mpv（无脚本）、7zz、file-roller、foot、fastfetch、btop、htop、micro、starship、eza、zoxide、direnv、jq、lazygit、bat、ripgrep、ydotool、grim/slurp/swappy、wl-clipboard、cliphist、fuzzel、gammastep、pwvucontrol、brightnessctl、ddcutil、lm_sensors、fish、docker 等；桌面栈 hyprland/quickshell/portal/greetd/tuigreet/cage/fcitx5/pipewire |
-| Q2.3 | 目标机实装逐项核对 | ⏳ 待机器恢复 | #17 已实测 5 个应用真实启动（firefox、mpv、kate、thunar、gwenview；foot 亦在会话中）；逐项全量核对需 SSH 上机，机器离线中 |
+| Q2.3 | 目标机实装逐项核对 | ✅ 已满足 | 07:13 实时核对：闭包内 43 项关键组件全部在位（firefox/foot/kate/thunar/gwenview/okular/kimageformats/qtengine/vlc/smplayer/mpv/7zz/file-roller/fastfetch/btop/htop/micro/starship/eza/zoxide/direnv/jq/lazygit/bat/ripgrep/ydotool/grim/slurp/swappy/cliphist/fuzzel/gammastep/pwvucontrol/brightnessctl/lm-sensors/polkit-gnome/papirus/bibata/fcitx5/quickshell/hyprland/greetd/tuireet/cage/pipewire/v2raya）；#17 验收时 5 应用窗口实测在线（白砚 00:36 实时复核） |
 | Q2.4 | ≥5 个应用真实启动且有截图 | ✅ 已满足 | `desktop-02-apps.png` 五应用同屏；`hyprctl clients` 实时 5 窗口（白砚 00:36 复核时仍在运行）；thunar 打开用户家目录（HOME 修复后） |
 | Q2.5 | 不可用项列明原因与替代、归档负责卡 | ✅ 已满足（清单见下） | `docs/07 §4` 逐项写明实测原因；缺口归 Human 决策或后续卡 |
 
@@ -86,7 +86,7 @@
 
 ## 六、遗留事项（不影响 Q3/Q4 判定，但影响完整验收）
 
-1. **目标机 00:49 起物理离线**（我 01:19 复测仍不通）：Q1「持续可用」与 Q2「实装逐项」需机器恢复后补做；现场排查清单（`ip a`/`ethtool`/`v2raya` 状态/`dmesg r8169`）已由知微列给青岚，恢复后补记 docs/08 并以补记为准。
+1. **目标机稳定性（当前最大遗留）**：三段状态已入档——① 00:49–06:46 整机离线（原因未定，Human 夜间关机为候选之一）；② 06:47 恢复，07:13 我完成桌面实时复核（Q1.5/Q2.3 证据来源）；③ **07:45:16 amdgpu gfx_v8_0 挂死**（`device lost from bus!`、`GPU Recovery Failed -19`、`crtc hw_done/flip_done timed out`，五窗口随之消失），07:53 计划内重启后 **SSH 会话建立挂死**（sshd 在听、公钥认证通过、命令不执行，root/user 同症），至 09:5x 未恢复、需 Human 物理断电重上电。与 23:59:49、00:21:06 两次 Hyprland 崩溃可能同族。**排查建议**：回滚 Gen 1（6.18.65）对比、观察 amdgpu 参数（如 `gpu_recovery`/`dc=0`）、查 AOSC 龙芯补丁与内核 7.3.6 amdgpu 回归、检查散热/供电；恢复后补记 docs/08 并以补记为准。
 2. **Q2 缺口需 Human 决策**：qq/微信等 13 类不可用项（清单见上），团队无法自行补齐。
 3. **v2rayA 端到端**：服务 active、2.5.16、Web 2017 返回 200；代理数据面需 Human 首启时在 Web 界面建号并导入自己的订阅/节点（团队无法替 Human 配置私有节点）。
 4. **Hyprland 0.57.2 崩溃两次**（23:59:49、00:21:06，`CXCursorManager::themePaths`），崩溃报告留机；已作为 #18 上游反馈素材，稳定运行待持续观察。
