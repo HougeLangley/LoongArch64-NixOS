@@ -171,6 +171,12 @@
         # vendor 的三个包，方便单独构建/调试
         inherit caelestia-shell caelestia-cli m3shapes;
 
+        # #21/#25：v2raya 2.5.16（overlay 后的 pkgs.v2raya）、WowType、Firefox zh-CN、adw-gtk3-dark 兼容主题
+        inherit (pkgs) v2raya;
+        wowtype = pkgs.callPackage ./packages/wowtype { };
+        firefox-zh-cn = pkgs.callPackage ./packages/firefox-zh-cn { };
+        adw-gtk3-dark-compat = pkgs.callPackage ./packages/adw-gtk3-dark-compat { };
+
         # 安装阶段要用的官方工具，与系统闭包来自同一份 nixpkgs
         inherit (nixosSystem.config.system.build)
           nixos-install

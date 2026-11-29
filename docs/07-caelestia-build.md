@@ -1,8 +1,8 @@
 # 07 — Caelestia 桌面与 v2rayA 配方、构建记录
 
-- 日期：2026-11-28
+- 日期：2026-11-28（#16）；2026-11-29 更新（#21、#25）
 - 执行：玄策（编程）
-- 关联任务：#16 扩展 NixOS 配方构建 caelestia 桌面与 v2rayA（总卡 #14 的配方部分）
+- 关联任务：#16 扩展 NixOS 配方构建 caelestia 桌面与 v2rayA（总卡 #14 的配方部分）；#21 v2raya 升级到官方 2.5.16（§6）；#25 桌面中文化 / Thunar 可读性 / fcitx5 + WowType（§11）
 - 机器：`ssh root@192.168.50.14`（龙芯 3A6000，已装好 NixOS 27.05，见 `02-build.md` / `03-install.md`）
 - 配方依据：`06-caelestia-probe.md`（青岚的探测结论）+ Human 的 x86_64 NixOS 文档包（Yoga-14-ILL10-20261128.zip）
 - 长命令全部在目标机的 tmux 会话里执行（Human 要求）
@@ -14,12 +14,13 @@
 | 项目 | 结果 |
 |---|---|
 | NixOS / nixpkgs | `27.05.20261127.6aa9dfb (Axolotl)`，nixpkgs `loongson-community/nixpkgs` loong-master 锁定 `6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792`（与基础系统同一提交）；home-manager 锁定 `5f5abf5eb8de62d954232f3797b5bf4505656b91` |
-| **新系统闭包 store path** | **#21 后（v2raya 2.5.16，部署用这个）：`/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**；#16 原版（v2raya 2.2.7.5）：`/nix/store/ws4jfvci6fsj7181hp7x8k8rwxccsa82-nixos-system-loongarch64-27.05.20261127.6aa9dfb` |
+| **新系统闭包 store path** | **#25 后（中文化 + Thunar 可读 + fcitx5 拼音/WowType，部署用这个）：`/nix/store/j77fcska492zibzffs60dy4yhdq756bn-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**；#21（v2raya 2.5.16）：`/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-…`；#16 原版（v2raya 2.2.7.5）：`/nix/store/ws4jfvci6fsj7181hp7x8k8rwxccsa82-…`（二者名字后缀相同，均已不是最新） |
 | 构建命令 | tmux 里：`nix build . --out-link /root/result-desktop --print-build-logs --max-jobs 3 --cores 3 --keep-going --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"`（客户端环境先 export 代理） |
-| 构建结果 | #16：`BUILD_EXIT=0`，BUILD_END 2026-11-28T14:39:00Z；#21 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-28T15:25:32Z；两次 `nix flake check` 都 `all checks passed!` |
-| 闭包规模 | #21 后 1794 个 store path，NAR 合计 19,919,456,848 字节（约 19.9 GB，含 linux-firmware、Docker、gcc/clang/go/rustc 工具链）；与 #16 闭包（1795 / 19,922,531,560 字节）逐名对比只有 v2raya 相关 4 项不同 |
+| 构建结果 | #16：`BUILD_EXIT=0`，BUILD_END 2026-11-28T14:39:00Z；#21 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-28T15:25:32Z；#25 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T10:32:59Z；三次 `nix flake check` 都 `all checks passed!` |
+| 闭包规模 | #25 后 1802 个 store path，NAR 合计 20,016,014,736 字节（约 20.0 GB）；与 #17 已部署闭包逐名对比只多了 8 类路径（wowtype、adw-gtk3-dark-compat、gnome-themes-extra、fcitx5-profile、HM 的 gtk settings.ini/gtkrc、wowtype-config 的 python 环境），firefox 包装器与 glibc-locales 同名换路径 |
 | 内核 / initrd | `linux-7.3.6/vmlinuz.efi` 23.7 MB + initrd 26.2 MB ≈ 50 MB/代（ESP 2 GiB 足够） |
-| 桌面组件版本 | hyprland 0.57.2、quickshell 0.3.2、caelestia-shell 1.0.0（vendor rev 77a7e1e7）、caelestia-cli（rev ea4cc5e2）、m3shapes 1.0.0（rev 32ad9ce）、qtengine 0.2.4、xdg-desktop-portal-hyprland 1.5.0、greetd 0.10.3 + cage 0.3.1 + foot 1.28.0 + tuigreet 0.11.2（打补丁）、fcitx5 5.1.23、firefox 161.0、Qt 6.12.0 |
+| 桌面组件版本 | hyprland 0.57.2、quickshell 0.3.2、caelestia-shell 1.0.0（vendor rev 77a7e1e7）、caelestia-cli（rev ea4cc5e2）、m3shapes 1.0.0（rev 32ad9ce）、qtengine 0.2.4、xdg-desktop-portal-hyprland 1.5.0、greetd 0.10.3 + cage 0.3.1 + foot 1.28.0 + tuigreet 0.11.2（打补丁）、fcitx5 5.1.23 + fcitx5-chinese-addons + **WowType 0.7.14（#25）**、firefox 161.0 **+ 官方 zh-CN 语言包（#25）**、Qt 6.12.0 |
+| 语言 / 主题（#25） | `locale.conf`：LANG=LC_CTYPE=LC_MESSAGES=LC_TIME=zh_CN.UTF-8，会话 `LANGUAGE=zh_CN:zh`；GTK 主题名 `adw-gtk3-dark` 由 `adw-gtk3-dark-compat`（= Adwaita-dark）提供，home-manager 写 `gtk-3.0/settings.ini`；fcitx5 默认输入法列表 keyboard-us / pinyin / wowtype，默认拼音 |
 | v2rayA | **v2raya 2.5.16（官方最新 release，2026-11-18）+ 自带 v2raya_core 2.5.16（based on xray-core 26.10.31）+ v2raya-assets（geoip.dat / geosite.dat）**，由本仓库 `packages/v2raya` 从官方源码构建、`upstreamV2raya` overlay 接入 `services.v2raya` 模块（#21，§6）。#16 原版用 nixpkgs 2.2.7.5 + 外部 v2ray-core 5.49.0，已被替换 |
 | 工具链 | gcc 16.2.0 / clang+llvm 21.1.8 / go 1.27.4 / rustc 1.99.1（全部进 `environment.systemPackages`） |
 | 已启用的服务（闭包内核实） | graphical.target: greetd；multi-user.target: sshd、dhcpcd、v2raya、docker、avahi-daemon、home-manager-user |
@@ -54,6 +55,9 @@ nixos/
 │                                  hyprland-session.target、dots 本体「不存在才复制」的 activation
 ├── modules/users.nix              user / root：公钥、密码哈希（Human 指定值）、组（wheel/video/input/docker）、fish
 ├── packages/v2raya/default.nix            #21：v2raya 2.5.16 + v2raya_core 2.5.16，从官方 v2rayA/v2rayA 源码构建（AGPL-3.0 / MPL-2.0）
+├── packages/wowtype/default.nix            #25：WowType 0.7.14（vendor 上游 nix/package.nix，src 换 fetchFromGitHub tag）
+├── packages/firefox-zh-cn/default.nix      #25：Firefox 包装层追加官方 zh-CN 语言包 + intl.locale.requested 默认值
+├── packages/adw-gtk3-dark-compat/default.nix  #25：名为 adw-gtk3-dark 的主题 = Adwaita-dark（gnome-themes-extra）的符号链接
 ├── packages/m3shapes/default.nix          vendor github:soramanew/m3shapes@32ad9ce（Apache-2.0）
 ├── packages/caelestia-shell/default.nix   vendor github:caelestia-dots/shell@77a7e1e7（GPL-3.0）
 ├── packages/caelestia-cli/default.nix     vendor github:caelestia-dots/cli@ea4cc5e2（GPL-3.0）
@@ -347,6 +351,96 @@ nix flake check --option substituters "$SUBS"
 - 已知限制（部署后预期现象）：GTK 应用是默认 Adwaita 主题（adw-gtk3 不可构建）；没有 chromium/electron 应用；没有 nix-ld；
   Caelestia shell 的网络小组件不显示状态（没有 NetworkManager）；thunderbird/krita/telegram 需要单独构建 specialisation。
 
+## 11. 桌面中文化、Thunar 深色可读性、fcitx5 拼音 + WowType（#25，2026-11-29）
+
+Human 反馈三件事：界面仍是英文；深色模式下 Thunar 文字与背景分不清；输入法要默认能用拼音并集成 WowType
+（https://github.com/Gloridust/WowType）。三项都先在真机取了证再改配方，改完再在真机验证（下文每小节末尾）。
+
+### 11.1 中文化：根因是 LC_MESSAGES，不是字体或 locale 没装
+
+- 真机取证：会话进程环境 `LANG=zh_CN.UTF-8` 但 **`LC_MESSAGES=en_US.UTF-8`**——这是 #16 时我为了「程序提示用英文」
+  单独设的，而 LC_MESSAGES 恰恰决定应用界面语言，于是 Thunar / Kate / Okular / Gwenview 全部英文。
+  这些应用的 zh_CN 翻译文件本来就在闭包里（thunar.mo、kate.qm、okular、gwenview、fcitx5 配置工具 .mo 均核实存在）。
+- 改动（`configuration.nix`）：`i18n.extraLocaleSettings` 的 LC_MESSAGES / LC_CTYPE / LC_TIME 全部 zh_CN.UTF-8；
+  `i18n.supportedLocales` 显式列为 C.UTF-8 / en_US.UTF-8 / zh_CN.UTF-8（默认 all 会编全部 locale，没必要）；
+  会话变量 `LANGUAGE=zh_CN:zh`（GNU gettext 系额外看它）。闭包内 `etc/locale.conf` 实取：`LANG=zh_CN.UTF-8`、
+  `LC_MESSAGES=zh_CN.UTF-8`、`LC_TIME=zh_CN.UTF-8`。
+- Firefox 单独处理：nixpkgs 源码构建的 firefox **不带任何语言包**（`distribution/extensions` 为空，loong-master 也没有
+  `firefox-ui-translations`），界面不会随 locale 变。做法：`packages/firefox-zh-cn`——Mozilla 发布页上与
+  `firefox-unwrapped.version` 同版本（161.0）的官方 `langpack-zh-CN` xpi 放进**包装层**的
+  `lib/firefox/distribution/extensions/`（Firefox 启动时识别的全局扩展目录，xpi 与架构无关、Mozilla 已签名），
+  并用包装器的 `extraPrefs` 写 `pref("intl.locale.requested", "zh-CN")`。两个踩过的坑：
+  ① 对 `firefox-unwrapped` 做 overrideAttrs 会触发 Firefox **从源码重编译**（龙芯上数小时）——语言包只是个 xpi，
+  必须在秒级的包装层做；② 这个包装器是 `buildCommand` 式派生项，`postInstall` 写了也不执行（与 §5.3 runCommand 同一个坑），
+  要接在 `buildCommand` 后面；③ 语言包装好后 Firefox 并不会自动跟随系统 locale（真机 LANG=zh_CN 下仍英文，新 profile、
+  第二次启动都试过），必须给 `intl.locale.requested`，所以用非锁定的 `pref()` 给默认值，用户仍可在「设置 → 语言」里改。
+  xpi 哈希：`sha256-2r/oGz91LqGrc6DBnlXYLVkO1GsppHMokfFcw+b2AhA=`（目标机 `nix-prefetch-url` 实算）。
+- 未做、说明：Caelestia shell 自身的界面文案、greetd/tuigreet 登录器没有中文（上游未提供翻译）；控制台/系统消息
+  （systemctl 输出等）会随 LC_MESSAGES 变成中文。
+
+### 11.2 Thunar 深色可读性：根因是 GTK 根本没拿到主题名
+
+- 真机取证：dconf 里 Caelestia 写的 `gtk-theme='adw-gtk3-dark'`、`color-scheme='prefer-dark'`；Caelestia 写的
+  `~/.config/gtk-3.0/{gtk.css,thunar.css}` 把 `.thunar.background` 刷成 `#0a0f0f`。但会话里**没有 xsettings 守护进程、
+  也没有 `gtk-3.0/settings.ini`**，GTK3 不读 dconf，于是回退到内置浅色 `Default` 主题（系统 `share/themes/` 为空，
+  GTK3 自带目录只有 Default / Emacs），黑字压在深色背景上 → 侧栏、文件名不可读（`docs/images/25-thunar-dark-before.png`）。
+  adw-gtk3 本体在龙芯不可构建（dart-sass），所以不只是「名字没传到」，连主题都不存在。
+- 改动：① `packages/adw-gtk3-dark-compat`：把 gnome-themes-extra（纯数据包，龙芯直接命中缓存）自带的 **Adwaita-dark**
+  以 `adw-gtk3-dark` 的名字链接出来，让 Caelestia 写的主题名解析到一个真实的深色主题，不改 Caelestia CLI 的行为；
+  ② `modules/home.nix` 用 home-manager 的 gtk 模块写 `gtk-3.0/settings.ini`（`gtk-theme-name=adw-gtk3-dark`、
+  `gtk-icon-theme-name=Papirus`、`gtk-application-prefer-dark-theme=true`），GTK4 同步声明 prefer-dark。
+  闭包里 `home-manager-files/.config/gtk-3.0/settings.ini` 实取含这三项。
+- 真机验证：私有 D-Bus + 临时 `XDG_CONFIG_HOME`（不碰用户现有实例和配置）起 Thunar，带上部署后会有的
+  settings.ini + Caelestia css + 兼容主题 + zh_CN 环境，grim 截图 `docs/images/25-thunar-dark-after-zh.png`：
+  菜单「文件(F) 编辑(E) 视图(V) 转到(G) 书签(B) 帮助(H)」、侧栏「位置/计算机/最近/回收站/设备/网络」、状态栏
+  「7 个文件夹 | 3 个文件: 10.4 kB (10,659 字节) | 可用空间: 185.3 GiB」全部为浅色字、清晰可读，且是中文。
+  KDE 应用同样验证：`LANG=zh_CN.UTF-8 kate --help` → 「用法：kate [选项] [URL...] Kate - 多功能文本编辑器」。
+
+### 11.3 fcitx5：默认拼音 + WowType（官方源码构建）
+
+- 真机取证：`~/.config/fcitx5/profile` 只有 keyboard-us 一项，拼音根本没加进输入法列表（fcitx5-chinese-addons 在闭包里，
+  但要进 profile 才可用）。
+- 改动（`modules/home.nix`）：`setupFcitx5Profile` 激活步骤写默认 profile——keyboard-us / pinyin / wowtype，`DefaultIM=pinyin`。
+  规则：profile 不存在 → 写入；存在但只是 fcitx5 自动生成的「仅 keyboard-us」原样 → 备份成 `profile.bak.<时间戳>` 后替换；
+  用户已自己加过别的输入法 → 不动（日志提示）。文件是可写普通文件，不做成只读链接（fcitx5 会写回它，与避坑 #26 同类）。
+  目标机当前 profile 实测 `items=1 keyboard-us=1 pinyin=0 wowtype=0`，属于「原样」，部署时会被替换并留备份。
+- WowType：上游仓库自带 `nix/package.nix`（与 tag v0.7.14 = GitHub API 实取的最新 release 逐字节一致），平台无关；
+  它的 flake.nix 把 systems 写死为 x86_64 / aarch64-linux，所以不能直接引用，vendor 到 `packages/wowtype`。
+  改动仅三处：源码换成 `fetchFromGitHub` 固定 tag（narHash `sha256-XARDMPlHIcGguuZ2yMhTyvrvX+3Rq+/pCj1c5RCFKw4=`，目标机实算）、
+  仓库内文件引用改成 `${src}/…`、以及显式传 `-DWOWTYPE_CORE_LIB`（上游 CMakeLists 用 `${CMAKE_CURRENT_SOURCE_DIR}/../target/release/libwowtype_core.a`
+  推导 Rust 静态库位置，源码在只读 store 里时落空）。词库包沿用上游钉的 `wowtype-data-rime-ice-2026.11.11.8`
+  （`sha256-uF18Z955bV8tjfrNdc6m4tbVPDNSqi6ZC5qqSnEFVkA=`）。版本号仍从 `${src}/core/Cargo.toml` 读并断言等于钉的 0.7.14。
+  坑：`$PWD` 写进 `cmakeFlags` 会被当成字面量传给 cmake，要在 preConfigure 里用 shell 追加到 `cmakeFlagsArray`；
+  nixpkgs 的 cmake 钩子固定 `mkdir build && cd build`，所以 postInstall 里上游写的 `../target/release`、`../README.md` 是对的，不要改。
+  引擎接入：`i18n.inputMethod.fcitx5.addons` 加 wowtype（包内 `lib/fcitx5/libwowtype.so`、`share/fcitx5/addon/wowtype.conf`、
+  `share/fcitx5/inputmethod/wowtype.conf`，输入法唯一名 `wowtype`）；设置程序 `wowtype-config`（GTK4 + PyGObject）进系统环境。
+- 真机验证：
+  - 构建产物自检：`wowtype-check` → 7 项通过、1 项警告（用户词库未配置，预期）、0 失败；`wowtype-show nihao` 第一候选「你好」；
+    `wowtype-config --self-test` ok；`wowtype-sync status` 输出 JSON。
+  - **端到端按键测试**（上游 `fcitx5-addon/test/key_harness.cpp`，用 `-DWOWTYPE_BUILD_TESTS=ON` 单独编出 harness，
+    起一个私有的、无界面的真实 fcitx5 5.1.23 实例加载引擎，发真实按键事件）：干净环境 + 私有会话总线 + 完整 PATH 下
+    **478 项通过、0 失败、6 项跳过（exit 0）**。通过的用例包括 `nihao 空格 -> 你好`、按反纠错 `zhognguo -> 中国`、
+    以词定字、数字/标点原样、emoji 推荐、表情面板；跳过的是语音/互译/跨设备粘贴（需要模型、python3、第二台设备）。
+    两次环境踩坑记录：`env -i PATH=/usr/bin:/bin` 在 NixOS 上没有 `cat`（coreutils 在 `/run/current-system/sw/bin`），
+    harness 自建的假 wl-copy 写不出文件；不带会话总线时语音浮条类用例被跳过。
+- Firefox 真机验证：`docs/images/25-firefox-zh.png`（新 profile、不带 user.js、仅靠包装层配置）——「设置 / 账户与同步 /
+  主页与启动 / 隐私与安全 / 密码与自动填写 / 外观 / 下载 / 标签页与浏览 / 语言 / 备份 / 导入浏览器数据」全部中文。
+
+### 11.4 给部署卡（#26）的交接
+
+- 部署闭包：**`/nix/store/j77fcska492zibzffs60dy4yhdq756bn-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**（`/root/result-desktop` 已指向它）。
+  与 #17 已部署的闭包逐名对比只多 8 类路径（wowtype、adw-gtk3-dark-compat、gnome-themes-extra、fcitx5-profile、
+  HM 的 gtk settings.ini / gtkrc、wowtype-config 的 python 环境）；内核仍 7.3.6，v2raya 仍 2.5.16。
+- 切代后需要**重新登录**（或重启）才会生效的三样：locale 环境变量（PAM 注入）、GTK settings.ini（home-manager 激活写的是
+  `~/.config/gtk-3.0/settings.ini`，已运行的 GTK 应用要重启）、fcitx5（激活会替换 profile，需 `fcitx5 -r` 或重新登录）。
+- 验证清单（三项）：
+  1. 中文显示：`echo $LANG $LC_MESSAGES` 均为 zh_CN.UTF-8；打开 Thunar / Kate 菜单为中文；Firefox 界面为中文
+     （若用户曾在「设置 → 语言」里改过，以用户设置为准）。
+  2. Thunar 可读：打开 Thunar，侧栏「位置/设备/网络」文字与文件名浅色、在深色背景上清晰；对照 `docs/images/25-thunar-dark-after-zh.png`。
+  3. fcitx5 打字：`fcitx5-remote -n` 在中文状态返回 `pinyin` 或 `wowtype`；任意可输入处按 Ctrl+空格切到拼音打「nihao」出「你好」；
+     在输入法列表里切到 WowType 打「zhognguo」（故意按反）出「中国」；`wowtype-config` 能打开设置界面。
+- 注意：激活会把当前「仅 keyboard-us」的 fcitx5 profile 替换成默认列表并在同目录留 `profile.bak.<时间戳>`。
+
 ## 构建结果
 
 ```
@@ -400,4 +494,22 @@ $ grep -E "replace|V2RAYA_BUILD_OK" /root/hashloop.log
    V2RAYA_BUILD_OK
    （core vendorHash sha256-0jMl0unN… 在第一轮 hashloop 拿到）
 工作区 flake.nix / flake.lock / packages/v2raya/default.nix / modules/services/v2raya.nix 与目标机构建源 md5 一致。
+```
+
+### #25 增量重建结果（中文化 + Thunar 可读 + fcitx5/WowType）
+
+```
+$ tail /root/build25.log            → PKGS_EXIT=0  BUILD_EXIT=0  CHECK_EXIT=0  (BUILD_END 2026-11-29T10:32:59Z)
+                                      /nix/store/j77fcska492zibzffs60dy4yhdq756bn-nixos-system-loongarch64-27.05.20261127.6aa9dfb
+$ nix flake check                   → all checks passed!
+$ nix path-info -S <闭包>            → 20016014736 字节；nix-store -qR | wc -l → 1802；内核 linux-7.3.6
+$ cat <闭包>/etc/locale.conf         → LANG=zh_CN.UTF-8  LC_CTYPE=zh_CN.UTF-8  LC_MESSAGES=zh_CN.UTF-8  LC_TIME=zh_CN.UTF-8
+$ <home-manager-files>/.config/gtk-3.0/settings.ini → gtk-theme-name=adw-gtk3-dark  gtk-icon-theme-name=Papirus  gtk-application-prefer-dark-theme=true
+$ ls <firefox-zh-cn>/lib/firefox/distribution/extensions/ → langpack-zh-CN@firefox.mozilla.org.xpi (548438 B)
+$ grep intl.locale <firefox-zh-cn>/lib/firefox/mozilla.cfg → pref("intl.locale.requested", "zh-CN");
+$ <wowtype>/bin/wowtype-check       → 7 项通过，1 项警告，0 项失败；wowtype-show nihao → 1.你好…；wowtype-config --self-test → ok
+$ wowtype-key-harness（私有无界面 fcitx5 5.1.23 实例，干净环境） → ok=478 FAIL=0 skip=6，exit 0
+$ 真机截图：docs/images/25-thunar-dark-before.png / 25-thunar-dark-after-zh.png / 25-firefox-zh.png
+工作区 nixos/{flake.nix,flake.lock,configuration.nix,modules/home.nix,modules/desktop/apps.nix,modules/desktop/input.nix,
+packages/{wowtype,firefox-zh-cn,adw-gtk3-dark-compat}/default.nix} 与目标机构建源 md5 一致。
 ```

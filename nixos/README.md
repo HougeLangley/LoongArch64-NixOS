@@ -24,6 +24,9 @@ Caelestia 桌面（Hyprland + quickshell shell）、v2rayA、最新内核与工�
 | `modules/desktop/heavy-apps.nix` | 可选：thunderbird / krita / telegram-desktop（本地编译数小时）；不在默认配置，走单独输出 `loongarch64-heavy` / `heavy-apps` | 按需 |
 | `modules/services/v2raya.nix` | v2rayA：官方最新 release 的本地打包（经 `packages/v2raya` + overlay）+ NixOS 服务模块 | 升级 v2rayA 时改 `packages/v2raya` 的版本与哈希 |
 | `packages/v2raya/default.nix` | v2raya 2.5.16 + 自带 v2raya_core 2.5.16，从官方 v2rayA/v2rayA 源码构建（2.5.x 不再用外部核心） | 同上 |
+| `packages/wowtype/default.nix` | WowType 0.7.14：fcitx5 拼音输入法引擎 + 设置程序（vendor 上游 nix/package.nix，官方 tag 源码构建） | 升级时改 tag 与 narHash |
+| `packages/firefox-zh-cn/default.nix` | Firefox + 官方 zh-CN 界面语言包（在包装层追加，不重编 Firefox） | 升级 firefox 时语言包 URL 自动跟随，哈希重算 |
+| `packages/adw-gtk3-dark-compat/default.nix` | 名为 adw-gtk3-dark 的 GTK 主题 = Adwaita-dark（龙芯无 adw-gtk3） | — |
 | `modules/home.nix` | home-manager 用户层：Caelestia shell、dots 安装与覆写、fcitx5 图标兜底 | 改用户级配置 |
 | `packages/` | 从上游 vendor 的 `caelestia-shell` / `caelestia-cli` / `m3shapes` 表达式与 home-manager 模块（文件头写了来源 rev 与改动） | 跟进上游版本 |
 | `patches/` | 龙芯移植补丁（目前：`utmp-raw` 加 loongarch64） | 上游合并后可删 |
@@ -57,7 +60,10 @@ nix flake check
 
 首次构建会在本地编译 Hyprland 栈、v2ray/v2raya、quickshell、Caelestia 三包等（3A6000 上实测约 2.5 小时含排障，
 纯编译约 1.5 小时）；之后再构建基本只做系统装配，几分钟。可选重件：`nix build .#heavy-apps`（数小时）。
-实测闭包（#21 后）：1794 个路径 / 19.9 GB，内核 7.3.6，v2raya 2.5.16；详见 `../docs/07-caelestia-build.md`。
+实测闭包（#25 后）：1802 个路径 / 20.0 GB，内核 7.3.6，v2raya 2.5.16，WowType 0.7.14；详见 `../docs/07-caelestia-build.md`。
+
+界面语言：系统与应用（Thunar / Kate / Okular / Gwenview / fcitx5 配置工具）为简体中文；Firefox 通过官方 zh-CN 语言包中文化。
+输入法：fcitx5 默认输入法列表 键盘 / 拼音 / WowType，开箱即用；GTK 深色主题为 Adwaita-dark（以 adw-gtk3-dark 之名提供），Thunar 深色模式可读。
 
 ## 部署（已装好 NixOS 的机器上）
 

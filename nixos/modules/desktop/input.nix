@@ -17,6 +17,9 @@
         qt6Packages.fcitx5-chinese-addons # 拼音 / 双拼 / 五笔 / 云拼音
         qt6Packages.fcitx5-configtool
         catppuccin-fcitx5
+        # WowType：Human 指定的输入法（官方仓库 v0.7.14 源码构建，packages/wowtype）；
+        # 引擎 .so + addon/inputmethod 配置在包内 lib/fcitx5 与 share/fcitx5，由本列表挂进 fcitx5 的搜索路径
+        (callPackage ../../packages/wowtype { })
       ];
     };
   };

@@ -28,6 +28,44 @@ let
     };
 
   keyboardIcon = ../dots/icons/keyboard.svg;
+
+  # Firefox + 官方 zh-CN 界面语言包（apps.nix 里的同一个包）
+  firefox-zh-cn = pkgs.callPackage ../packages/firefox-zh-cn { };
+  # 名为 adw-gtk3-dark 的真实深色主题（Caelestia 写的主题名 → Adwaita-dark）
+  adw-gtk3-dark-compat = pkgs.callPackage ../packages/adw-gtk3-dark-compat { };
+
+  # fcitx5 默认输入法列表：键盘 + 拼音 + WowType，默认拼音。
+  # 开机即可用、不用手工加输入法。文件是可写的普通文件（不托管成只读链接——fcitx5 会写回它，避坑 #26 同类问题）。
+  fcitx5Profile = pkgs.writeText "fcitx5-profile" ''
+    [Groups/0]
+    # Group Name
+    Name=Default
+    # Layout
+    Default Layout=us
+    # Default Input Method
+    DefaultIM=pinyin
+
+    [Groups/0/Items/0]
+    # Name
+    Name=keyboard-us
+    # Layout
+    # Layout=
+
+    [Groups/0/Items/1]
+    # Name
+    Name=pinyin
+    # Layout
+    # Layout=
+
+    [Groups/0/Items/2]
+    # Name
+    Name=wowtype
+    # Layout
+    # Layout=
+
+    [GroupOrder]
+    0=Default
+  '';
 in
 {
   imports = [
@@ -53,8 +91,27 @@ in
 
   home.packages = with pkgs; [
     xrdb
-    (noGtkIm pkgs.firefox "firefox") # 清 GTK_IM_MODULE 走 text-input（fcitx5 主题修复）
+    (noGtkIm firefox-zh-cn "firefox") # 清 GTK_IM_MODULE 走 text-input（fcitx5 主题修复）
   ];
+
+  # ---------- GTK 主题（#25：Thunar 深色模式可读）----------
+  # 根因：会话里没有 xsettings 守护进程、也没有 gtk-3.0/settings.ini，GTK3 根本读不到 Caelestia 写进 dconf 的
+  # gtk-theme，回退到内置浅色 Default 主题（黑字），而 Caelestia 写的 thunar.css 把背景刷成深色 → 黑字黑底。
+  # 这里用 home-manager 的 gtk 模块写 settings.ini，让 GTK3/GTK4 明确使用名为 adw-gtk3-dark 的真实深色主题
+  # （packages/adw-gtk3-dark-compat = Adwaita-dark），并声明 prefers-dark。
+  gtk = {
+    enable = true;
+    theme = {
+      name = "adw-gtk3-dark";
+      package = adw-gtk3-dark-compat;
+    };
+    iconTheme = {
+      name = "Papirus";
+      package = pkgs.papirus-icon-theme;
+    };
+    gtk3.extraConfig.gtk-application-prefer-dark-theme = true;
+    gtk4.extraConfig.gtk-application-prefer-dark-theme = true;
+  };
 
   # ---------- dots 覆写（由 HM 托管，只读链接；dots 本体见下方 activation）----------
   xdg.configFile = {
@@ -114,6 +171,29 @@ in
         cp "${caelestia-dots}/starship.toml" "$HOME/.config/starship.toml"
       fi
       mkdir -p "$HOME/.config/caelestia" "$HOME/Pictures/Wallpapers"
+    fi
+  '';
+
+  # ---------- fcitx5 默认输入法列表（#25：开机即可用拼音 / WowType）----------
+  # 规则：profile 不存在 → 写入默认；存在但只是 fcitx5 自动生成的「仅 keyboard-us」原样 → 备份后替换；
+  # 用户已自己加过别的输入法 → 不动（日志提示）。只在文件可写的普通路径上操作，不用只读链接。
+  home.activation.setupFcitx5Profile = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    if [ -n "''${DRY_RUN:-}" ]; then
+      echo "would set up fcitx5 profile from ${fcitx5Profile}"
+    else
+      f="$HOME/.config/fcitx5/profile"
+      mkdir -p "$HOME/.config/fcitx5"
+      if [ ! -e "$f" ]; then
+        cp "${fcitx5Profile}" "$f"; chmod 600 "$f"
+        echo "fcitx5: created default profile (keyboard-us, pinyin, wowtype)"
+      elif ! grep -q "^Name=pinyin" "$f" && ! grep -q "^Name=wowtype" "$f" \
+           && [ "$(grep -c '^\[Groups/0/Items/' "$f")" = "1" ] && grep -q "^Name=keyboard-us" "$f"; then
+        cp -p "$f" "$f.bak.$(date +%Y%m%d%H%M%S)"
+        cp "${fcitx5Profile}" "$f"; chmod 600 "$f"
+        echo "fcitx5: replaced pristine default profile (keyboard-us only) with keyboard-us, pinyin, wowtype (backup kept)"
+      else
+        echo "fcitx5: profile already customized, left untouched ($f)"
+      fi
     fi
   '';
 }

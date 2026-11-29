@@ -19,12 +19,20 @@
   ...
 }:
 
+let
+  # Firefox + 官方 zh-CN 语言包（nixpkgs 源码构建的 firefox 不带语言包，界面只会是英文）
+  firefox-zh-cn = pkgs.callPackage ../../packages/firefox-zh-cn { };
+  # 名为 adw-gtk3-dark 的真实深色主题（Caelestia 写的主题名能解析，Thunar 深色模式可读；docs/07 §11.2）
+  adw-gtk3-dark-compat = pkgs.callPackage ../../packages/adw-gtk3-dark-compat { };
+  # WowType（Human 指定的 fcitx5 输入法）：包里既有引擎（share/fcitx5 + lib/fcitx5）也有设置程序 wowtype-config
+  wowtype = pkgs.callPackage ../../packages/wowtype { };
+in
 {
   programs.fish.enable = true;
 
   environment.systemPackages = with pkgs; [
     # 浏览 / 办公 / 阅读
-    firefox
+    firefox-zh-cn
     kdePackages.okular
     kdePackages.gwenview
     kdePackages.kate
@@ -78,5 +86,11 @@
     polkit_gnome
     papirus-icon-theme
     bibata-cursors
+
+    # GTK 主题：adw-gtk3-dark（龙芯兼容版 = Adwaita-dark），配合 home-manager 写的 gtk-3.0/settings.ini
+    adw-gtk3-dark-compat
+
+    # WowType 输入法设置程序（引擎本体由 i18n.inputMethod.fcitx5.addons 挂进 fcitx5，见 input.nix）
+    wowtype
   ];
 }

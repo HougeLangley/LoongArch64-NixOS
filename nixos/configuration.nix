@@ -59,8 +59,22 @@
 
   # ---------- 时区与语言 ----------
   time.timeZone = "Asia/Shanghai";
+  # 系统中文化（#25）：界面语言由 LC_MESSAGES 决定，必须和 defaultLocale 一样是 zh_CN。
+  # 之前为了"程序提示用英文"单独设了 LC_MESSAGES=en_US，结果 GTK / KDE / Thunar 等所有应用界面都跟着变英文。
   i18n.defaultLocale = "zh_CN.UTF-8";
-  i18n.extraLocaleSettings.LC_MESSAGES = "en_US.UTF-8";
+  i18n.extraLocaleSettings = {
+    LC_MESSAGES = "zh_CN.UTF-8";
+    LC_CTYPE = "zh_CN.UTF-8";
+    LC_TIME = "zh_CN.UTF-8";
+  };
+  # 只生成用到的 locale（默认 all 会构建全部 glibc locale，没必要）；zh_CN 在列
+  i18n.supportedLocales = [
+    "C.UTF-8/UTF-8"
+    "en_US.UTF-8/UTF-8"
+    "zh_CN.UTF-8/UTF-8"
+  ];
+  # GNU gettext 系（GTK/Thunar 等）额外看 LANGUAGE，设成 zh_CN:zh 保证选到简体
+  environment.sessionVariables.LANGUAGE = "zh_CN:zh";
 
   # ---------- 基础命令行工具 ----------
   environment.systemPackages = with pkgs; [
