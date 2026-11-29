@@ -1,5 +1,12 @@
 # nixos/ — LoongArch64（龙芯）NixOS 配方：基础系统 + Caelestia 桌面 + v2rayA
 
+> ⚠️ **照搬本配方前必读：显示器模式是写死的。** `dots/hypr-user.lua` 里有一行
+> `hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@59.95", ... })`，这是本机那台小米 2560×1440 显示器的值。
+> 你的显示器 / 视频接口不同就要先改它：用 `hyprctl monitors` 查自己的输出名和模式（或解 EDID），改完再 rebuild。
+> 不改的后果：轻则这行不生效，重则黑屏 / 显示器报「无信号、超范围」。查法、改法、黑屏后的三种恢复方法见
+> [`../docs/07-caelestia-build.md` 的「显示器配置（必读）」](../docs/07-caelestia-build.md#显示器配置必读照搬配方前先改这一行)。
+
+
 这是整套系统的「配方」：用 NixOS 官方的声明式写法描述一台龙芯机器应该长什么样，
 `nix build` 一下就得到一个完整的系统闭包（可以装进硬盘启动）。在基础系统之上，这一版加了
 Caelestia 桌面（Hyprland + quickshell shell）、v2rayA、最新内核与工具链。
@@ -62,6 +69,7 @@ nix flake check
 纯编译约 1.5 小时）；之后再构建基本只做系统装配，几分钟。可选重件：`nix build .#heavy-apps`（数小时）。
 实测闭包（#25 后）：1802 个路径 / 20.0 GB，内核 7.3.6，v2raya 2.5.16，WowType 0.7.14；详见 `../docs/07-caelestia-build.md`。
 
+显示器模式：固定为 HDMI-A-1 2560x1440@59.95（原生最高分辨率；换机器必改，见上方警告与 docs/07「显示器配置（必读）」）。
 界面语言：系统与应用（Thunar / Kate / Okular / Gwenview / fcitx5 配置工具）为简体中文；Firefox 通过官方 zh-CN 语言包中文化。
 输入法：fcitx5 默认输入法列表 键盘 / 拼音 / WowType，开箱即用；GTK 深色主题为 Adwaita-dark（以 adw-gtk3-dark 之名提供），Thunar 深色模式可读。
 

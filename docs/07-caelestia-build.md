@@ -9,14 +9,19 @@
 
 本文所有输出均为目标机实测摘录。复现入口见 §9。
 
+> ⚠️ **照搬本配方前必读「显示器配置（必读）」一节（紧跟在结果一览之后）。** 配方把显示器模式**写死**在
+> `nixos/dots/hypr-user.lua`（HDMI-A-1、2560x1440@59.95），这是本机那台小米 2560×1440 显示器的值。你的显示器、
+> 你的视频接口很可能不同——不改这一行，轻则那一行不生效，重则黑屏/显示器报「无信号」「超范围」。改法、查法、
+> 黑屏后的三种恢复方法都在那一节里。
+
 ## 0. 结果一览
 
 | 项目 | 结果 |
 |---|---|
 | NixOS / nixpkgs | `27.05.20261127.6aa9dfb (Axolotl)`，nixpkgs `loongson-community/nixpkgs` loong-master 锁定 `6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792`（与基础系统同一提交）；home-manager 锁定 `5f5abf5eb8de62d954232f3797b5bf4505656b91` |
-| **新系统闭包 store path** | **#25 后（中文化 + Thunar 可读 + fcitx5 拼音/WowType，部署用这个）：`/nix/store/j77fcska492zibzffs60dy4yhdq756bn-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**；#21（v2raya 2.5.16）：`/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-…`；#16 原版（v2raya 2.2.7.5）：`/nix/store/ws4jfvci6fsj7181hp7x8k8rwxccsa82-…`（二者名字后缀相同，均已不是最新） |
+| **新系统闭包 store path** | **#29 后（#25 内容 + 显示器模式固化，部署用这个）：`/nix/store/3yqyj5f3qxw9hacdi0pn93kaww8j7k11-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**；#25（中文化 + Thunar 可读 + fcitx5/WowType）：`/nix/store/j77fcska492zibzffs60dy4yhdq756bn-…`；#21（v2raya 2.5.16）：`/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-…`；#16 原版（v2raya 2.2.7.5）：`/nix/store/ws4jfvci6fsj7181hp7x8k8rwxccsa82-…`（二者名字后缀相同，均已不是最新） |
 | 构建命令 | tmux 里：`nix build . --out-link /root/result-desktop --print-build-logs --max-jobs 3 --cores 3 --keep-going --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"`（客户端环境先 export 代理） |
-| 构建结果 | #16：`BUILD_EXIT=0`，BUILD_END 2026-11-28T14:39:00Z；#21 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-28T15:25:32Z；#25 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T10:32:59Z；三次 `nix flake check` 都 `all checks passed!` |
+| 构建结果 | #16：`BUILD_EXIT=0`，BUILD_END 2026-11-28T14:39:00Z；#21 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-28T15:25:32Z；#25 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T10:32:59Z；#29 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T13:01:28Z；四次 `nix flake check` 都 `all checks passed!` |
 | 闭包规模 | #25 后 1802 个 store path，NAR 合计 20,016,014,736 字节（约 20.0 GB）；与 #17 已部署闭包逐名对比只多了 8 类路径（wowtype、adw-gtk3-dark-compat、gnome-themes-extra、fcitx5-profile、HM 的 gtk settings.ini/gtkrc、wowtype-config 的 python 环境），firefox 包装器与 glibc-locales 同名换路径 |
 | 内核 / initrd | `linux-7.3.6/vmlinuz.efi` 23.7 MB + initrd 26.2 MB ≈ 50 MB/代（ESP 2 GiB 足够） |
 | 桌面组件版本 | hyprland 0.57.2、quickshell 0.3.2、caelestia-shell 1.0.0（vendor rev 77a7e1e7）、caelestia-cli（rev ea4cc5e2）、m3shapes 1.0.0（rev 32ad9ce）、qtengine 0.2.4、xdg-desktop-portal-hyprland 1.5.0、greetd 0.10.3 + cage 0.3.1 + foot 1.28.0 + tuigreet 0.11.2（打补丁）、fcitx5 5.1.23 + fcitx5-chinese-addons + **WowType 0.7.14（#25）**、firefox 161.0 **+ 官方 zh-CN 语言包（#25）**、Qt 6.12.0 |
@@ -29,6 +34,72 @@
 | 密码 | `users-groups.json` 含 user 条目；哈希即 `modules/users.nix` 的值（`nix eval` 核对）；明文未出现在任何文件 |
 | SSH | `PasswordAuthentication no`、`PermitRootLogin prohibit-password`（闭包内 sshd_config 核实） |
 | 评估验证 | 默认闭包不含 thunderbird/krita/telegram（0 条路径）；`loongarch64-heavy` 变体含 8 条；#21 后闭包不含 v2raya-2.2.7.5 / v2ray-core-5.49.0 |
+
+## 显示器配置（必读）——照搬配方前先改这一行
+
+**为什么单列一节**：Human 明确要求「公开到 GitHub 的文档和原码要详细提醒用户：完全套用要担心显示器不亮」。
+Hyprland 的显示器模式是配方的一部分；本仓库为了「始终以原生最高分辨率运行」把它写死了（#29），而不是交给
+`preferred` 自动选择。写死的值只对本机那台显示器正确。
+
+### 这一行在哪
+
+```
+nixos/dots/hypr-user.lua
+└── hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@59.95", position = "auto", scale = 1 })
+```
+
+它由 home-manager 托管成 `~/.config/caelestia/hypr-user.lua`（只读链接），在 Caelestia dots 的 `hyprland.lua` 里
+**最后加载**，优先级高于 dots 默认的 `mode = "preferred"`。没有写到的输出名仍走 dots 默认（跟随显示器首选模式）。
+改完要 `sudo nixos-rebuild test --flake /root/nixos#loongarch64` 才会生效（会话内 `hyprctl reload` 也可）。
+
+### 第一步：查你自己的值（二选一）
+
+1. 已经进了桌面：`hyprctl monitors` → 看 `Monitor` 名（如 `DP-1`、`HDMI-A-1`）、`currentMode`（如 `1920x1080@60.00`）、
+   `availableModes`（所有可用模式，带 `(preferred)` 的是 EDID 首选）。
+2. 还没进桌面 / 黑屏：在 TTY 或 SSH 里解 EDID（与架构无关）：
+   ```bash
+   cat /sys/class/drm/card*-*/status          # 找 "connected" 的那个（card1-HDMI-A-1 之类）
+   nix shell nixpkgs#edid-decode -c edid-decode /sys/class/drm/card1-HDMI-A-1/edid | grep -E "Display Product Name|DTD"
+   #  DTD 1 就是首选时序，例如 "DTD 1:  2560x1440   59.950550 Hz"  → mode 写 "2560x1440@59.95"
+   ```
+
+### 第二步：改这一行
+
+把 `output` 改成你的输出名，`mode` 改成你的首选时序（分辨率@刷新率），HiDPI 屏按需改 `scale`（1.5 / 2）。
+想先不重启试一下值对不对，可以在桌面里直接下命令（不写配置、重启即失效）：
+
+```bash
+hyprctl keyword monitor "HDMI-A-1,1920x1080@60,auto,1"   # 立即切换；显示器不接受就说明值不对
+hyprctl keyword monitor ",preferred,auto,1"              # 恢复为自动
+```
+
+### 写错了会怎样（实测与现象）
+
+- 模式显示器不支持：显示器黑屏或 OSD 报「无信号 / 超出范围 / Out of Range」；Hyprland 日志
+  （`$XDG_RUNTIME_DIR/hypr/<签名>/hyprland.log`）里有 `Modesetting … ` 失败或 `invalid mode` 一类记录。
+- 输出名写错（例如你的屏在 DP-1 却写了 HDMI-A-1）：这一行匹配不到任何输出，**不报错也不生效**，该屏按 dots 默认
+  `preferred` 点亮——这是相对安全的一种错。
+- 刷新率写高了（例如 60 Hz 的屏写 @144）：多数显示器直接拒绝，等同第一种。
+
+### 黑屏后的三种恢复方法（按省事程度排序）
+
+1. **切 TTY**：`Ctrl+Alt+F2`～`F6` 任一，登录后执行 `hyprctl keyword monitor ",preferred,auto,1"`（需要
+   `HYPRLAND_INSTANCE_SIGNATURE`，没有就 `export HYPRLAND_INSTANCE_SIGNATURE=$(ls $XDG_RUNTIME_DIR/hypr | tail -1)`）；
+   然后回到 TTY1（`Ctrl+Alt+F1`）看是否点亮。
+2. **回滚代次**：`sudo nixos-rebuild switch --rollback`（改配置前先 `nixos-rebuild list-generations | tail -1` 记下当前代次）；
+   开机时 systemd-boot 菜单也能选上一代。
+3. **直接去掉这一行**：编辑 `nixos/dots/hypr-user.lua` 删掉 `hl.monitor({...})` 整段再 rebuild——dots 默认的 `preferred`
+   对任何显示器都是安全值。应急时也可以先把 `~/.config/caelestia/hypr-user.lua` 这个只读链接换成一份不含该行的普通文件
+   （`rm` 掉链接再写文件，不影响 store），下一次 rebuild 会重新托管。
+
+### 本机的实测数据（2026-11-29，#29）
+
+- EDID：厂商 `XMI`、型号 10161、`Display Product Name: 'Mi Monitor'`，范围 48–144 Hz V、71–214 kHz H、最大点时钟 600 MHz。
+- 首选时序：`DTD 1: 2560x1440 59.950550 Hz`；内核 DRM 枚举出的 2560x1440 模式：59.95（preferred）/ 99.95 / 120.00 / 143.98 Hz；
+  更高分辨率没有——**2560×1440 就是这台显示器的原生最高分辨率**。
+- 当前运行：Hyprland 日志 `Modesetting HDMI-A-1 with 2560x1440@59.95Hz`；grim 截图为 2560×1440。
+- 所以配方固化的值 = 现值 = 原生最高分辨率。想用高刷：把 `@59.95` 改成 `@120.00` 或 `@143.98`（本仓库没有长期验证过高刷）。
+- 新配置用 `Hyprland --verify-config -c …/hyprland.lua` 离线校验：`config ok`（exit 0）。
 
 ## 1. 配方结构
 
@@ -51,7 +122,7 @@ nixos/
 ├── modules/desktop/apps.nix       应用清单（见 §4；只含龙芯实测可构建项）
 ├── modules/desktop/heavy-apps.nix 可选（不在默认配置）：thunderbird / krita / telegram-desktop → 单独 flake 输出 loongarch64-heavy / heavy-apps
 ├── modules/services/v2raya.nix    services.v2raya.enable（package = pkgs.v2raya → 经 overlay 为 2.5.16 自带核心），防火墙放行 2017（Web 界面）
-├── modules/home.nix               home-manager：programs.caelestia（不托管 settings）、dots 两文件覆写、fcitx5 图标兜底、
+├── modules/home.nix               home-manager：programs.caelestia（不托管 settings）、dots 两文件覆写（hypr-user.lua 含写死的显示器模式，见「显示器配置（必读）」）、fcitx5 图标兜底、
 │                                  hyprland-session.target、dots 本体「不存在才复制」的 activation
 ├── modules/users.nix              user / root：公钥、密码哈希（Human 指定值）、组（wheel/video/input/docker）、fish
 ├── packages/v2raya/default.nix            #21：v2raya 2.5.16 + v2raya_core 2.5.16，从官方 v2rayA/v2rayA 源码构建（AGPL-3.0 / MPL-2.0）
@@ -512,4 +583,17 @@ $ wowtype-key-harness（私有无界面 fcitx5 5.1.23 实例，干净环境） �
 $ 真机截图：docs/images/25-thunar-dark-before.png / 25-thunar-dark-after-zh.png / 25-firefox-zh.png
 工作区 nixos/{flake.nix,flake.lock,configuration.nix,modules/home.nix,modules/desktop/apps.nix,modules/desktop/input.nix,
 packages/{wowtype,firefox-zh-cn,adw-gtk3-dark-compat}/default.nix} 与目标机构建源 md5 一致。
+```
+
+### #29 增量重建结果（显示器模式固化）
+
+```
+$ tail /root/build25.log            → PKGS_EXIT=0  BUILD_EXIT=0  CHECK_EXIT=0  (BUILD_END 2026-11-29T13:01:28Z)
+                                      /nix/store/3yqyj5f3qxw9hacdi0pn93kaww8j7k11-nixos-system-loongarch64-27.05.20261127.6aa9dfb
+$ nix flake check                   → all checks passed!；1802 path / 20,016,015,768 字节（比 #25 闭包多 1,032 字节：只有 home-manager 文件与系统装配项重建）
+$ grep 2560x1440@59.95 <home-manager-files>/.config/caelestia/hypr-user.lua → 命中（HM 托管的只读链接目标）
+$ Hyprland --verify-config -c <临时 HOME>/.config/hypr/hyprland.lua（替换了新 hypr-user.lua）→ config ok（exit 0）
+$ edid-decode /sys/class/drm/card1-HDMI-A-1/edid → XMI 10161 'Mi Monitor'；DTD 1: 2560x1440 59.950550 Hz；范围 48–144 Hz
+$ grep "Dumping detected modes" -A5 …/hyprland.log → Mode 0: 2560x1440@59.95Hz (preferred)；Mode 1: 2560x1440@143.98Hz；Mode 2: 2560x1440@120.00Hz
+$ grep "Modesetting HDMI-A-1" …/hyprland.log → Modesetting HDMI-A-1 with 2560x1440@59.95Hz（当前运行值）
 ```
