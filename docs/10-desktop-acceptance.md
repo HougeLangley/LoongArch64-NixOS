@@ -1,6 +1,6 @@
 # 10 — caelestia 桌面交付：对照总卡 #14 四问的验收核对表
 
-- 日期：2026-11-29（凌晨初版；19:15 按最终系统全量更新，含中文化/输入法改进后的复核）
+- 日期：2026-11-29（凌晨初版；19:15 按最终系统全量更新，含中文化/输入法改进后的复核；19:36 #27 配方入库后收尾更新 Q3）
 - 执行：观澜（业务），关联任务 #20（核对表初版）与 #23（机器侧实时复核补录）
 - 核对依据：GitHub 远端实际内容（匿名 + API 实取）＋ 目标机实时状态（SSH/会话内命令实测）＋ 各卡已验收的证据（白砚逐卡独立复跑）
 - 核对边界：目标机 192.168.50.14 全天经历三段状态——① 00:49–06:46 整机离线（根因未定）；② 06:47 恢复、07:13 首次桌面复核完成；③ 07:45 amdgpu 挂死 + 07:53 重启后 SSH 会话挂死（至 16:5x）；17:28 Human 物理断电重启后恢复干净，18:46 部署中文化/输入法改进（Gen 3），19:13 完成本表最终复核。凡依赖实时上机的项按实际时点记录，不臆测、不虚报。
@@ -45,11 +45,11 @@
 
 | 编号 | 核对项 | 状态 | 证据 |
 |---|---|---|---|
-| Q3.1 | 配方完整：flake + 桌面模块 + v2rayA + 内核/工具链 + 补丁 + dots | ✅ 已满足 | 远端仓库实测：`nixos/modules/desktop/{hyprland,audio,fonts,input,apps,heavy-apps}.nix`、`nixos/modules/{kernel,home}.nix`、`nixos/modules/services/v2raya.nix`、`nixos/packages/{caelestia-shell,caelestia-cli,m3shapes,v2raya}/default.nix` + hm-module、`nixos/patches/utmp-raw-loongarch64.patch`、`nixos/dots/`；#25 增加中文化/输入法/深色可读相关模块 |
-| Q3.2 | 构建真正跑通（store path） | ✅ 已满足 | `docs/07`：`#16` 闭包 `ws4jfvci…`（BUILD_EXIT=0，22:39）；`#21` 闭包 `i1smfjlw…`（v2raya 2.5.16，23:25）；`#25` 最终闭包 `j77fcska…`（18:33 BUILD25_END、`CHECK_EXIT=0`、all checks passed）；三次 `nix flake check` 均通过 |
-| Q3.3 | docs/06–09 全部在仓库 | ✅ 已满足 | 远端实测含 `docs/06-caelestia-probe.md`、`docs/07-caelestia-build.md`、`docs/08-caelestia-deploy.md`、`docs/09-upstream-feedback.md` 与截图（本表 docs/10 与 #25 过程图由 #24 一并入库） |
-| Q3.4 | 远端与本地一致、匿名可访问 | ✅ 已满足 | 远端 HEAD = `b975c929d03061746bea0966e7d0025e72b84936`（核对时点）；匿名 `curl https://github.com/HougeLangley/LoongArch64-NixOS` → 200；#24 入库后以最终 HEAD 为准（我会在 #24 推送后复核一次） |
-| Q3.5 | 无 token、无明文口令入库 | ✅ 已满足 | `git log -p --all` 完整 token 形态（`ghp_[A-Za-z0-9]{36}` / `github_pat_…`）命中 0；工作区与历史对 Human 指定明文口令的搜索 0 命中（口令值不写入任何文档；docs/08 原稿与 docs/10 初版各有一处泄漏在推送前被拦下并清除；docs/04 曾短暂含口令的提交已被 amend + force-push 清理，Human 已建议轮换口令） |
+| Q3.1 | 配方完整：flake + 桌面模块 + v2rayA + 内核/工具链 + 补丁 + dots | ✅ 已满足 | 远端仓库实测：`nixos/modules/desktop/{hyprland,audio,fonts,input,apps,heavy-apps}.nix`、`nixos/modules/{kernel,home}.nix`、`nixos/modules/services/v2raya.nix`、`nixos/packages/{caelestia-shell,caelestia-cli,m3shapes,v2raya}/default.nix` + hm-module、`nixos/patches/utmp-raw-loongarch64.patch`、`nixos/dots/`；**#25 中文化/输入法/深色可读配方已入库**（`nixos/configuration.nix` 的 zh_CN 接线、`flake.nix` 的 upstreamV2raya overlay、`nixos/modules/desktop/{apps,input}.nix`、`nixos/modules/home.nix`、`nixos/packages/{wowtype,firefox-zh-cn,adw-gtk3-dark-compat}/default.nix`，#27 推送 `d9f43e1`） |
+| Q3.2 | 构建真正跑通（store path） | ✅ 已满足 | `docs/07`：`#16` 闭包 `ws4jfvci…`（BUILD_EXIT=0，22:39）；`#21` 闭包 `i1smfjlw…`（v2raya 2.5.16，23:25）；`#25` 最终闭包 `j77fcska…`（18:33 BUILD25_END、`CHECK_EXIT=0`、all checks passed）；三次 `nix flake check` 均通过；**#25 闭包 j77fcska 的源码已随 `d9f43e1` 入库并在公开仓库可查** |
+| Q3.3 | docs/06–09 全部在仓库 | ✅ 已满足 | 远端实测含 `docs/06-caelestia-probe.md`、`docs/07-caelestia-build.md`、`docs/08-caelestia-deploy.md`、`docs/09-upstream-feedback.md` 与截图；`docs/07` 已扩至 515 行（含 §11 中文化/输入法章节） |
+| Q3.4 | 远端与本地一致、匿名可访问 | ✅ 已满足 | 远端 HEAD = `d9f43e1bbb9320dfab19694b8fd12b3aee898f6b`（#27 配方入库后核对）；远端 47 个文件 = 本地 `git ls-files` 47（零差异）；`docs/10` 远端与本地逐字节一致；匿名 `curl https://github.com/HougeLangley/LoongArch64-NixOS` → 200 |
+| Q3.5 | 无 token、无明文口令入库 | ✅ 已满足 | `git log -p --all` 完整 token 形态（`ghp_[A-Za-z0-9]{36}` / `github_pat_…`）命中 0；工作区与历史对 Human 指定明文口令的搜索 0 命中（口令值不写入任何文档；docs/08 原稿与 docs/10 初版各有一处泄漏在推送前被拦下并清除；docs/04 曾短暂含口令的提交已被 amend + force-push 清理、旧对象 fab1926 已在本地 purge 且远端历史 0 命中，Human 已建议轮换口令） |
 | Q3.6 | v2rayA 为官方上游最新版（Human 追加要求） | ✅ 已满足 | 仓库 `nixos/packages/v2raya/default.nix` 从 `github.com/v2rayA/v2rayA` tag `v2.5.16` 构建；`nix derivation show` 实取 src URL = `…/v2rayA/v2rayA/archive/refs/tags/v2.5.16.tar.gz`，Go 标记 `conf.Version=2.5.16`；目标机 `v2rayA` 2.5.16 active、面板 2017 → 200 |
 
 ## 四、问题 4：是否把构建/编译/打包的成功经验反馈给上游？
@@ -98,7 +98,7 @@
 ```bash
 # 1) 仓库侧（GitHub，无需 token 即可复跑匿名部分）
 git -C ~/LoongArch64-NixOS ls-files | wc -l
-git -C ~/LoongArch64-NixOS log --oneline -3                    # 核对时点 HEAD=b975c92
+git -C ~/LoongArch64-NixOS log --oneline -3                    # 核对时点 HEAD=d9f43e1
 curl -s https://github.com/HougeLangley/LoongArch64-NixOS -o /dev/null -w '%{http_code}\n'   # 200
 
 # 2) 上游链接（逐条，8 条）
