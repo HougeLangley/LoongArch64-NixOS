@@ -50,6 +50,24 @@ PUSH_EXIT=0
 
 两次收尾提交的推送输出分别为 `d452bc0..03ab7db  main -> main` 与 `03ab7db..97adcee  main -> main`（PUSH_EXIT=0）。
 
+### 2026-11-29 收尾推送（#24：全量核对表 + 门面截图 + 运行事件补记）
+
+| 项 | 值 |
+|---|---|
+| 提交 | `c72ba85`，2026-11-29 19:2x +0800 |
+| 提交信息 | `docs: 收尾——全量核对表 + 门面截图 + 运行事件补记` |
+| 改动 | 9 个文件，+126 / −50：`docs/10-desktop-acceptance.md`（全量版 127 行/20 项，Q1.4 终态哈希、Q1.5 代次 3 实测、Q2.3 扩到 48 项、Q4 8 条）、`docs/08-caelestia-deploy.md`（§9 事件补记 + §9.6 截图终态数字，269 行）、`README.md` / `docs/00-overview.md`（门面图改为 desktop-01 主图 + desktop-02 五应用）、`docs/images/desktop-01/02` 替换为门禁通过版、新增 `docs/images/25-*.png` 三张 #25 过程图 |
+| 推送输出 | `b975c92..c72ba85  main -> main`，PUSH_EXIT=0 |
+| 验证 | 独立 clone：HEAD=c72ba85、44 文件、README/overview/docs/08/10 与三张门面图均与本地逐字节一致；全历史 token/口令 0 命中；仓库页与 raw 截图/文档均 200 |
+
+截图终态（门禁通过，README 引用）：
+
+| 文件 | md5 | 大小 |
+|---|---|---|
+| `desktop-01-caelestia.png` | `50baa539beca70377a9ce45b340c5baa` | 1,311,128 B |
+| `desktop-02-apps.png` | `1863a17627acbdb181042d14df7f9969` | 871,995 B |
+| `desktop-03-lock.png` | `075228238b31a62a1c55bdbad72cc0b9` | 335,269 B |
+
 ### 2026-11-29 验收核对表更新（#24 第二次推送）
 
 | 项 | 值 |
