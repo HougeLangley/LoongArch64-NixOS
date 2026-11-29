@@ -1,12 +1,12 @@
 # 09 — 向上游反馈 LoongArch64 构建经验
 
-- 日期：2026-11-28 / 29
+- 日期：2026-11-28 / 29（最后更新 2026-11-29 08:1x）
 - 执行：玄策（编程）
 - 关联任务：#18 向上游反馈 LoongArch64 构建经验（总卡 #14 第四问「我们的构建、编译、打包的成功经验反馈给上游」）
 - 素材来源：docs/06（探测）、docs/07（配方与构建，§5 补丁 / §7 问题 / §8 素材）、docs/08（部署）、#21（v2raya 2.5.16 打包）
 - 提交账号：GitHub 用户 HougeLangley（总卡给的 token，权限 `repo`；token 与明文口令均未写入任何 issue / PR / 提交）
 
-## 1. 反馈清单（已提交，7 条，覆盖 6 个上游）
+## 1. 反馈清单（已提交，8 条，覆盖 6 个上游）
 
 | # | 上游 | 形式 | 链接 | 解决的真实问题 | 复现 / 证据 |
 |---|---|---|---|---|---|
@@ -17,8 +17,9 @@
 | 5 | **v2rayA/v2rayA** | issue #2157 | https://github.com/v2rayA/v2rayA/issues/2157 | release tag 的 `gui/yarn.lock` 有 7 条 `registry.npmmirror.com` URL，给按官方 registry 打包的下游造成困扰；建议发版前统一 registry 或加 lint | `curl …/v2.5.16/gui/yarn.lock | grep -oE "https://[a-z0-9.-]+/" | sort | uniq -c` → 640 yarnpkg / 7 npmmirror（#21 实测） |
 | 6 | **loongson-community/nixpkgs** | issue #18 | https://github.com/loongson-community/nixpkgs/issues/18 | `pkgs.mpv` 在龙芯上连评估都过不了：包装的 `passthru.tests` 强制求值整个 `mpvScripts`（含 deno / openjdk 依赖），且默认 `youtubeSupport` 拉入依赖 deno 的 yt-dlp；建议测试惰性化 / 可选化 | `nix eval nixpkgs#mpv.drvPath` → Refusing to evaluate package 'deno-2.9.8'（docs/07 §4） |
 | 7 | **loongson-community/nixpkgs** | issue #19 | https://github.com/loongson-community/nixpkgs/issues/19 | `pkgs.v2raya` 停在 2.2.7.5；上游 2.5.16 改为自带 `v2raya_core`、不再用外部 v2ray/xray；附上在龙芯验证过的完整 Nix 表达式与四个哈希 | #21：v2rayA --version 2.5.16、v2raya_core 2.5.16（docs/07 §6） |
+| 8 | **loongson-community/nixpkgs** | issue #20 | https://github.com/loongson-community/nixpkgs/issues/20 | `linuxPackages_latest` 7.3.6 的 `CONFIG_ARCH_MMAP_RND_BITS_MAX=20`，但运行时写 `vm.mmap_rnd_bits=19/20` → EINVAL（14–18 可写）；nixpkgs 按 CONFIG 值写 20 导致 `switch-to-configuration` 退出码 4。附上游 v7.3 代码阅读（只有 riscv 运行时改写）与两种待排查方向（内核补丁 clamp / config 与镜像不一致） | docs/08 §9.3 真机实测（2026-11-29 07:3x） |
 
-「至少 2 个不同上游」：实际覆盖 6 个不同上游（tuigreet、cpptrace、caelestia-dots/cli、caelestia-dots/shell、v2rayA、loongson-community/nixpkgs），全部为可访问的公开链接（HTTP 201 创建）。
+「至少 2 个不同上游」：实际覆盖 6 个不同上游（8 条 issue）（tuigreet、cpptrace、caelestia-dots/cli、caelestia-dots/shell、v2rayA、loongson-community/nixpkgs），全部为可访问的公开链接（HTTP 201 创建）。
 
 提交时的纪律：每条 issue 用英文写、给复现命令与证据、不含内网地址 / 口令 / token；提交前用 GitHub 搜索确认无重复（各仓库 loongarch / mmap_rnd / cpptrace / npmmirror 关键词均为 0 条）。
 
@@ -27,22 +28,20 @@
 - 原计划给 **upsuper/utmp-rs** 直接提 PR（fork → 分支 `loongarch64-support` → 一行改动已提交，commit 35eeb24）：PR 返回 403 "Repository was archived so is read-only"。
   处置：改在受影响方 tuigreet 提 issue（#1），并说明 utmp-rs 已归档、建议 `[patch.crates-io]`。fork `HougeLangley/utmp-rs` 保留（含该提交）供 tuigreet 维护者直接引用。
 
-## 2. 待核实后再提交（1 条）
+## 2. 原待核实项（已核实并提交）
 
-| 上游 | 主题 | 现状 |
-|---|---|---|
-| loongson-community/nixpkgs（或 Linux loongarch） | 部署时 `vm.mmap_rnd_bits=20` 写入失败（19/20 → EINVAL），`switch-to-configuration` 退出码 4，切代中断（青岚在 docs/08 §3.1 用 `boot.kernel.sysctl."vm.mmap_rnd_bits" = 18` 解卡） | **归因待核实**。初步查证：上游 nixpkgs 的 `nixos/modules/config/sysctl.nix` 不是硬编码 20，而是**读内核 configfile 的 `CONFIG_ARCH_MMAP_RND_BITS_MAX`** 写入；Linux v7.3 的 `arch/loongarch/Kconfig` 对 64 位默认 MAX=20；内核 `mm/mmap.c` 的 sysctl 校验就是 min/max。所以「20 被拒」要么是 loong-master 内核配置把 MAX 设成 18、要么切代时还跑在旧内核（6.18.65）上。两者归因完全不同（前者是 nixpkgs 内核配置问题，后者是「切代时 sysctl 来自新内核、运行的是旧内核」的通用问题）。目标机 2026-11-29 00:4x 起不可达（部署验证中），待恢复后在真机读 `/proc/sys/vm/mmap_rnd_bits_max` 与 `/proc/config.gz` 再定稿提交，不凭推断发 issue。 |
+mmap_rnd_bits 一条最初归因存疑（nixpkgs 是读内核 configfile 的 `CONFIG_ARCH_MMAP_RND_BITS_MAX` 写入、不是硬编码；上游 v7.3 的 loongarch 没有运行时改写）。青岚在 #22 取得真机数据（docs/08 §9.3）：运行中的 7.3.6 `CONFIG_ARCH_MMAP_RND_BITS_MAX=20`、默认 12，运行时 14–18 可写、13/19/20 → EINVAL。据此定稿为「内核 CONFIG 声明上限与运行时上限不一致」，2026-11-29 08:1x 提交为 issue #20，正文把实测、nixpkgs 机制、上游代码阅读和两种待排查方向都写明，不替上游下结论。
 
 ## 3. 上游回应
 
-截至 2026-11-29 00:50，各 issue 刚发布，尚无回应。后续回应与处理计划将在本节续记（由 #19 文档卡收录时更新）。
+截至 2026-11-29 08:1x（含后补的 issue #20），8 条 issue 均刚发布，尚无回应。后续回应与处理计划由维护者在本节续记（本文随仓库推送后，以上游页面的实际状态为准）。
 
 ## 4. 被拒 / 待改进 / 后续计划
 
 - utmp-rs PR 被归档拒绝 → 已转为 tuigreet issue；若 tuigreet 维护者希望直接拿补丁分支，fork 已就位。
 - 若 cpptrace 维护者要求，可在真机测试其修复（我们提供 Loongson 3A6000 环境）。
 - v2raya 2.5.16 表达式若被 nixpkgs 接受，可按维护者要求整理成 PR（需他们确认 NixOS 模块 `cliPackage` 的处理方式）。
-- mmap_rnd_bits：见 §2，核实后再提交。
+- mmap_rnd_bits：已核实并提交（issue #20）。
 - 未反馈但值得后续补的：rustc 1.99.1 loongarch64 偶发 SIGSEGV（eza，backtrace 在目标机 build16-attempt5.log，需 rustc 侧能复现才有价值）；`runCommand` 不执行 postBuild（需先确认是否为预期行为）；`prefetch-yarn-deps` 不读代理（nixpkgs 上游，建议 NODE_USE_ENV_PROXY）。
 
 ## 5. 复现入口

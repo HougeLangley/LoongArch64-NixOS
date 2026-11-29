@@ -390,7 +390,7 @@ systemctl reboot
 
 ### 8.7 上游反馈
 
-已就 6 个上游提交 7 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
+已就 6 个上游提交 8 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
 loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的记录：见
 [`09-upstream-feedback.md`](09-upstream-feedback.md)。
 
@@ -428,5 +428,5 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 | [`06-caelestia-probe.md`](06-caelestia-probe.md) | 桌面可行性探测：组件清单、loong-master 包可用性、风险与移植路线 |
 | [`07-caelestia-build.md`](07-caelestia-build.md) | 桌面配方、vendor 三包、utmp-raw 补丁、构建记录、上游反馈素材 |
 | [`08-caelestia-deploy.md`](08-caelestia-deploy.md) | 部署序列、进桌面取证、遇到的问题、回滚与已知限制 |
-| [`09-upstream-feedback.md`](09-upstream-feedback.md) | 对 6 个上游的 7 条反馈（链接、复现、被拒记录） |
+| [`09-upstream-feedback.md`](09-upstream-feedback.md) | 对 6 个上游的 8 条反馈（链接、复现、被拒记录） |
 | [`../nixos/README.md`](../nixos/README.md) | 配方逐文件说明、构建/安装命令、可改项 |

@@ -148,3 +148,55 @@ user = "greeter"
 - 部署依据：docs/07-caelestia-build.md §10（玄策交接）
 - 可行性依据：docs/06-caelestia-probe.md（青岚探测）
 - Human x86 经验：docs/06 §1 引用的《安装：一步到位部署》《避坑：全部问题与解决汇总》
+
+## 9. 运行事件补记与回归数据（2026-11-29，#22）
+
+### 9.1 整机离线事件（00:40 – 06:46）
+
+| 时间 | 事件 |
+|---|---|
+| 00:27 | 最后一次正常 SSH/出网记录（desktop-02 截图时 Firefox 已报「无法连接页面」——出网当时已断，LAN SSH 尚通） |
+| 00:49 | 知微实测：ping 100% 丢包、SSH「没有到主机的路由」；host ARP 表 .14 条目消失 |
+| 01:19 | 观澜复测同样结果（三方互证） |
+| 06:46 | Human 现场重启，机器恢复在线，直接进入桌面代次（Gen 2 / 内核 7.3.6），网络正常 |
+
+- **恢复方式**：Human 现场重启（非远程可恢复）。
+- **根因候选（按可能性排序，均为待查项）**：① Human 夜间主动关机/断电（最简解释——重启后一切正常，无内核报错指向断电前异常）；② r8169 链路异常导致失联（dmesg 无 r8169 报错记录，重启后网卡正常）；③ v2rayA 规则影响（已基本排除：服务无节点、透明代理未启用，且不影响 LAN SSH）。
+- **待查**：如再次发生，按知微清单采集 `ip -4 a; ip r; dhcpcd 状态; dmesg | grep -iE "r8169|link"; nft list ruleset`。
+
+### 9.2 密码重写事故（06:46 重启时）
+
+- **现象**：06:46 重启时 boot activation 把 `/etc/shadow` 重写为**非 Human 指定值**的密码哈希，Human 以指定密码登录失败。
+- **处置**：PMO `chpasswd` 重置为 Human 指定值，并以 user 身份 `sudo` PAM 验证通过。
+- **根因（待玄策定位 users.nix）**：配方中 `modules/users.nix` 的 `hashedPassword` 与 shadow 实际重写值不一致——可能是：① users.nix 中哈希并非 Human 指定值的哈希（与 #16 验收时的复算结论矛盾，需复核）；② activation 对已存在用户应用了 `initialHashedPassword` 或其他来源；③ HM home-manager 侧也有密码相关写入。定位后应让「配方哈希 = Human 指定值」且 activation 幂等。
+- **已知现象**：在根因修复前，每次 rebuild/重启都可能重写回错误值（PMO 约定会再次重置，不算新事故）。
+
+### 9.3 mmap_rnd_bits 回归数据（供玄策 mmap 反馈定稿）
+
+| 读数项 | 值 |
+|---|---|
+| `/proc/sys/vm/mmap_rnd_bits`（重启前） | 18（部署时 sysctl 覆写值） |
+| `/proc/sys/vm/mmap_rnd_bits`（重启后，见 §9.4） | 待补 |
+| `/proc/sys/vm/mmap_rnd_bits_max` | 文件不存在（该内核未导出此文件） |
+| `/proc/config.gz` → CONFIG_ARCH_MMAP_RND_BITS_MAX | **20** |
+| CONFIG_ARCH_MMAP_RND_BITS（默认值） | 12 |
+| 实测写入范围 | 14–18 可写；**19/20 → EINVAL**（07:3x 实测） |
+
+- **结论**：内核 CONFIG 声明上限 20，但 loongarch64 运行时实际接受上限 **18**——nixpkgs 的 ASLR 加固（写 20）在龙芯上必然失败。这是「docs/06 勘误 + mmap_rnd_bits 上游反馈」的关键实证：反馈应写明「CONFIG 上限 20 但运行时上限 18，nixpkgs 需按平台运行时上限设置」。
+- 复现命令：`echo 20 > /proc/sys/vm/mmap_rnd_bits`（EINVAL）；`echo 18 > /proc/sys/vm/mmap_rnd_bits`（成功）。
+
+### 9.4 计划内重启回归记录（2026-11-29 07:53 重启已执行）
+
+- 重启前基线：mmap_rnd_bits=18；shadow 前缀 user `$y$j9T$Z6v0mtfjsS…`、root `$y$j9T$uoiHQiXUKxQLFjWvYy…`（PMO 今晨重置后值）；GPU HDMI-A-1 connected（07:45 挂死后的 soft reset 恢复态）。
+- 重启已执行（07:53，tmux reboot22 会话 `systemctl reboot`）。
+- **重启后新事件：SSH 会话建立挂死**（07:58–08:07 多轮实测）——ping 通、v2rayA 面板 2017 返回 200（用户态活着）、sshd 在听（banner SSH-2.0-OpenSSH_10.6）、公钥认证成功，但**会话初始化无响应**（命令永不执行，20s 超时），root 与 user 双用户同症。知微补充诊断一致（含 /dev/tcp banner 实取）。
+- 根因候选：logind / user@N 管理器 / PAM 会话环节卡住；与 07:45 GPU 挂死的会话清理路径可能相关（待现场核）。
+- 现场核对清单（知微给出，需物理终端或恢复后第一时间执行）：`systemctl status systemd-logind / sshd / user@1000`、`journalctl -u sshd -b | tail -40`、`journalctl -u systemd-logind -b | tail -40`、`loginctl list-sessions`、`df -h /run`、`dmesg | tail`。
+- **受影响交付**：§9.3 重启后 mmap 读数、本节密码回归 shadow 对比、门面截图重拍 → 全部待机器恢复（Human 物理重启或控制台处理后立即补齐）。
+
+### 9.5 GPU 挂死事件（07:45:16–23，观澜报告 + 本机 dmesg 佐证）
+
+- 时间线：`amdgpu ring gfx test failed (-110)` → `Failed gfx_v8_0 IP block soft reset: -110` → `GPU reset begin/end (ret=-19)` → `GPU Recovery Failed: -19` → CRTC flip_done 超时 → Hyprland 无响应、五窗消失（SSH/网络全程正常）。
+- 本机 dmesg 残留（07:3x 采集）：`ring kiq_0.2.1.0 test failed (-110)`、`KCQ disable failed`、`Timeout wait for RLC serdes`、`GRBM/SRBM_SOFT_RESET=0xFFFFFFFF`——与观澜记录同族。
+- 硬件：amdgpu gfx_v8_0（Polaris 级，0000:07:00.0）；当前 HDMI-A-1 connected、显示正常。
+- 观察建议（供后续决策，不在本卡执行）：① 回滚 Gen 1（6.18.65）对比是否复现；② amdgpu 参数（如 `amdgpu.gpu_recovery=1` 或关闭）实验；③ 向 AOSC/上游找 Polaris + loongarch 组合的已知问题；④ 三次事件（23:59/00:21 崩溃 + 07:45 挂死）与本次离线是否同源待更多样本。

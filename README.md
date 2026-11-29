@@ -16,7 +16,7 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | 构建系统闭包 | ✅ 已通过 | `docs/02-build.md` |
 | 抹盘安装到 NVMe | ✅ 已完成并首启验证 | `docs/03-install.md` |
 | caelestia 桌面 | ✅ 已部署并验证真实进桌面 | `docs/07-caelestia-build.md`、`docs/08-caelestia-deploy.md` |
-| 上游反馈 | ✅ 7 条 issue / 6 个上游 | `docs/09-upstream-feedback.md` |
+| 上游反馈 | ✅ 8 条 issue / 6 个上游 | `docs/09-upstream-feedback.md` |
 | 推送 GitHub | ✅ 已完成 | https://github.com/HougeLangley/LoongArch64-NixOS |
 
 ### 先看结论：构建真的通过了
@@ -60,7 +60,7 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 （obsidian、android-studio、google-chrome）、LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam；
 GTK 应用回落到默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。逐项原因见 [docs/07 §4](docs/07-caelestia-build.md)。
 
-**向上游反馈**：已就 6 个上游提交 7 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
+**向上游反馈**：已就 6 个上游提交 8 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
 loongson-community/nixpkgs），链接、复现方法与一条被归档仓库拒绝的记录见
 [docs/09-upstream-feedback.md](docs/09-upstream-feedback.md)。
 
