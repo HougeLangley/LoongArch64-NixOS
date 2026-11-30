@@ -393,7 +393,7 @@ systemctl reboot
 
 - QQ 音乐：龙芯无官方包（微信/QQ/WPS 已由 liblol 支持，见 8.6）；Chromium 系与 Electron 应用（obsidian、chrome、android-studio）不可构建；
   LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam 同样不可用——原因见 `07` §4。
-- deepseek-harness-desktop：官方桌面版运行时是 Electron（龙芯无 Electron 资产），无法原生打包；已提供 `nixos/packages/dsh-launcher`（独立 Firefox 应用窗口 + 系统菜单「DSH」），并向上游提 feature request（`11` §3.5）。
+- deepseek-harness-desktop：官方桌面版运行时是 Electron（龙芯无 Electron 资产）；已提供 `nixos/packages/dsh-launcher`（系统菜单「DSH」，独立 Firefox 应用窗口）——但 DSH 本体依赖的原生模块无 loong64 预编译件，龙芯上无法原生运行；可把 `DSH_WEB_URL` 指向局域网内已跑 DSH 的机器。上游 feature request 见 `11` §3.5。
 - GTK 应用使用默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。
 - 未使用 NetworkManager（沿用 dhcpcd），Caelestia 的网络状态小组件不显示。
 - `telegram-desktop` 在 `loongarch64-heavy` 变体里（本地编译数小时，不在默认闭包）；`thunderbird`（需数小时本地编译且被 rustc SIGBUS 打断）与 `krita`（依赖的 mlt 在龙芯 configure 失败）暂缓，原因见 `modules/desktop/heavy-apps.nix` 注释。
