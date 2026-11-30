@@ -61,6 +61,18 @@ PUSH_EXIT=0
 
 说明：本轮把 #38（四件套部署）、#39（DSH 启动器）、#41（144Hz）三张已验收卡的产物一次入库，同时消除了「README 写 @144 而配方仍 @59.95」的不一致窗口。
 
+### 2026-11-30 DSH 原生运行成果同步与最终推送（#45）
+
+| 项 | 值 |
+|---|---|
+| 提交 | `ffe541e`，2026-11-30 21:4x +0800 |
+| 内容 | README / overview / docs/10 的 DSH 原生运行说明与 Q6 五项核对；docs/07 §14、docs/08 §14/§15、docs/11 §3.5、docs/09 §8 的 #43/#44 记录与上游 PR 待提状态；`nixos/patches/dsh-node-addon-loongarch`（9 文件）+ `nixos/scripts/{apply-local-identity,check-identity-before-switch}.sh` + dsh-launcher token 逻辑 + input/users 接线；docs/images 新增 43-*/44-* 五张实机截图 |
+| 推送输出 | `75aa602..ffe541e  main -> main`，PUSH_EXIT=0 |
+| 验证 | 匿名 clone：HEAD=ffe541e、**76 文件 = 本地 git ls-files 76**；README/overview/docs/07/08/09/10/11 与补丁脚本均与本地逐字节一致；**文本五口径全历史 0 命中**（用户名/口令/token/私钥/公钥实体）；仓库页 200 |
+| 图像脱敏 | 19 张截图逐张人工复核：5 张含用户名的旧图（desktop-02/03、39-dsh、25-thunar-before/after）已用底色融合框遮盖「完整用户名 + 截断前缀 + 路径栏 + 提示符」；其余 14 张确认干净 |
+
+**历史图片说明**：早期提交里仍有未脱敏的旧截图（图片像素无法被文本扫描或 `git filter-repo` 的文本路径识别）；本仓库当前版本已全部脱敏。若需连历史一并清除，需单独的「含图片的历史重写」动作（会改变全部提交哈希、所有协作者需重新 clone），由 Human/主理人决定。
+
 ### 2026-11-30 五款应用文档同步（#37 首版）
 
 | 项 | 值 |
