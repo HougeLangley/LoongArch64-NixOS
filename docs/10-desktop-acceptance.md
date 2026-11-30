@@ -32,12 +32,25 @@
 | Q2.5 | 不可用项列明原因与替代、归档负责卡 | ✅ 已满足（清单见下） | `docs/07 §4` 逐项写明实测原因；缺口归 Human 决策或后续卡；adw-gtk3 已在 #25 以兼容主题方式解决（不再列为缺口） |
 
 **Q2 缺口清单（如实列明，均非本次可自行补齐）**
-- **qq / wechat / qqmusic**：nixpkgs 为 x86_64 预编译二进制，龙芯无包 → 需 Human 决策（AOSC 移植 / wine / web 版）
+- **qq / wechat**：已由 liblol 兼容层支持（#34 实机运行，见 Q5 与 `docs/07 §12`），不再列为缺口；**qqmusic** 仍无龙芯包
 - **Chromium 系与 Electron 应用**（obsidian、google-chrome、android-studio 等）：Chromium 构建系统 `target_cpu` 无 loongarch64 → 浏览器用 firefox 替代
 - **libreoffice**：依赖 openjdk-minimal-jre-21（龙芯无 openjdk 包）→ 办公套件暂缺
 - **openjdk17/21、godot_4、android-studio**：平台不支持 / x86 预编译 → Godot/Android 开发环境暂不可行
 - **localsend**（flutter 预编译）、**obs-studio**（meta 无 loongarch64）、**yt-dlp**（deno）、**nix-ld**（_auxv 无 loongarch64）、**steam**（x86 客户端）：同上，见 docs/07 §4
 - **hermes-agent / Firecrawl / ZeroTier**：范围待 Human 定，另立卡
+
+
+### Q5 五款国内常用应用（#34 实机验证）
+
+| 编号 | 核对项 | 状态 | 证据 |
+|---|---|---|---|
+| Q5.1 | 微信经 liblol 启动 | ✅ 已满足 | `docs/images/34-wechat-login-loongarch64.png`（登录二维码，07:36） |
+| Q5.2 | QQ 经 liblol 启动 | ✅ 已满足 | `docs/images/34-qq-login-loongarch64.png`（扫码登录 + 5 个 Electron 进程，07:37） |
+| Q5.3 | WPS 365 启动 | ✅ 已满足 | `docs/images/34-wps-eula-loongarch64.png`（中文 EULA 完整渲染，9 进程，08:06） |
+| Q5.4 | telegram-desktop 构建并运行 | ✅ 已满足（bonus） | clang 21.1.8 构建 `/nix/store/ay5w78yi…-telegram-desktop-7.4.4`，`docs/images/34-telegram-welcome-loongarch64.png`；GCC 三轮崩溃对照见 `docs/07 §12.4` |
+| Q5.5 | la_ow_syscall 模块加载 | ✅ 已满足（test 激活）；重启自加载待 #36 | `lsmod` 实测 81920 已加载、dmesg「module successfully initialized」；模块文件在 `/run/current-system/kernel-modules/.../updates/` |
+| Q5.6 | deepseek-harness-desktop | ⛔ 短期不可行（如实记录） | 运行时为 Electron、龙芯无资产；替代方案见 `docs/11 §3.5` 与 README |
+| Q5.7 | fcitx5 中文输入回归 | ✅ 已满足 | 见 Q2.3/Q2.4（wowtype-check 7/0、候选窗截图） |
 
 **可选（独立 flake 输出，非默认闭包）**：thunderbird、krita、telegram-desktop（`nixosConfigurations.loongarch64-heavy` / `packages.heavy-apps`）。
 

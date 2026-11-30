@@ -379,16 +379,28 @@ systemctl reboot
 浏览器打开 `http://<机器IP>:2017` 创建管理员、导入订阅；局域网共享在「设置 → 地址与端口」开启。
 注意：代理的端到端连通性取决于你自己的节点，属一次性人工配置。
 
-### 8.6 已知限制（如实记录）
+### 8.6 五款国内常用应用与 liblol 兼容层
 
-- QQ/微信/QQ音乐：龙芯无官方包；Chromium 系与 Electron 应用（obsidian、chrome、android-studio）不可构建；
+微信、QQ、WPS 的官方龙芯包是"旧世界 ABI"（`GLIBC_2.27` 等符号 + `/lib64/ld.so.1` 解释器），新世界 NixOS 直接运行会报版本错误。本仓库的解法：
+
+- **内核模块** `la_ow_syscall`（AOSC liblol 的一部分）：给新世界内核补旧世界系统调用，随主系统启动加载（`nixos/modules/kernel.nix` 的 `boot.kernelModules`）；
+- **用户空间库** `liblol`：重映射 glibc 符号版本；三个应用的包在安装阶段把解释器改写为 liblol 的 `preload/ld.so.1`、RUNPATH 前置，多进程应用拉起的子进程同样生效；
+- **放置**：模块进主系统（极小），三款闭源应用进 `loongarch64-heavy` 变体（主闭包保持全自由软件）。
+
+用户视角：**从应用菜单直接打开，无需任何环境变量**。排查：`lsmod | grep la_ow` 看模块是否在位；起不来时看 `journalctl -b -k | grep -i la_ow` 与 `coredumpctl`。回滚：去掉 `boot.kernelModules` 里的 `la_ow_syscall` 重新 switch 即可，不影响系统其他部分。详见 `07` §12、`11`（新旧世界 ABI 背景与调研）。
+
+### 8.7 已知限制（如实记录）
+
+- QQ 音乐：龙芯无官方包（微信/QQ/WPS 已由 liblol 支持，见 8.6）；Chromium 系与 Electron 应用（obsidian、chrome、android-studio）不可构建；
   LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam 同样不可用——原因见 `07` §4。
+- deepseek-harness-desktop：社区 Tauri 仓库的运行时是 Electron（龙芯无 Electron 资产），短期不可行；替代方案见 `11` §3.5。
 - GTK 应用使用默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。
 - 未使用 NetworkManager（沿用 dhcpcd），Caelestia 的网络状态小组件不显示。
 - thunderbird/krita/telegram 在 `loongarch64-heavy` 变体里，本地编译数小时，不在默认闭包。
 - 部署后若需长期开机直进桌面，可把 greetd 的 autologin 配置从临时（`/run`）迁到持久配置（见 `08` §6/§7）。
 
-### 8.7 上游反馈
+
+### 8.8 上游反馈
 
 已就 6 个上游提交 8 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
 loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的记录：见
@@ -416,6 +428,10 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 | `caelestia scheme set` 不生效或报 scheme.current 缺失 | `~/.config/hypr` 只读、CLI 需完整 PATH | `chmod -R u+w ~/.config/hypr` 后重跑；并把 `current.lua` 链接到 `default.lua`（`08` §3.5） |
 | 桌面里 `hyprctl dispatch exec` 报 Lua 语法错 | Hyprland 0.57 的 Lua 配置引擎差异 | 改用会话内环境直接拉起应用（`08` §3.2） |
 | 部署后出网异常/机器从外部不可达 | 待排查：r8169 与新内核、v2rayA TUN 规则、断电 | 现场先看 `ip a`、`ip r`、`dmesg` 里的 r8169 记录、`nft list ruleset`、`systemctl status dhcpcd` |
+
+| 微信 / QQ / WPS 启动报 `GLIBC_2.27 not found` | 没走 liblol 兼容加载器 | 从应用菜单启动（配方包装器已把解释器指向 `liblol/preload/ld.so.1`）；自建启动命令时同样要经该加载器，见 8.6 与 `07` §12.3 |
+| `lsmod` 里没有 `la_ow_syscall` | 树外模块只在开机时的模块树里加载 | 确认 `boot.kernelModules` 含 `la_ow_syscall` 后**重启**（`nixos-rebuild test` 只激活系统，不重载模块树） |
+| 三款应用启动后闪退/黑窗 | 旧世界系统调用缺失或子进程没走兼容层 | `journalctl -b -k | grep -i la_ow`、`coredumpctl`；确认模块已加载、应用经包装器启动（多进程应用的子进程靠 RUNPATH 前置生效） |
 
 ## 10. 文档索引
 
