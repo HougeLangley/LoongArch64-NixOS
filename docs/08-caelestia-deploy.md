@@ -469,7 +469,7 @@ XMODIFIERS=@im=fcitx
 
 **普通应用 ✅（20:45–20:47，重启后，自动化键入 + 剪贴板实取）**
 
-- foot：候选框 + 上屏两帧（**图像待补**：原始截图含目标机用户名，重截脱敏后补入；测试时两帧均已核对内容）。
+- foot：候选框 + 上屏两帧（`40-foot-candidate.png` / `40-foot-committed.png`；已脱敏——Kate 面包屑与 Thunar 侧栏书签用底色融合框遮盖）。
 - Thunar 重命名框：第二次上屏 `你好.txt`（`thunar-clip2.txt` 11 字节 = `你好.txt\n`）。
 - Kate（Qt6）：第二次上屏 `你好`（`kate-clip2.txt` 7 字节）；首次尝试上屏的是原始拉丁串 `nihao`，说明第一次 Ctrl+Space 未切到拼音，第二次成功——候选与上屏行为正常。
 - 注意：Kate 是 Qt6，走复数变量，只能证明通用通路；Qt5 通路必须由 WPS 证明。
