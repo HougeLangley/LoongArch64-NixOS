@@ -209,8 +209,10 @@
         heavy-apps = pkgs.buildEnv {
           name = "heavy-apps";
           paths = with pkgs; [
-            thunderbird
-            krita
+            # thunderbird / krita 暂缓（原因与恢复条件见 modules/desktop/heavy-apps.nix）
+            # thunderbird
+            # krita 暂缓（mlt 在龙芯 configure 失败，见 modules/desktop/heavy-apps.nix）
+            # krita
           ] ++ [
             telegram-desktop
             qq-loongarch64
@@ -227,6 +229,8 @@
         wowtype = pkgs.callPackage ./packages/wowtype { };
         # #34：旧世界 ABI 兼容层（la-ow-syscall 内核模块 + liblol 用户空间）、三款国产应用（官方 LoongArch64
         # 包重打包，经 liblol 加载器启动）、telegram-desktop（gcc15 + 关 tlottie 计时单测）
+        # #39：DSH 桌面启动器（独立 Firefox 应用窗口 + .desktop），主系统 apps.nix 也装入
+        dsh-launcher = pkgs.callPackage ./packages/dsh-launcher { firefox = pkgs.callPackage ./packages/firefox-zh-cn { }; };
         inherit
           la-ow-syscall
           liblol

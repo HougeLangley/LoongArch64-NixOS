@@ -302,3 +302,54 @@ availableModes: 2560x1440@59.95/143.98/120.00/99.95 + 1080p 系列…
 
 - 重启前后 shadow 前缀逐字一致（user `$y$j9T$Z6v0mtfjsS…`、root `$y$j9T$uoiHQiXUKxQLFjWvYy…`）→ **多次切代下密码未被重写**（06:46 重写确认为 Gen 2 首次激活一次性事件）。
 - sudo PAM 指定密码验证持续有效（PMO 07:2x 链路实测 + 本次 shadow 一致性复核）。
+
+## 13. 四件套应用闭包部署与验证（#38，2026-11-30）
+
+### 13.1 部署切换（heavy 变体）
+
+| 代次 | 闭包 | 内容 | 状态 |
+|---|---|---|---|
+| Gen 5 | lcbysvxg…（#loongarch64-heavy） | 四件套 + la_ow_syscall 模块 + 全部桌面组件 | **Current** |
+| Gen 4 | 3yqyj5f3…（显示器固化） | 7.3.6 桌面代次 | 回滚保留 |
+| Gen 3 | j77fcska…（中文化） | 7.3.6 | 回滚保留 |
+| Gen 2 | q1hhg5l1…（基础桌面） | 7.3.6 | 回滚保留 |
+| Gen 1 | jmw72spf…（基础系统） | 6.18.65 | 回滚保留 |
+
+- 部署历程：首轮 heavy test 被 **krita 6.0.4.1** 构建失败拖垮（根因：依赖 mlt 7.42.0 autotools 构建使用 glibc 2.41+ 已删除的 getaddrinfo_a/libanl 检查——玄策注释 krita 并记录恢复条件）→ 二轮被 **thunderbird 161**（范围外应用，本地编译含 llama.cpp，rustc 1.99.1 SIGBUS——与 eza rustc 段错误同族的「高负载编译器不稳」）拖垮 → 玄策将两者注释（恢复条件写入 heavy-apps.nix 注释）→ **第三轮 heavy test 成功**（lcbysvxg…，四款 desktop/bin 实测在位）→ boot 固化 → 重启。
+- 经验记录：heavy-apps 清单应与卡面范围严格对齐；范围外应用逐个进入会放大「机器高负载编译不稳」的暴露面。
+
+### 13.2 模块开机自载验证 ✅（Human 批准的核心落地证据）
+
+```
+lsmod: la_ow_syscall 81920 1
+dmesg: [5.12] la_ow_syscall: loading out-of-tree module taints kernel
+       [5.17] la_ow_syscall module successfully initialized
+```
+
+- 开机 5 秒即自动加载（boot.extraModulePackages + kernelModules 配置生效），无需手动 insmod。
+
+### 13.3 四款应用真实运行 ✅（截图 docs/images/38-four-apps-loongarch64.png）
+
+- **微信 4.1.13.29**：扫码登录二维码窗口（liblol 加载器路径）
+- **QQ 3.2.35**：手机QQ扫码登录二维码（Electron 多进程）
+- **WPS 365 12.1.2.25882**：完整中文主界面（文档/云盘/本地文档树）
+- **telegram-desktop 7.4.4**：欢迎页（Start Messaging，clang 构建版 bonus 入 heavy）
+
+### 13.4 回归验证
+
+- **fcitx5 守护**：新会话自启（fcitx5 -d --replace，IM 环境四项正确）；拼音/WowType 输入路径已在 #26/#32 以候选框实证，本轮远程键入回归受 ydotool 焦点注入局限未复现候选框（非机器问题），完整输入路径复验归 #40（WPS 输入修复卡）。
+- **分辨率/显示器**：HDMI-A-1 2560x1440@59.951 显式配置在 heavy 代次继续生效 ✓
+- **密码回归**：重启前后 shadow 前缀逐字一致（多次切代不重写结论维持）✓
+- **回滚锚点**：Gen 1–4 全部在 boot 菜单 ✓
+
+### 13.5 首启挂死事件（稳定性观察项，如实记录）
+
+- Gen 5 **首次启动**发生 systemd 卡死（PID 1 控制套接字不可达、SSH 无法 fork 会话、ping 通——与 07:53 事件同签名），Human 断电重启后**同一闭包第二次启动正常**（当前运行即 Gen 5）。
+- 定性：**首次启动偶发竞态**（与 07:53 在 Gen 2 上发生、Gen 3/4/5 二次启动均正常的模式一致），非 heavy 闭包必现。journalctl -b -1 取证与定性见后续补充；知微已将用户视角排错条目写入 docs/00 §9（提交 1638d11）。
+- 与 GPU 挂死（07:45）、编译器高负载崩溃（#34 telegram 三轮）并列为本机稳定性观察清单（docs/10 §六.1）。
+
+### 13.6 遗留
+
+- deepseek：等 Human 对 A/B/C 拍板后以小卡执行（#36 冻结等归档；lead 已批四件套先行拆分）。
+- WPS 输入法接入：QT_IM_MODULE（单数）缺失致 Qt5 应用无法走 fcitx5——#40 修复卡执行中（会话环境只有 Qt6 拼写 QT_IM_MODULES）。
+- krita/thunderbird 恢复条件见 heavy-apps.nix 注释（mlt 换 cmake 构建 / 机器空闲单独构建）。

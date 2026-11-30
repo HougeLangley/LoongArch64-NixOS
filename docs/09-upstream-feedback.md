@@ -6,7 +6,7 @@
 - 素材来源：docs/06（探测）、docs/07（配方与构建，§5 补丁 / §7 问题 / §8 素材）、docs/08（部署）、#21（v2raya 2.5.16 打包）
 - 提交账号：GitHub 用户 HougeLangley（总卡给的 token，权限 `repo`；token 与明文口令均未写入任何 issue / PR / 提交）
 
-## 1. 反馈清单（已提交，8 条，覆盖 6 个上游）
+## 1. 反馈清单（已提交，9 条，覆盖 7 个上游；第 9 条为 #39 追加）
 
 | # | 上游 | 形式 | 链接 | 解决的真实问题 | 复现 / 证据 |
 |---|---|---|---|---|---|
@@ -17,6 +17,7 @@
 | 5 | **v2rayA/v2rayA** | issue #2157 | https://github.com/v2rayA/v2rayA/issues/2157 | release tag 的 `gui/yarn.lock` 有 7 条 `registry.npmmirror.com` URL，给按官方 registry 打包的下游造成困扰；建议发版前统一 registry 或加 lint | `curl …/v2.5.16/gui/yarn.lock | grep -oE "https://[a-z0-9.-]+/" | sort | uniq -c` → 640 yarnpkg / 7 npmmirror（#21 实测） |
 | 6 | **loongson-community/nixpkgs** | issue #18 | https://github.com/loongson-community/nixpkgs/issues/18 | `pkgs.mpv` 在龙芯上连评估都过不了：包装的 `passthru.tests` 强制求值整个 `mpvScripts`（含 deno / openjdk 依赖），且默认 `youtubeSupport` 拉入依赖 deno 的 yt-dlp；建议测试惰性化 / 可选化 | `nix eval nixpkgs#mpv.drvPath` → Refusing to evaluate package 'deno-2.9.8'（docs/07 §4） |
 | 7 | **loongson-community/nixpkgs** | issue #19 | https://github.com/loongson-community/nixpkgs/issues/19 | `pkgs.v2raya` 停在 2.2.7.5；上游 2.5.16 改为自带 `v2raya_core`、不再用外部 v2ray/xray；附上在龙芯验证过的完整 Nix 表达式与四个哈希 | #21：v2rayA --version 2.5.16、v2raya_core 2.5.16（docs/07 §6） |
+| 9 | **dsh-tauri/deepseek-harness-desktop** | issue #1653（2026-11-30，#39） | https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653 | 功能请求：把 WebView 运行时做成 Cargo 构建期 feature（默认 Electron，可选 wry），让没有 Electron 发行版的平台（龙芯 LoongArch64：Electron 44.7.0 只有 x64/arm64，AOSC 亦无 electron 包）能自行用 wry 构建、由龙芯社区维护；明确不要求团队重新支持 wry（尊重 #1434 / PR #1307 的立场）；若不接受，询问是否接受社区 fork。英文正文 + 中文摘要，按其 feature_request 模板 | docs/07 §13、docs/11 §3.5：v0.34.0 的 lib.rs 全是 `ElectronRuntime`、无 wry 分支 |
 | 8 | **loongson-community/nixpkgs** | issue #20 | https://github.com/loongson-community/nixpkgs/issues/20 | `linuxPackages_latest` 7.3.6 的 `CONFIG_ARCH_MMAP_RND_BITS_MAX=20`，但运行时写 `vm.mmap_rnd_bits=19/20` → EINVAL（14–18 可写）；nixpkgs 按 CONFIG 值写 20 导致 `switch-to-configuration` 退出码 4。附上游 v7.3 代码阅读（只有 riscv 运行时改写）与两种待排查方向（内核补丁 clamp / config 与镜像不一致） | docs/08 §9.3 真机实测（2026-11-29 07:3x） |
 
 「至少 2 个不同上游」：实际覆盖 6 个不同上游（8 条 issue）（tuigreet、cpptrace、caelestia-dots/cli、caelestia-dots/shell、v2rayA、loongson-community/nixpkgs），全部为可访问的公开链接（HTTP 201 创建）。
@@ -76,3 +77,18 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 3. 上游修复/合入的，在目标机（Gen 3，内核 7.3.6，可回滚）验证后回帖确认；
 4. 无回应的继续记录，不催促、不重复轰炸；
 5. 建议下次跟进时点：**2026-12-01 之后**（距今约 2 天），或任一 issue 出现新评论时立即处理。
+
+## 7. #39 追加：dsh-tauri 功能请求（2026-11-30，玄策）
+
+- issue：https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653（标题格式按其模板：`` `运行时` | …``）。
+- 提交前查重：仓库内搜 loongarch = 0；相关但不同的 #1331（macOS Electron 性能异议）、#1434（"建议用 Tauri 取代 Electron"，维护者回复：不再用 wry，PR #1307，最后支持 wry 的是 v0.25.2，"没法维护两个运行时"）。本请求据此只提"构建期选项、社区维护"，不提"换回 wry"。
+- 跟进要点：维护者 hairyf 态度是"以用户用得舒服为主、Tauri 不代表限制运行时"；若被拒，退路是社区 fork（已在 issue 里询问接受度）。下轮跟进按 §6 的复核要求执行。
+
+## 8. 待发：DeepSeek `node-addon-*` 缺 loong64 预编译件（#39 发现，2026-11-30）
+
+- 事实：`@deepseek-ai/node-addon-{require-builtin,system,landlock-run,…}` 在 npm 上只有 `-linux-x64` / `-linux-arm64` 平台包；`dsh web` 在龙芯上
+  `No usable native binding found for node-addon-require-builtin-linux-loong64-gnu`；包 README 明言发布版不附带源码、找不到平台包即失败。
+- 渠道：`deepseek-ai/deepseek-harness` 与 `deepseek-ai/dsh-node-addon-require-builtin` 都关闭了 issues；前者开了 GitHub Discussions
+  （分类 Announcements / General / Ideas / Polls / Q&A / Show Your Plugins!），可用 GraphQL `createDiscussion` 发到 "Ideas"。
+- 状态：**未发**，等 PMO/Human 决定（#39 Thread seq 6 选项 B）。诉求草案：请为 node-addon-* 的 CI 增加 loongarch64-linux-gnu（glibc）目标，
+  发布 `*-linux-loong64-gnu` 平台包；附本机复现（nodejs 24.22.3、NixOS 27.05 loongarch64、3A6000）与 node-pty 已能在龙芯现场编译的事实。

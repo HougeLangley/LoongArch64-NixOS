@@ -10,7 +10,7 @@
 本文所有输出均为目标机实测摘录。复现入口见 §9。
 
 > ⚠️ **照搬本配方前必读「显示器配置（必读）」一节（紧跟在结果一览之后）。** 配方把显示器模式**写死**在
-> `nixos/dots/hypr-user.lua`（HDMI-A-1、2560x1440@59.95），这是本机那台小米 2560×1440 显示器的值。你的显示器、
+> `nixos/dots/hypr-user.lua`（HDMI-A-1、2560x1440@144，#41 起；不稳时退 @120），这是本机那台小米 2560×1440 显示器的值。你的显示器、
 > 你的视频接口很可能不同——不改这一行，轻则那一行不生效，重则黑屏/显示器报「无信号」「超范围」。改法、查法、
 > 黑屏后的三种恢复方法都在那一节里。
 
@@ -46,7 +46,7 @@ Hyprland 的显示器模式是配方的一部分；本仓库为了「始终以�
 
 ```
 nixos/dots/hypr-user.lua
-└── hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@59.95", position = "auto", scale = 1 })
+└── hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@144", position = "auto", scale = 1 })   # #41：144Hz；不稳退 @120（见下）
 ```
 
 它由 home-manager 托管成 `~/.config/caelestia/hypr-user.lua`（只读链接），在 Caelestia dots 的 `hyprland.lua` 里
@@ -99,7 +99,20 @@ hyprctl keyword monitor ",preferred,auto,1"              # 恢复为自动
 - 首选时序：`DTD 1: 2560x1440 59.950550 Hz`；内核 DRM 枚举出的 2560x1440 模式：59.95（preferred）/ 99.95 / 120.00 / 143.98 Hz；
   更高分辨率没有——**2560×1440 就是这台显示器的原生最高分辨率**。
 - 当前运行：Hyprland 日志 `Modesetting HDMI-A-1 with 2560x1440@59.95Hz`；grim 截图为 2560×1440。
-- 所以配方固化的值 = 现值 = 原生最高分辨率。想用高刷：把 `@59.95` 改成 `@120.00` 或 `@143.98`（本仓库没有长期验证过高刷）。
+- #29 时固化的是 59.95（首选时序）；**#41（2026-11-30）起默认改为 `@144`**，实测与回退见下节「高刷（144Hz）」。
+
+#### 高刷（144Hz，#41）
+
+- 配方：`nixos/dots/hypr-user.lua` 的 `mode = "2560x1440@144"`（Hyprland 取最接近的 143.98Hz 档）。
+- 实测（目标机，heavy 变体 test 切换 + `hyprctl reload` 后）：`hyprctl monitors` → `2560x1440@143.98100 at 0x0`（Xiaomi Mi Monitor，scale 1）；
+  `glxgears -fullscreen -geometry 2560x1440`（nixpkgs `mesa-demos`，经 XWayland）→ **144.27 / 143.997 / 143.998 FPS**（垂直同步锁在 144 档；
+  59.95Hz 时只会是 ~60）；`glmark2 --size 2560x1440 -b build:use-vbo=false` → 1073 FPS（GL_RENDERER: AMD Radeon RX 560 / radeonsi ACO，GPU 余量充足）。
+- 稳定性：切换后 10 分钟观察记录见 #41 Thread（hyprctl 刷新率、grim 截图、Hyprland 日志错误、内核 DRM 消息、客户端数）。
+- **不同步 / 闪屏 / 黑屏时回退**：把 `@144` 改成 `@120`（EDID 还有 99.95 / 59.95 档）。HDMI 带宽是首要嫌疑：2560x1440@144 需要约 600 MHz 像素时钟，
+  老线材（非 High Speed / 认证线）或转接头会在高刷下失同步；DP 线不存在这个问题。显示器 OSD 报"超出范围 / Out of Range"也是同一原因。
+- **运行时切换的坑**：Hyprland 0.57.2 里 `hyprctl keyword monitor HDMI-A-1,2560x1440@144,0x0,1` 回 "unknown request" 且**不会被处理**
+  （日志无任何 modeset 记录；同一方式改 `general:gaps_in` 却生效，所以不是 hyprctl 的问题），`hyprctl output` 只管假输出。要换模式必须改配置后
+  `hyprctl reload`（HM 托管的 `~/.config/caelestia/hypr-user.lua` 是只读链接，改配方 → `nixos-rebuild test/switch` → reload）。
 - 新配置用 `Hyprland --verify-config -c …/hyprland.lua` 离线校验：`config ok`（exit 0）。
 
 ## 1. 配方结构
@@ -633,6 +646,31 @@ $ WPS：alive=yes procs=9（需 DISPLAY=:0 走 XWayland），截图为中文 EUL
 闭包 1803 path / 20,024,566,264 字节，与 #29 闭包逐名对比只多 la_ow_syscall 与模块树装配。工作区与目标机构建源 md5 一致。
 **部署注意**：模块要**重启后**才由 modprobe 自动加载（NixOS 的 modprobe 只在开机时系统的模块树里找）；切代后、重启前可先 `insmod …/updates/la_ow_syscall.ko.xz`。
 
+## 13. deepseek-harness-desktop（dsh-tauri）可行性核实：短期不可行（#35，2026-11-30）
+
+#30 把 dsh-tauri/deepseek-harness-desktop 评为"需自研闭包、工具链全部可得"，#35 认领后一手核实发现这是误判：它虽用 Tauri 2 的 API，
+但 WebView 运行时是 **Electron**，不是系统 WebKitGTK。一手证据（均为 2026-11-30 读取上游仓库 v0.34.0 / hairyf 仓库 main）：
+
+| 证据 | 内容 |
+|---|---|
+| `apps/desktop/README.md` | "桌面端以 Rust/Tauri API 和 `tauri-runtime-electron` 为宿主……旧 WebView2、WKWebView 和 WebKitGTK 兼容实现未迁移" |
+| `apps/desktop/src-tauri/src/lib.rs` | 所有类型都是 `tauri_runtime_electron::ElectronRuntime`（AppHandle / WebviewWindow / Context），没有 wry 分支 |
+| `apps/desktop/src-tauri/Cargo.toml` | 依赖 `tauri-runtime-electron`（git 子模块）+ `electron-rs`；`tauri = { default-features = false, … }`（不带 wry） |
+| `.gitmodules` | `crates/tauri-runtime-electron` → github.com/hairyf/tauri-runtime-electron（内含整个 Electron 源码，递归克隆会拉几个 GB） |
+| hairyf/tauri-runtime-electron README | "An experimental Tauri 2 runtime that runs windows and webviews in Electron instead of the system WebView"；"Build-time configuration prepares a private Electron distribution" |
+| hairyf/electron-rs | "Acquire official Electron releases with SHA-256 verification"；`DEFAULT_VERSION = "44.7.0"` |
+| Electron v44.7.0 release 资产 | 只有 linux-x64 / linux-arm64 / darwin / win32，**没有 loongarch64** |
+| AOSC-OS 打包树（app-web） | 只有 chromium，没有 electron；AOSC-Dev 也没有 electron 相关仓库 |
+
+结论：不先为龙芯做出一份 Electron（基于 chromium-loongarch64 的移植，社区无人做过），这个应用在龙芯上无法渲染任何窗口；webkitgtk_4_1 / cargo-tauri / pnpm
+在龙芯可得这一事实对它**无意义**（它不用 WebKitGTK）。分级修正为 **短期不可行**（docs/11 §0 / §3.5 已由知微更正）。
+
+替代与后续：
+- **A（#39 交付）**：DSH 本体是 Node、龙芯原生可跑；用 Firefox 的应用模式（独立窗口、无地址栏）+ `.desktop` 做"DSH 桌面"启动器打开 DSH Web GUI；
+  同时向 dsh-tauri 提 feature request：让运行时可选（wry / WebKitGTK），上游若接受则龙芯可打包。
+- **B（待 Human 后续决定）**：龙芯 Electron 44 移植——自研闭包、周级工程、高风险。
+- #34 留的 `dsh-desktop` 接入位（flake.nix `specialArgs.dsh-desktop`）保留，上游支持 wry 或龙芯出现 Electron 后可直接接。
+
 ## 构建结果
 
 ```
@@ -716,7 +754,7 @@ $ grep 2560x1440@59.95 <home-manager-files>/.config/caelestia/hypr-user.lua → 
 $ Hyprland --verify-config -c <临时 HOME>/.config/hypr/hyprland.lua（替换了新 hypr-user.lua）→ config ok（exit 0）
 $ edid-decode /sys/class/drm/card1-HDMI-A-1/edid → XMI 10161 'Mi Monitor'；DTD 1: 2560x1440 59.950550 Hz；范围 48–144 Hz
 $ grep "Dumping detected modes" -A5 …/hyprland.log → Mode 0: 2560x1440@59.95Hz (preferred)；Mode 1: 2560x1440@143.98Hz；Mode 2: 2560x1440@120.00Hz
-$ grep "Modesetting HDMI-A-1" …/hyprland.log → Modesetting HDMI-A-1 with 2560x1440@59.95Hz（当前运行值）
+$ grep "Modesetting HDMI-A-1" …/hyprland.log → Modesetting HDMI-A-1 with 2560x1440@59.95Hz（#29 当时值；#41 起为 143.98Hz，见「高刷」）
 ```
 
 ### #34 构建结果（旧世界兼容层 + 三款国产应用 + telegram）
@@ -728,4 +766,22 @@ $ grep "Modesetting HDMI-A-1" …/hyprland.log → Modesetting HDMI-A-1 with 256
           /nix/store/sdl8017sa1pi685bxj4y65n6z3bdrasj-nixos-system-loongarch64-27.05.20261127.6aa9dfb（1803 path / 20,024,566,264 B）
 目标机：  nixos-rebuild test TEST_EXIT=0 → is-system-running running；insmod updates/la_ow_syscall.ko.xz → lsmod 在位（0.1.1）
 运行：    微信→登录二维码  QQ→扫码登录  WPS→中文 EULA  Telegram→欢迎界面（四张截图 docs/images/34-*.png）
+```
+
+### #35 结果（纯调研交付）
+
+按原卡面"完整 Nix 打包、可启动"**不可交付**（原因见 §13）；本卡以调研结论收口：障碍在运行时缺龙芯支持（Electron），不在构建工具链。
+一手证据见 §13 表格与 #35 Thread seq 4；docs/11 §3.5 分级已更正。后续：#39（启动器 + 上游 feature request）；B 方案待 Human。
+
+### #41 构建与验证结果（144Hz 高刷）
+
+```
+配方：nixos/dots/hypr-user.lua → mode = "2560x1440@144"（Hyprland 取最接近的 143.98Hz）
+构建：nixos-rebuild test --flake /root/nixos#loongarch64-heavy → TEST_EXIT=0（22 秒，2026-11-30T09:19:04Z，y8zds1gr…；test 态未固化）
+生效：hyprctl reload → hyprctl monitors：2560x1440@143.98100 at 0x0（Xiaomi Mi Monitor，scale 1；切换前 59.95100）
+FPS ：glxgears -fullscreen -geometry 2560x1440（mesa-demos，XWayland）→ 144.270 / 143.997 / 143.998 FPS
+      glmark2 --size 2560x1440 -b build:use-vbo=false → 1073 FPS（GL_RENDERER AMD Radeon RX 560 / radeonsi ACO，7.3.6）
+稳定：切换后 10 分钟观察（09:34–09:44Z，5 个采样点）模式恒为 143.981、dpms on、grim 截图 ok、Hyprland 日志错误 0、内核 DRM 错误 0；
+      自 09:19 切换起连续 25 分钟+ 无回退。截图 docs/images/41-desktop-144hz-after-10min.png
+未做 ：boot/switch 固化与重启后验证（归部署卡）；人眼观察闪屏/失同步需 Human 确认（自动化只能证明模式稳定、无错误日志）。
 ```

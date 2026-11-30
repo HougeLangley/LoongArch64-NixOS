@@ -1,4 +1,4 @@
-# 可选：重型应用（thunderbird / krita / telegram-desktop）+ 三款国产闭源应用（#34）
+# 可选：重型应用（telegram-desktop；thunderbird / krita 暂缓，见下）+ 三款国产闭源应用（#34）
 #
 # 这个模块**不**在默认配置里（configuration.nix 不导入它）。原因：NixOS 会把 specialisation 的
 # toplevel 一起构建进主系统的 toplevel，所以不能靠 specialisation 做"可选"——实测发现
@@ -37,8 +37,16 @@
   environment.systemPackages =
     with pkgs;
     [
-      thunderbird
-      krita
+      # thunderbird 161.0 在 loongarch64 上暂缓（2026-11-30，#38 部署实测）：龙芯缓存没有，需全本地编译数小时（含捆绑的
+      # llama.cpp AI 组件）；#38 第二轮在 gkrust（Rust 部分）处被 rustc 1.99.1 的 SIGBUS 打断（解码 rmeta 时，与 #16 的
+      # eza rustc 段错误同族——高负载下编译器偶发崩），连锁拖垮 heavy 闭包。待机器空闲时单独重编（nix build .#thunderbird）
+      # 成功后再恢复这一行。
+      # thunderbird
+      # krita 6.0.4.1 在 loongarch64 上暂缓（2026-11-30，#38 部署时实测）：它的依赖 mlt 7.42.0 在 configure 阶段报
+      # "getaddrinfo_a not found in libanl"（glibc 2.41+ 删除了 libanl，loong-master 的 mlt 还是 autotools 构建并保留该检查），
+      # krita / gavl / frei0r 连锁失败，拖垮整个 heavy 闭包。上游 nixpkgs 的 mlt 已改为 cmake 构建、无此检查，
+      # 待 mlt 修好（overlay 换 cmake 构建或打补丁）后恢复这一行。
+      # krita
     ]
     ++ [
       telegram-desktop

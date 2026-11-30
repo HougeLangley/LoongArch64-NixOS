@@ -11,16 +11,17 @@
 -- （/usr/lib/polkit-gnome/…、/usr/lib/geoclue-2.0/…），在 NixOS 上不存在，需要在这里补。
 
 -- ★★ 显示器模式（换机器必改）★★
--- 本机：HDMI-A-1 = 小米 2560×1440 显示器（EDID 型号 XMI 10161 "Mi Monitor"，首选时序 2560x1440@59.95Hz）。
--- 这一行把分辨率钉死在原生最高分辨率，重启后仍然生效；它在本文件里，所以优先级高于 dots 的默认值
--- （dots 默认是 mode="preferred"，即跟随显示器自己声明的首选模式）。
--- 换显示器必须改成你自己的值：用 `hyprctl monitors` 查当前模式，或 `cat /sys/class/drm/card*-*/edid` 解 EDID。
--- 写成显示器不支持的模式会黑屏/不亮——恢复方法见 docs/07「显示器配置（必读）」。
--- 这块屏在 2560x1440 下还提供 120.00Hz / 143.98Hz，想用高刷把 @59.95 改掉即可。
+-- 本机：HDMI-A-1 = 小米 2560×1440 显示器（EDID 型号 XMI 10161 "Mi Monitor"）。它在 2560x1440 下有四档：
+-- 59.95Hz（EDID 首选）、99.95Hz、120.00Hz、143.98Hz（#41 用 hyprctl monitors availableModes 实取）。
+-- 这一行把分辨率和刷新率钉死，重启后仍然生效；它在本文件里，所以优先级高于 dots 的默认值
+-- （dots 默认是 mode="preferred"，即跟随显示器自己声明的首选模式——对本屏只是 59.95Hz）。
+-- 现在写的是 @144（Hyprland 会取最接近的 143.98Hz）。**换显示器必须改成你自己的值**：用 `hyprctl monitors`
+-- 看availableModes；高刷不是所有屏/线材都吃得住——若闪屏、黑屏、显示器 OSD 报"超出范围"，先退到 @120，
+-- 再不行退到 @59.95；恢复方法见 docs/07「显示器配置（必读）」。
 -- 输出名（HDMI-A-1）也要按你的接口改；没有写到的输出仍走 dots 默认（preferred）。
 hl.monitor({
     output   = "HDMI-A-1",
-    mode     = "2560x1440@59.95",
+    mode     = "2560x1440@144",
     position = "auto",
     scale    = 1,
 })

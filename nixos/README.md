@@ -1,7 +1,7 @@
 # nixos/ — LoongArch64（龙芯）NixOS 配方：基础系统 + Caelestia 桌面 + v2rayA
 
 > ⚠️ **照搬本配方前必读：显示器模式是写死的。** `dots/hypr-user.lua` 里有一行
-> `hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@59.95", ... })`，这是本机那台小米 2560×1440 显示器的值。
+> `hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@144", ... })`（#41 起用 144Hz 高刷；不稳退 `@120`），这是本机那台小米 2560×1440 显示器的值。**高刷不是所有屏/线材都吃得住**——换机器除了分辨率，刷新率也要按你的显示器能力改这一行。
 > 你的显示器 / 视频接口不同就要先改它：用 `hyprctl monitors` 查自己的输出名和模式（或解 EDID），改完再 rebuild。
 > 不改的后果：轻则这行不生效，重则黑屏 / 显示器报「无信号、超范围」。查法、改法、黑屏后的三种恢复方法见
 > [`../docs/07-caelestia-build.md` 的「显示器配置（必读）」](../docs/07-caelestia-build.md#显示器配置必读照搬配方前先改这一行)。
@@ -69,10 +69,10 @@ nix flake check
 纯编译约 1.5 小时）；之后再构建基本只做系统装配，几分钟。可选重件：`nix build .#heavy-apps`（数小时）。
 实测闭包（#25 后）：1802 个路径 / 20.0 GB，内核 7.3.6，v2raya 2.5.16，WowType 0.7.14；详见 `../docs/07-caelestia-build.md`。
 
-显示器模式：固定为 HDMI-A-1 2560x1440@59.95（原生最高分辨率；换机器必改，见上方警告与 docs/07「显示器配置（必读）」）。
+显示器模式：固定为 HDMI-A-1 2560x1440@144（#41 起；原生最高分辨率 + 高刷，不稳退 @120；换机器必改，见上方警告与 docs/07「显示器配置（必读）」）。
 旧世界 ABI 兼容层与国产应用（#30 调研 → #34 落地；调研报告见 `../docs/11-app-research.md`，配置说明见 `../docs/07-caelestia-build.md` §12）：
 - `packages/la-ow-syscall`（AOSC 的内核模块，给新世界内核补旧世界系统调用）**进主系统**，由 `modules/kernel.nix` 配置随启动加载（Human 2026-11-30 批准）；
-- `packages/liblol`（AOSC 的用户空间预加载库）；`packages/{qq,wechat,wps-office}`（腾讯 / 金山官方 LoongArch64 .deb 重打包，可执行文件改由 liblol 的加载器启动）**进 heavy 变体**（`modules/desktop/heavy-apps.nix`，与 thunderbird / krita / telegram-desktop 一起）；
+- `packages/liblol`（AOSC 的用户空间预加载库）；`packages/{qq,wechat,wps-office}`（腾讯 / 金山官方 LoongArch64 .deb 重打包，可执行文件改由 liblol 的加载器启动）**进 heavy 变体**（`modules/desktop/heavy-apps.nix`，与 telegram-desktop 一起；thunderbird / krita 暂缓——前者龙芯需数小时本地编译且被 rustc 偶发 SIGBUS 打断，后者依赖 mlt 在龙芯 configure 失败——见该文件注释）；
 - `telegram-desktop`（`flake.nix`：nixpkgs 源码构建，**clang 21.1.8 stdenv**——GCC 16.2 / 15.3 在龙芯上编它各崩过一次（位置互不相同，像持续高负载下编译器不稳定），换 clang 后一次编过；并关掉 tlottie 的计时类单测）。
 官方龙芯包都是「旧世界」ABI，新世界系统上直接运行会报 `GLIBC_2.27 not found`——没有这个内核模块 + liblol 就跑不起来。
 构建单个：`nix build .#wechat-loongarch64` / `.#qq-loongarch64` / `.#wps-office-loongarch64` / `.#la-ow-syscall` / `.#liblol` / `.#telegram-desktop`。

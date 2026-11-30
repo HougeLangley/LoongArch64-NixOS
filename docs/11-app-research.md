@@ -79,8 +79,23 @@
 - **工具链在龙芯的可得性**（目标机 dry-run）：`cargo-tauri` 可构建（4 个派生项）、`pnpm` 可构建、`nodejs` / `rustc` 直接取、`webkitgtk_4_1` 2.54.3 / `libsoup_3` / `gtk3` 可从龙芯缓存直接取。**但这组得对这仓库无意义——它不用 WebKitGTK，运行时是 Electron。**
 - **可行性实验**（有时限，目标机 `/root/dsh-exp.sh`，日志 `/root/dsh-exp.log`）：克隆（`--depth 1 -b v0.34.0`）exit=0；**只初始化第一层子模块** exit=0（第一次用 `--recurse-submodules` 会把 `tauri-runtime-electron` 里嵌套的整个 Electron 源码也拉下来，几个 GB，已改为 `git submodule update --init --depth 1`）。下一步在 `nix shell`（nodejs / pnpm / python3 / pkg-config）里跑 `pnpm install` 与 `vite build`，但 `nix shell` 需要先从源码构建 pnpm 12.9.0（4 个派生项），定稿时还在编（目标机同时在跑 telegram 与 WPS 两个重构建，CPU 争抢；日志 `/root/dsh-exp.log`，脚本 `/root/dsh-exp.sh`，tmux 会话 `dsh30`）。前端构建与 `cargo check` 的结果本卡未拿到，**不虚报**；结论只到「工具链可得 + 源码与子模块就位」这一步。**#35 认领后补**：运行时核实为 Electron（见上），因此本段实验结论不再影响分级——障碍在运行时缺少龙芯支持，不在构建工具链。
 - **Electron 侧的硬障碍（#35 实取）**：`electron` 44.7.0 官方资产只有 `linux-x64` / `linux-arm64` / `darwin-x64` / `darwin-arm64` / `win32-*`，**没有 loongarch64**；AOSC abbs 只有 chromium、没有 electron 包；AOSC-Dev 组织下无 electron 仓库。Electron 依赖 Chromium 的 loongarch64 移植（AOSC 的 chromium-loongarch64 尚未做到可嵌入 Electron 的程度）。
-- **替代方案（建议）**：① DSH 本体是 Node 程序，在龙芯 NixOS 原生可跑；桌面端用 Firefox 的**应用模式**（`--app=…`）打开 DSH Web GUI，得到一个独立窗口、无浏览器地址栏的"伪桌面端"，零移植成本（Human 当前在 x86 主机上就是这样用的）；② 向 `dsh-tauri/deepseek-harness-desktop` 提 feature request：让 WebView 运行时可选（wry/WebKitGTK），一旦支持，WebKitGTK 在龙芯是现成的，打包即回 §3.5 原方案。
+- **替代方案（建议）**：① DSH 本体是 Node 程序，在龙芯 NixOS 原生可跑；桌面端用 Firefox 的独立 profile **应用窗口**（Linux 版 Firefox 没有 `--ssb`/PWA；`--app=` 是 Chromium 的参数——用 `--no-remote --new-instance --profile` + userChrome.css 折叠标签栏/地址栏实现）打开 DSH Web GUI，得到一个独立窗口、无浏览器地址栏的"伪桌面端"，零移植成本（Human 当前在 x86 主机上就是这样用的）；② 向 `dsh-tauri/deepseek-harness-desktop` 提 feature request：让 WebView 运行时可选（wry/WebKitGTK），一旦支持，WebKitGTK 在龙芯是现成的，打包即回 §3.5 原方案。
 - **工作量估计（若上游支持 WebKitGTK 后）**：前端（pnpm 固定依赖 + `build:plugins`）+ Rust（tauri、7 个插件、webkitgtk 绑定）+ 侧车（`build:shell`）+ tauri-cli 打包。当前不建议开工——运行时缺底层 Chromium 支持，做了也跑不起来。
+
+**#39 更新（2026-11-30）**：A 替代方案已交付——`nixos/packages/dsh-launcher`（独立 Firefox profile 的"应用窗口"启动器 + 系统 `.desktop`「DSH」，
+主系统 `modules/desktop/apps.nix` 装入；Firefox 在 Linux 上没有 `--ssb`/PWA，用 userChrome.css 折叠标签栏与地址栏实现）；
+上游 feature request 已提交：**dsh-tauri/deepseek-harness-desktop#1653**（运行时做成构建期 feature，供没有 Electron 的平台用 wry 构建；
+查重与维护者立场见 docs/09 §7）。B 方案（龙芯 Electron 移植）仍待 Human。
+
+**#39 实测后的第二个更正（2026-11-30）**："DSH 本体是 Node 程序、龙芯原生可跑"**也不成立**。目标机装 nodejs 24.22.3 +
+`npm install -g @deepseek-ai/dsh@0.2.3-alpha.2`（node-pty 为龙芯现场编译成功）后，`dsh web` 启动即失败：
+`No usable native binding found for node-addon-require-builtin-linux-loong64-gnu`。根因：DeepSeek 的 `@deepseek-ai/node-addon-*`
+原生包在 npm 上只有 `-linux-x64` / `-linux-arm64`（registry 实查，loong64 变体 404），而发布版"不附带源码、找不到平台包就直接失败"
+（`node-addon-require-builtin` README 原文）。**结论：今天 DSH 本体在龙芯上无法原生运行**，无论桌面壳怎么做；
+解锁的唯一钥匙是上游为 `node-addon-*` 发 loong64 预编译件（DeepSeek 的 GitHub 仓库关闭了 issues，只有 Discussions）。
+在那之前"桌面一键打开 DSH"的可行形态是：启动器指向另一台机器上运行的 DSH（例如 host 192.168.50.29），`DSH_WEB_URL` 可配。
+启动器本身已交付并实测：`nixos/packages/dsh-launcher`（独立 Firefox profile 应用窗口，无标签栏/地址栏，系统级 .desktop），
+heavy 变体 test 切换通过，截图 docs/images/39-dsh-launcher-window-no-server.png。
 
 ## 4. 原型清单与构建结果
 
