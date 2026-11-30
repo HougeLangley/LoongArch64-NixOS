@@ -433,6 +433,8 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 | `lsmod` 里没有 `la_ow_syscall` | 树外模块只在开机时的模块树里加载 | 确认 `boot.kernelModules` 含 `la_ow_syscall` 后**重启**（`nixos-rebuild test` 只激活系统，不重载模块树） |
 | 三款应用启动后闪退/黑窗 | 旧世界系统调用缺失或子进程没走兼容层 | `journalctl -b -k | grep -i la_ow`、`coredumpctl`；确认模块已加载、应用经包装器启动（多进程应用的子进程靠 RUNPATH 前置生效） |
 
+| 开机后无法登录：SSH 能握手认证但不派生会话（命令无输出），`systemctl` 报「传输端点尚未连接」，网页类服务仍 200 | 新代次启动时 PID 1（systemd）异常——重型变体闭包实测出现过一次 | 断电重启，在启动菜单**选上一个可用代次**（如桌面代次 Gen 4，不要选默认的新代次）；恢复后 `journalctl -b -1` 取卡死时刻日志再排查（`08` §11 有本次事件的完整记录） |
+
 ## 10. 文档索引
 
 | 文档 | 内容 |
