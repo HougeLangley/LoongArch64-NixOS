@@ -50,6 +50,17 @@ PUSH_EXIT=0
 
 两次收尾提交的推送输出分别为 `d452bc0..03ab7db  main -> main` 与 `03ab7db..97adcee  main -> main`（PUSH_EXIT=0）。
 
+### 2026-11-30 补推：#38/#39/#41 已验收产物入库（四件套部署 / DSH 启动器 / 144Hz）
+
+| 项 | 值 |
+|---|---|
+| 提交 | `74be484`，2026-11-30 17:5x +0800 |
+| 内容 | `docs/08` §13 四件套部署与验证（355 行）、`docs/07` §13 DSH 可行性 + 「高刷（144Hz）」小节（787 行）、`docs/09` §7/§8（94 行）、`docs/11` §3.5（143 行）、`nixos/dots/hypr-user.lua` 改 `2560x1440@144`（#41 实测 143.981）、`nixos/README` 同步、`nixos/packages/dsh-launcher` 与 flake/apps/heavy-apps 接线、三张实机截图（38-four-apps / 39-dsh-launcher / 41-desktop-144hz） |
+| 推送输出 | `1418756..74be484  main -> main`，PUSH_EXIT=0 |
+| 验证 | 匿名 clone：HEAD=74be484、**63 文件 = 本地 git ls-files 63**；docs/07/08/09/11、hypr-user.lua、dsh-launcher 与本地逐字节一致（hypr-user.lua 实测 `mode = "2560x1440@144"`，与根 README 警告一致）；全历史口令 0、token 0；仓库页 200 |
+
+说明：本轮把 #38（四件套部署）、#39（DSH 启动器）、#41（144Hz）三张已验收卡的产物一次入库，同时消除了「README 写 @144 而配方仍 @59.95」的不一致窗口。
+
 ### 2026-11-30 五款应用文档同步（#37 首版）
 
 | 项 | 值 |
