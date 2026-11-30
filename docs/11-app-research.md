@@ -94,6 +94,12 @@
 （`node-addon-require-builtin` README 原文）。**结论：今天 DSH 本体在龙芯上无法原生运行**，无论桌面壳怎么做；
 解锁的唯一钥匙是上游为 `node-addon-*` 发 loong64 预编译件（DeepSeek 的 GitHub 仓库关闭了 issues，只有 Discussions）。
 在那之前"桌面一键打开 DSH"的可行形态是：启动器指向另一台机器上运行的 DSH（例如 host 192.168.50.29），`DSH_WEB_URL` 可配。
+
+**#43 更新（2026-11-30，Human 拍板"自建"）**：上述"无法原生运行"的结论已被**打破**——node-addon-* 源码全部公开
+（require-builtin 独立仓库；system/landlock 在 DSH 主仓库 `native/system`）。为 require-builtin 写了 LoongArch64 的 getter 机器码解码器
+（`nixos/patches/dsh-node-addon-loongarch`，+158 行）并自建 `node-addon-require-builtin-linux-loong64-gnu` 平台包后，**`dsh web` 在龙芯原生启动、
+完整 Web GUI 可用**（docs/07 §14，截图 `docs/images/43-dsh-native-loongarch64.png`）。分级更新：deepseek-harness-desktop **本体 = 需自研闭包（已跑通首版：
+原生绑定本地构建 + 平台包；node-addon-system 待补）**；桌面壳（dsh-tauri，Electron 运行时）仍为短期不可行，用 Firefox 应用窗口启动器替代。
 启动器本身已交付并实测：`nixos/packages/dsh-launcher`（独立 Firefox profile 应用窗口，无标签栏/地址栏，系统级 .desktop），
 heavy 变体 test 切换通过，截图 docs/images/39-dsh-launcher-window-no-server.png。
 

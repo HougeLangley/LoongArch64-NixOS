@@ -671,6 +671,68 @@ $ WPS：alive=yes procs=9（需 DISPLAY=:0 走 XWayland），截图为中文 EUL
 - **B（待 Human 后续决定）**：龙芯 Electron 44 移植——自研闭包、周级工程、高风险。
 - #34 留的 `dsh-desktop` 接入位（flake.nix `specialArgs.dsh-desktop`）保留，上游支持 wry 或龙芯出现 Electron 后可直接接。
 
+## 14. DSH 原生绑定（node-addon-*）龙芯源码构建（#43，2026-11-30）
+
+背景：#39 实测 DSH 本体在龙芯启动即死（`No usable native binding found for node-addon-require-builtin-linux-loong64-gnu`）。Human 拍板"通过补丁独立构建实现，成功后向上游提 PR"。
+
+### 14.1 源码可得性（全部公开，无需逆向 / stub）
+
+| 模块 | 源码 | 构建 | 发布形态 |
+|---|---|---|---|
+| `node-addon-require-builtin` / `node-addon-internal-loader` | [deepseek-ai/dsh-node-addon-require-builtin](https://github.com/deepseek-ai/dsh-node-addon-require-builtin)（MIT；`packages/native/src/*.cc` 47 个 C++ N-API 源文件 + `binding.gyp`） | `pnpm install && pnpm build:ts && NARB_PRODUCT=require-builtin NARB_BACKEND=napi pnpm build:native`（构建脚本原生认得 loong64，输出 `napi-v9-linux-loong64-gnu`） | 无 scope 的平台包 `node-addon-require-builtin-linux-{x64-gnu,x64-musl,arm64-gnu,…}`（`index.js` / `package.json(os,cpu,libc)` / `prebuilds.json` / `prebuilt/<平台>-napi-v9.node`），**没有 loong64** |
+| `node-addon-system`（flock 插件 + Landlock 静态启动器）、`node-addon-landlock-run` | DSH 主仓库 `native/system/`（`packages/entry/src/{flock.c,main.c}`；`scripts/build.ts`，CI 矩阵 `scripts/github-matrix.mjs`） | `pnpm install --filter @deepseek-ai/node-addon-system-workspace... && pnpm build:ts && pnpm build:native`（Landlock 启动器要 `musl-gcc`；`--host-addon-only` 只编本机 glibc flock 插件） | `@deepseek-ai/node-addon-system-linux-{x64,arm64}`，没有 loong64 |
+
+### 14.2 第一层：平台包缺失 → 按上游形态自建
+
+克隆 → 构建（34 秒）→ `ld.d` 产物在 node 里直接加载（导出 `requireBuiltin / isAllowedInternalId / getBindingInfo`）→ 复制 `linux-x64-gnu` 平台包目录为 `linux-loong64-gnu`（改名、`cpu: ["loong64"]`、二进制名）→ 放进
+`~/.local/lib/node_modules/@deepseek-ai/dsh/node_modules/`（loader 按"可选平台包名"require，无需改 DSH 本体）。做完这步 `dsh` 越过 "No usable native binding"，但报新错误：
+`node-addon-require-builtin unsupported: Unsupported/no-context (unsupported linux architecture current-context reader)`。
+
+### 14.3 第二层：真正的移植——按架构解码 Node 内部 getter 的机器码
+
+插件的工作方式：用 `dlsym` 取 `v8::Isolate::GetCurrentContext` 读当前 Context → 从 embedder data 取 Realm 指针 → 取
+`node::PrincipalRealm::builtin_module_require()`（按符号 `_ZNK4node14PrincipalRealm22builtin_module_requireEv`）→ **解码这个 getter 的机器码**得到 `builtin_module_require` 字段在 Realm 里的偏移 → 读出句柄。
+x64 / arm64 各有一套解码器（`runtime_probe/getter_decoder.cc`），龙芯没有；`runtime_context`（调 GetCurrentContext）同样按架构分支。
+
+nixpkgs nodejs 24.22.3（GCC 16.2，loongarch64）里该 getter 的真实形状（`objdump -d --disassemble=_ZNK4node14PrincipalRealm22builtin_module_requireEv`）：
+
+```
+addi.d $sp, $sp, -16        ; 帧记录（8 条指令 = 32 字节，超出 16 字节标准窗口，走"加宽窗口重试"）
+st.d   $fp, $sp, 8
+addi.d $fp, $sp, 16
+ld.d   $fp, $sp, 8
+ld.d   $a0, $a0, 512        ; ← 字段加载：return this->builtin_module_require_（偏移 512）
+addi.d $sp, $sp, 16
+or     $t2, $zero, $zero    ; 编译器留下的零化（无害）
+ret                         ; jirl $zero, $ra, 0
+```
+
+补丁（`nixos/patches/dsh-node-addon-loongarch/`，9 文件 +158 行，`apply.py` 一键打到 a58d359 的源码树）：
+- `runtime_context/linux_loong64.cc`：LoongArch64 LP64D 下 `v8::Local<Context>` 与 x64/arm64 一样直返 `$a0` → `ReadDirectCurrentV8Context("linux-loong64", …)`；
+- `runtime_probe/getter_decoder.cc` 新增 `MatchLoongArchFieldGetter`：定长 4 字节指令逐条步进（同 AArch64 的走法），识别帧建立/恢复（`addi.d $sp/$fp`、`st.d/ld.d $fp|$ra`）、字段加载（`ld.d $a0,$a0,si12` 与 `ldptr.d`）、零化 move（`or`/`ori` 与 `$zero`）、`ret`；**其余指令一律 fail-closed**；偏移需通过 `IsPlausibleOffset`；
+- `runtime_probe/linux_loong64.cc`：`DecodeGetterWithWideWindowRetry(getter, "linux-loong64", MatchLoongArchFieldGetter)`；
+- `platform.cc` ×2 / `parser.h` / `helper.h` / `getter_decoder.h`：龙芯分支与声明；`native_types.cc`：`ArchName() → "loong64"`；
+- `binding.gyp` + `scripts/build.ts`：源文件清单加两个新文件。
+两个变体（require-builtin / internal-loader）均干净编译（`-Wall -Wextra` 无新告警）。
+
+### 14.4 验证
+
+- `dsh web --no-open --port 3080` 原生启动（systemd `--user` 监管），打印带 token 的登录链接，日志无任何 addon 错误；
+- 启动器 `dsh-desktop` 改为：探测 3080 → 没起就拉起服务端 → 从 `$XDG_RUNTIME_DIR/dsh-web.log` 抓 `?token=` 链接 → 独立 Firefox 应用窗口打开 →
+  **完整 DSH Web GUI（中文界面：新会话 / 插件 / 自动化任务 / 工作区）**，截图 `docs/images/43-dsh-native-loongarch64.png`（无 token 只到"连接到此 Host"页：`43-dsh-host-connect-page.png`）；
+- 可复现：`nixos/patches/dsh-node-addon-loongarch/install.sh`（固定 sha 克隆 → 打补丁 → pnpm 9.15.9 构建 → 组装平台包 → 装入 DSH 的 node_modules），普通用户、干净缓存一次跑通，产出 `node-addon-require-builtin-linux-loong64-gnu-0.1.10.tgz`。
+
+### 14.5 遗留与边界
+
+- `node-addon-system`（被 `dsh-bash-sandbox` / `dsh-sandbox-local` / `dsh-session-persistence-{sqlite,jsonl}` 依赖；Web 启动不碰它，登录后用工具/会话持久化会碰到）：源码公开，已为龙芯建好平台包骨架 `native/system/packages/linux-loong64`；构建需 ① 稀疏检出时带上 `patches/`（根 lockfile 引用 `patches/@botiverse__oar@0.67.0.patch`）；② Landlock 静态启动器要 `musl-gcc`（nixpkgs 无 `musl-gcc` 属性，`pkgsMusl.stdenv.cc` 未命中缓存），首版可走 `--host-addon-only` 只编 glibc flock 插件。**拆为后续卡**。
+- **从公开仓库部署的身份回填（2026-11-30 事故与修复）**：仓库按 #42 去标识化后 userName 是通用名 user、adminKeys 为空；我把这份副本 test 切换到目标机，
+  所有账号 SSH 公钥登录当场被拒，只能物理重启回 Gen 5。恢复后新增 `nixos/scripts/apply-local-identity.sh`（从只放目标机的 identity.json 回填用户名/公钥/密码哈希）
+  与 `check-identity-before-switch.sh`（切换前自检）。#44 青岚实测又发现配置里有 **4 处**身份而不是 1 处：`modules/users.nix`（userName / adminKeys / passwordHash）、
+  `configuration.nix`（`home-manager.users.<name>`）、`modules/home.nix`（`home.username` / `home.homeDirectory`）——只改 users.nix 会让自检通过、
+  authorizedKeys 非空，但 home-manager 挂在 user 上，切换后桌面配置丢失。脚本已补齐这四处并交叉校验用户名一致。
+- 已知边界：`npm update -g @deepseek-ai/dsh` 会重建 node_modules 冲掉平台包——升级 DSH 后重跑 install.sh；解码器对 GCC 16 的形状负责，若上游/工具链改变 getter 形状会 fail-closed 并报明确错误（不会猜）。
+- 上游 PR 素材（#44）：补丁集 + 平台包目录 `packages/require-builtin/linux-loong64-gnu` + CI 矩阵（`scripts/github-matrix.mjs`）加 `linux-loong64`。
+
 ## 构建结果
 
 ```

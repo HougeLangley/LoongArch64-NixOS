@@ -21,7 +21,7 @@ Caelestia 桌面（Hyprland + quickshell shell）、v2rayA、最新内核与工�
 | `hardware-configuration.nix` | 磁盘分区、引导加载器、显卡（AMD RX 460 + 固件）、内核模块 | 换机器 / 改分区 |
 | `modules/nix.nix` | Nix 设置 + Nix4Loong 龙架构二进制缓存 | 基本不用动 |
 | `modules/networking.nix` | DHCP、防火墙、SSH（仅密钥） | 改固定 IP / 开端口 |
-| `modules/users.nix` | 用户 `user` 与 root：SSH 公钥、密码**哈希**、所属组、fish | **换成你自己的公钥和密码哈希** |
+| `modules/users.nix` | 用户 `user` 与 root：SSH 公钥、密码**哈希**、所属组、fish | **换成你自己的用户名、公钥和密码哈希**（`scripts/apply-local-identity.sh`） |
 | `modules/kernel.nix` | 最新内核（`linuxPackages_latest`）+ 最新 gcc/clang/go/rustc 工具链 | 换内核 |
 | `modules/desktop/hyprland.nix` | Hyprland、greetd→cage→foot→tuigreet 登录链、门户、polkit、keyring、Thunar、Docker；内含 tuigreet 的龙芯补丁包装 | 改登录器 |
 | `modules/desktop/audio.nix` | PipeWire | — |
@@ -76,6 +76,9 @@ nix flake check
 - `telegram-desktop`（`flake.nix`：nixpkgs 源码构建，**clang 21.1.8 stdenv**——GCC 16.2 / 15.3 在龙芯上编它各崩过一次（位置互不相同，像持续高负载下编译器不稳定），换 clang 后一次编过；并关掉 tlottie 的计时类单测）。
 官方龙芯包都是「旧世界」ABI，新世界系统上直接运行会报 `GLIBC_2.27 not found`——没有这个内核模块 + liblol 就跑不起来。
 构建单个：`nix build .#wechat-loongarch64` / `.#qq-loongarch64` / `.#wps-office-loongarch64` / `.#la-ow-syscall` / `.#liblol` / `.#telegram-desktop`。
+- `patches/dsh-node-addon-loongarch/`（#43）：让 DeepSeek Harness 在龙芯原生运行的补丁与安装脚本——LoongArch64 版 getter 机器码解码器
+  （`apply.py` 打到 dsh-node-addon-require-builtin a58d359）+ `install.sh`（源码构建 → 组装 `node-addon-require-builtin-linux-loong64-gnu` 平台包 → 装进 DSH 的
+  node_modules）。DSH 本体用 `npm install -g @deepseek-ai/dsh --prefix ~/.local` 装（node ≥ 24.22.3），桌面入口是 `dsh-launcher`（「DSH」图标，独立 Firefox 应用窗口）。
 
 界面语言：系统与应用（Thunar / Kate / Okular / Gwenview / fcitx5 配置工具）为简体中文；Firefox 通过官方 zh-CN 语言包中文化。
 输入法：fcitx5 默认输入法列表 键盘 / 拼音 / WowType，开箱即用；GTK 深色主题为 Adwaita-dark（以 adw-gtk3-dark 之名提供），Thunar 深色模式可读。
@@ -96,6 +99,9 @@ sudo nixos-rebuild switch --rollback                          # 回滚到上一�
 ## 换成你自己的
 
 1. `modules/users.nix`：改 `userName`、`adminKeys`（你的公钥）、`passwordHash`（`openssl passwd -6` 生成）。
+   推荐用脚本：在目标机本地准备身份文件（`{"userName": "...", "authorizedKeys": ["ssh-ed25519 AAAA... 你@主机"], "passwordHash": "$6$..."}`），
+   `bash scripts/apply-local-identity.sh <部署副本> <identity.json>` 一键套上，再 `bash scripts/check-identity-before-switch.sh <部署副本>` 自检。
+   **不要拿默认配置直接 nixos-rebuild**：默认用户名是 `user`、公钥为空，远程部署会创建新用户且 SSH 当场无法登录（我们在 2026-11-30 踩过，只能物理重启回滚）。
 2. `dots/hypr-user.lua` / `hypr-vars.lua`：你的 Hyprland 个人配置（显示器、输入法、自启程序）。
 3. `modules/desktop/apps.nix`：加你需要的应用（注意文件头列出的龙芯不可用项）。
 4. `configuration.nix`：改 `networking.hostName`。

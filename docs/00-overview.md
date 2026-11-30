@@ -393,14 +393,25 @@ systemctl reboot
 
 - QQ 音乐：龙芯无官方包（微信/QQ/WPS 已由 liblol 支持，见 8.6）；Chromium 系与 Electron 应用（obsidian、chrome、android-studio）不可构建；
   LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam 同样不可用——原因见 `07` §4。
-- deepseek-harness-desktop：官方桌面版运行时是 Electron（龙芯无 Electron 资产）；已提供 `nixos/packages/dsh-launcher`（系统菜单「DSH」，独立 Firefox 应用窗口）——但 DSH 本体依赖的原生模块无 loong64 预编译件，龙芯上无法原生运行；可把 `DSH_WEB_URL` 指向局域网内已跑 DSH 的机器。上游 feature request 见 `11` §3.5。
+- deepseek-harness-desktop：上游桌面版运行时是 Electron（龙芯无 Electron）；但 DSH 本体已通过本地补丁在龙芯**原生运行**（见 8.8），不再列为缺口。
 - GTK 应用使用默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。
 - 未使用 NetworkManager（沿用 dhcpcd），Caelestia 的网络状态小组件不显示。
 - `telegram-desktop` 在 `loongarch64-heavy` 变体里（本地编译数小时，不在默认闭包）；`thunderbird`（需数小时本地编译且被 rustc SIGBUS 打断）与 `krita`（依赖的 mlt 在龙芯 configure 失败）暂缓，原因见 `modules/desktop/heavy-apps.nix` 注释。
 - 部署后若需长期开机直进桌面，可把 greetd 的 autologin 配置从临时（`/run`）迁到持久配置（见 `08` §6/§7）。
 
 
-### 8.8 上游反馈
+### 8.8 DeepSeek Harness 桌面（原生运行，2026-11-30）
+
+上游 `dsh-tauri/deepseek-harness-desktop` 的 WebView 运行时是 Electron（龙芯没有 Electron 发行版），而且 DSH 本体依赖的 `@deepseek-ai/node-addon-*` 原生模块只发布 linux-x64 / linux-arm64 预编译件，发布版不带源码——直接装会报 `No usable native binding found`。
+
+本仓库的解法（`nixos/patches/dsh-node-addon-loongarch/`，9 文件）：
+
+- **N-API 构建**：从公开源码在龙芯上构建 `require-builtin` / `internal-loader` 的 loong64 产物，装成与上游同形态的平台包；
+- **架构解码器移植**：插件会按架构解码 node 内部 getter 的机器码，x64/arm64 各有解码器、龙芯没有——补丁反汇编 `node::PrincipalRealm::builtin_module_require()` 后实现了 LoongArch64 版（帧记录 + `ld.d` + `ret` 识别，未识别的指令 fail-closed）。
+
+使用：系统菜单「DSH」→ 启动器探测 3080 端口，没起就 `systemd-run --user` 拉起 `dsh web`，从日志抓带 token 的链接打开独立应用窗口。**首次访问必须用带 token 的链接**（启动器自动处理），之后靠 `dsh-auth-*` cookie（30 天）；手动访问 `http://127.0.0.1:3080` 会看到「Connect to this Host」401 页，这不是故障。DSH 本体装在用户 `~/.local`（不在系统闭包），`npm update -g` 后需重跑安装脚本；沙箱/会话持久化需要的 `node-addon-system` 尚未接入，属后续卡。
+
+### 8.9 上游反馈
 
 已就 6 个上游提交 8 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
 loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的记录：见

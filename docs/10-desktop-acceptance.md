@@ -48,9 +48,20 @@
 | Q5.2 | QQ 经 liblol 启动 | ✅ 已满足 | `docs/images/34-qq-login-loongarch64.png`（扫码登录 + 5 个 Electron 进程，07:37） |
 | Q5.3 | WPS 365 启动 | ✅ 已满足 | `docs/images/34-wps-eula-loongarch64.png`（中文 EULA 完整渲染，9 进程，08:06） |
 | Q5.4 | telegram-desktop 构建并运行 | ✅ 已满足（bonus） | clang 21.1.8 构建 `/nix/store/ay5w78yi…-telegram-desktop-7.4.4`，`docs/images/34-telegram-welcome-loongarch64.png`；GCC 三轮崩溃对照见 `docs/07 §12.4` |
-| Q5.5 | la_ow_syscall 重启后自动加载 | ✅ 已满足 | 2026-11-30 16:34 重启后实测：`lsmod` 有 `la_ow_syscall 81920`，`dmesg` 时间戳 `[5.12] la_ow_syscall: loading out-of-tree module taints kernel` → `[5.17] module successfully initialized`——开机 5 秒即自动加载；当前系统 `lcbysvxg…`（Gen 5，`/nix/var/nix/profiles/system-5-link`）running |
-| Q5.6 | deepseek-harness-desktop | ⚠️ 部分：启动器已交付（#39），本体暂不可原生运行 | 桌面版运行时是 Electron（龙芯无资产）；`dsh-launcher` 提供系统菜单「DSH」应用窗口，但 DSH 本体原生模块无 loong64 预编译件（`No usable native binding found`）→ 暂用 `DSH_WEB_URL` 指向局域网内已跑 DSH 的机器；上游 feature request dsh-tauri/deepseek-harness-desktop#1653 |
+| Q5.5 | la_ow_syscall 重启后自动加载 | ✅ 已满足 | 2026-11-30 16:34 重启后实测：`lsmod` 有 `la_ow_syscall 81920`，`dmesg` 时间戳 `[5.12] la_ow_syscall: loading out-of-tree module taints kernel` → `[5.17] module successfully initialized`——开机 5 秒即自动加载；当时系统 `lcbysvxg…`（Gen 5）running；#44 部署后当前为 Gen 6 `pfq71p4l…`，模块仍开机自载 |
+| Q5.6 | deepseek-harness-desktop | ✅ 已满足：龙芯原生运行（#43/#44） | `nixos/patches/dsh-node-addon-loongarch/` 提供 loong64 N-API 构建 + node getter 解码器移植；`dsh web` 原生启动、无 `No usable native binding`；桌面菜单「DSH」→ 独立窗口完整 GUI（截图 Q6） |
 | Q5.7 | fcitx5 中文输入回归 | ✅ 已满足 | 见 Q2.3/Q2.4（wowtype-check 7/0、候选窗截图） |
+
+
+### Q6 DeepSeek Harness 桌面原生运行（#43 构建 / #44 部署验证，2026-11-30）
+
+| 编号 | 核对项 | 状态 | 证据 |
+|---|---|---|---|
+| Q6.1 | DSH 原生绑定在龙芯构建成功 | ✅ 已满足 | #43：require-builtin / internal-loader 的 loong64 N-API 产物 + LoongArch64 解码器补丁（`nixos/patches/dsh-node-addon-loongarch/`，9 文件）|
+| Q6.2 | `dsh web` 原生启动、无原生绑定错误 | ✅ 已满足 | #44：日志无 `No usable native binding found`；`pgrep -f "dsh web"` 有进程；token URL → 303 → 200（`<title>DeepSeek Harness`）|
+| Q6.3 | 桌面图标端到端 → 独立窗口完整 GUI | ✅ 已满足 | `docs/images/44-dsh-native-gui.png`、`docs/images/43-dsh-native-loongarch64.png` |
+| Q6.4 | 重启回归后仍可用 | ✅ 已满足 | `docs/images/44-dsh-native-gui-after-restart.png`（重启后同一界面）|
+| Q6.5 | 无头环境 Web GUI 可访问 | ✅ 已满足 | `docs/images/44-dsh-web-gui-native-headless.png` |
 
 **可选（独立 flake 输出，非默认闭包）**：thunderbird、krita、telegram-desktop（`nixosConfigurations.loongarch64-heavy` / `packages.heavy-apps`）。
 

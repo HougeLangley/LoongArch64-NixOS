@@ -353,3 +353,105 @@ dmesg: [5.12] la_ow_syscall: loading out-of-tree module taints kernel
 - deepseek：等 Human 对 A/B/C 拍板后以小卡执行（#36 冻结等归档；lead 已批四件套先行拆分）。
 - WPS 输入法接入：QT_IM_MODULE（单数）缺失致 Qt5 应用无法走 fcitx5——#40 修复卡执行中（会话环境只有 Qt6 拼写 QT_IM_MODULES）。
 - krita/thunderbird 恢复条件见 heavy-apps.nix 注释（mlt 换 cmake 构建 / 机器空闲单独构建）。
+
+## 14. DSH 原生运行部署与端到端验证（#44，2026-11-30）
+
+> 前置：#43 交付的 loongarch64 原生绑定（require-builtin + internal-loader）与启动器 token 逻辑。
+> 已知边界：node-addon-system（沙箱/会话持久化）拆后续卡；DSH 启动与 Web GUI 不依赖它。
+
+### 14.1 交付物与来源（#43 最小可交接）
+
+| 项 | 内容 | 位置/证据 |
+|---|---|---|
+| 原生绑定平台包 | `node-addon-require-builtin-linux-loong64-gnu`（index.js / package.json / prebuilds.json / prebuilt/linux-loong64-gnu-napi-v9.node） | `~/.local/lib/node_modules/@deepseek-ai/dsh/node_modules/` |
+| 构建/安装脚本 | 固定 rev 克隆 → `apply.py` 打补丁 → `npx pnpm@9.15.9 build:native` → 组装平台包并装入 DSH 的 node_modules | `nixos/patches/dsh-node-addon-loongarch/install.sh` |
+| 桌面启动器 | 探测 3080 → 没起就 `systemd-run --user` 拉起 `dsh web --no-open` → 从 `$XDG_RUNTIME_DIR/dsh-web.log` 抓 `?token=` → 独立 Firefox profile 窗口 | `nixos/packages/dsh-launcher/dsh-desktop.sh`（闭包内 store 2mw0rj83…，逻辑在 `lib/dsh-launcher/dsh-desktop.sh:66`） |
+
+DSH 本体装在用户 `~/.local`（`npm install -g --prefix ~/.local @deepseek-ai/dsh`），依赖系统闭包提供的 node 24.22.3；系统闭包只提供 node + 启动器 + `.desktop`。
+
+### 14.2 身份回填（防止 rebuild 把 SSH 锁死；只在本机）
+
+`/root/nixos` 从公开仓库同步后是默认身份（`userName = "user"`、`adminKeys = []`），直接 rebuild 会创建 `user` 账号并让现有账号失去公钥——#43 曾因此把目标机 SSH 锁死，只能靠 Human 断电重启回 Gen 5。
+
+本次做法（可复用）：
+1. 目标机本地 `/root/identity/identity.json`（**0600，不入库**）：`userName=<真实用户名>` + 2 把公钥（取自 Gen 5 闭包的 `/etc/ssh/authorized_keys.d/root`）；`passwordHash` 不填（沿用 `users.nix` 里与当前 `/etc/shadow` 一致的哈希，密码不变）。
+2. `bash /root/nixos/scripts/apply-local-identity.sh /root/nixos /root/identity/identity.json`
+3. `bash /root/nixos/scripts/check-identity-before-switch.sh /root/nixos` → `✓ 身份已回填：userName=<真实用户名>，authorizedKeys=2 条`
+
+**实测发现并补的缺口**：当时 `apply-local-identity.sh` 只改 `modules/users.nix`，home-manager 接线仍写死 `user`（`configuration.nix:51 home-manager.users.user`、`modules/home.nix:77/78 home.username/homeDirectory`）——rebuild 后 <真实用户名> 会没有 caelestia/HM 桌面配置。本次只在**目标机部署副本**把这三处改为 `<真实用户名>`（不改公开仓库），改后 `nix eval` 确认 `home-manager.users = ["<真实用户名>"]`、`homeDirectory=/home/<用户名>`。该缺口已由玄策在 workspace 的 `apply-local-identity.sh`/`check-identity-before-switch.sh` 修复，公开仓库用户按新脚本操作即可。
+
+### 14.3 部署（test → boot）
+
+```
+cd /root/nixos
+nixos-rebuild test --flake .#loongarch64-heavy   # TEST_EXIT=0（12:27:50→12:28:07 UTC，17 秒）
+nixos-rebuild boot --flake .#loongarch64-heavy   # BOOT_EXIT=0，Gen 6 成为默认启动项
+```
+
+- 新闭包：`/nix/store/pfq71p4lpl04gwbb870q2ci0xi7b4mq7-nixos-system-loongarch64-27.05.20261127.6aa9dfb`
+- `/run/current-system/sw/bin/dsh-desktop` → `/nix/store/2mw0rj83hy8myknn5sx3qi301356k739-dsh-launcher-1.0.0/bin/dsh-desktop`（token 抓取逻辑在 `lib/dsh-launcher/dsh-desktop.sh` 的 66–67 行）
+- `/etc/set-environment` 含 `GTK_IM_MODULE=fcitx`、`QT_IM_MODULE=fcitx`、`QT_IM_MODULES=wayland;fcitx`、`XMODIFIERS=@im=fcitx`（#40 输入法修复随本闭包生效）
+- 回滚锚点：Gen 1–6 全部在启动菜单；Gen 6 为默认。
+
+### 14.4 端到端验证：桌面入口 → 原生 DSH GUI
+
+- 用系统闭包启动器 `/run/current-system/sw/bin/dsh-desktop`（与 `.desktop` 的 `Exec=dsh-desktop` 等价）：
+  - 自动拉起 `node /home/<用户名>/.local/bin/dsh web --no-open --port 3080`（pid 2452），`/run/user/1000/dsh-web.log` 打印带 token 的链接，日志无 `No usable native binding`；
+  - 打开独立 Firefox profile 窗口，标题「DeepSeek Harness — Mozilla Firefox」，截图 `docs/images/44-dsh-native-gui.png`。
+- HTTP token 流（临时实例 3083，干净测）：无 token = **401**「Connect to this Host」；带 token + cookie jar → **303 → 200**，44,555 字节，`<title>DeepSeek Harness`；首次访问下发 `dsh-auth-*` cookie（HttpOnly、SameSite=Strict、30 天）。
+- 进程级证据（20:42）：`dsh web`（pid 2452）的 `/proc/<pid>/maps` 映射的是 `node-addon-require-builtin-linux-loong64-gnu/0.1.10/linux-loong64-gnu/linux-loong64-gnu-napi-v9.node`（sha256 前缀 3b3087f2），即 #43 本地构建件，不是 x64/arm64 预编译件。离屏补充截图 `docs/images/44-dsh-web-gui-native-headless.png`（无头 Firefox 1600x1000 渲染同一原生实例的完整界面「探索未至之境 预览版 / 选择工作区」）。
+- 桌面入口：`/run/current-system/sw/share/applications/dsh-desktop.desktop`（`Exec=dsh-desktop`、`StartupWMClass=Navigator`），在系统闭包内。
+
+### 14.5 重启回归（Gen 6）
+
+- `systemctl reboot` 后约 60 秒 SSH 密钥登录恢复（20:32:43）；Gen 6 首启无异常（未复现 Gen 5 曾有一次的卡死）。
+- Human 在控制台登录一次后，会话 20:32:31 启动；实测 Hyprland 会话进程 env 四项：`GTK_IM_MODULE=fcitx`、`QT_IM_MODULE=fcitx`、`QT_IM_MODULES=wayland;fcitx`、`XMODIFIERS=@im=fcitx`（单数 `QT_IM_MODULE` 来自新闭包，重启后仍在）。
+- 重启后重跑 `dsh-desktop`：原生 dsh web + 独立窗口 GUI 正常（截图 `docs/images/44-dsh-native-gui-after-restart.png`）；`.desktop` 与启动器仍在系统闭包。
+
+### 14.6 遗留与边界
+
+- `node-addon-system`（沙箱 / 会话持久化）未接：DSH 启动与 Web GUI 不需要它；登录后用工具/会话持久化会用到，源码公开，构建需 `musl-gcc` 与 sparse 检出的 `patches/`，拆后续卡。
+- DSH 本体在用户 `~/.local`（不在 NixOS 系统闭包）：系统只提供 node 与启动器；`npm update -g @deepseek-ai/dsh` 会重建 node_modules 冲掉平台包，升级后需重跑 `install.sh`。
+- token 机制（#44 实测更正）：带 token 的 URL 每次访问都返回 303 并下发新的 `dsh-auth-*` cookie（HttpOnly、SameSite=Strict、30 天），之后靠 cookie 访问；token 本身不是一次性（Human 用过 6 分钟后同一 token 仍可换到新 cookie）。手动访问不带 token 的 `http://127.0.0.1:3080` 只会看到「Connect to this Host」401 页（不是故障）；用 `curl -L` 不带 cookie jar 去测 token URL 也会得到 401，属测试方法问题，不是服务故障。
+- 身份文件 `/root/identity/identity.json` 只放目标机（0600），不入库；每次重新同步部署副本后必须重跑 `apply-local-identity.sh`。
+- 密码未改动：Human 20:32 用原密码登录成功，即密码回归证据。
+
+### 14.7 复现命令（给读者）
+
+```bash
+# 1) 装 DSH 本体（用户级）
+npm install -g --prefix ~/.local @deepseek-ai/dsh
+# 2) 造龙芯原生绑定（源码构建 + 装平台包）
+bash nixos/patches/dsh-node-addon-loongarch/install.sh
+# 3) 系统侧：身份回填后重建（本机身份文件 0600，不入库）
+bash nixos/scripts/apply-local-identity.sh /root/nixos /root/identity/identity.json
+bash nixos/scripts/check-identity-before-switch.sh /root/nixos
+cd /root/nixos && nixos-rebuild boot --flake .#loongarch64-heavy
+# 4) 重启后点桌面「DSH」图标（或执行 dsh-desktop）
+```
+
+## 15. WPS 与 fcitx5 输入修复（#40，2026-11-30 20:4x–20:5x）
+
+### 15.1 根因（真机 environ 实证）
+
+- 修复前会话进程 environ 实测（Gen 5 时期）：Hyprland 与 fcitx5 均只有 `QT_IM_MODULES=wayland;fcitx`（复数，Qt6 拼写）+ GTK_IM_MODULE/XMODIFIERS——**无单数 QT_IM_MODULE**。
+- WPS 自带 Qt5 → 读单数 QT_IM_MODULE → 变量缺失 → 连不上 fcitx5 → 无法输入。GTK 应用读 GTK_IM_MODULE=fcitx（在）→ 不受影响——解释了「部分场景输入正常、WPS 不行」的现象。
+
+### 15.2 修复（配方层）
+
+- `modules/desktop/input.nix` 第 29–34 行经 environment.sessionVariables 接线四项 IM 环境变量：GTK_IM_MODULE=fcitx / **QT_IM_MODULE=fcitx（单数，注释明写「Qt5 应用（WPS 自带的 Qt 就是 Qt5）读的是单数 QT_IM_MODULE」）** / QT_IM_MODULES=wayland;fcitx / XMODIFIERS=@im=fcitx——单复数都给，Qt5/Qt6 应用全覆盖。
+- 随 Gen 6（pfq71p4l，2026-11-30 20:31 构建部署）生效。
+
+### 15.3 验证 ✅
+
+| 层 | 证据 |
+|---|---|
+| 部署层 | `/run/current-system/etc/set-environment` 实测四行全齐（含 export QT_IM_MODULE="fcitx"） |
+| 进程层 | 重启后 Hyprland（1939）与 fcitx5（2006）environ 均含 QT_IM_MODULE=fcitx（单复数并存） |
+| 真实场景 | **Human 亲测：kate/WPS 键入「你好妳」上屏成功**（imtest40.txt 测试）——Qt5 应用 WPS 的 fcitx5 输入在真实用户场景生效 |
+| 重启回归 | Gen 6 即 20:23 断电重启后进入的代次，Human 重启后持续键入正常 = 重启后仍生效 ✓ |
+
+### 15.4 备注
+
+- 修复期间 Gen 5 首启 systemd 卡死事件（§13.5）与 #42 隐私整改的 authorizedKeys 清空事件（SSH 全线锁死，Human 断电重启 + identity 脚本闸门恢复）相继发生并恢复——本卡验证在 Gen 6 稳定运行后完成。
+- 卡务说明：本卡认领/提交由 agent-1 会话代管（执行会话团队资格失效），机器侧执行与取证由青岚完成。

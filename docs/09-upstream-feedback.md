@@ -84,7 +84,7 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 - 提交前查重：仓库内搜 loongarch = 0；相关但不同的 #1331（macOS Electron 性能异议）、#1434（"建议用 Tauri 取代 Electron"，维护者回复：不再用 wry，PR #1307，最后支持 wry 的是 v0.25.2，"没法维护两个运行时"）。本请求据此只提"构建期选项、社区维护"，不提"换回 wry"。
 - 跟进要点：维护者 hairyf 态度是"以用户用得舒服为主、Tauri 不代表限制运行时"；若被拒，退路是社区 fork（已在 issue 里询问接受度）。下轮跟进按 §6 的复核要求执行。
 
-## 8. 待发：DeepSeek `node-addon-*` 缺 loong64 预编译件（#39 发现，2026-11-30）
+## 8. DeepSeek `node-addon-*` 缺 loong64 预编译件（#39 发现，#43 转为上游 PR 路径，2026-11-30）
 
 - 事实：`@deepseek-ai/node-addon-{require-builtin,system,landlock-run,…}` 在 npm 上只有 `-linux-x64` / `-linux-arm64` 平台包；`dsh web` 在龙芯上
   `No usable native binding found for node-addon-require-builtin-linux-loong64-gnu`；包 README 明言发布版不附带源码、找不到平台包即失败。
@@ -92,3 +92,7 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
   （分类 Announcements / General / Ideas / Polls / Q&A / Show Your Plugins!），可用 GraphQL `createDiscussion` 发到 "Ideas"。
 - 状态：**未发**，等 PMO/Human 决定（#39 Thread seq 6 选项 B）。诉求草案：请为 node-addon-* 的 CI 增加 loongarch64-linux-gnu（glibc）目标，
   发布 `*-linux-loong64-gnu` 平台包；附本机复现（nodejs 24.22.3、NixOS 27.05 loongarch64、3A6000）与 node-pty 已能在龙芯现场编译的事实。
+- **#43 更新**：源码全部公开，已本地构建并写好 LoongArch64 解码器补丁（docs/07 §14），"请求预编译件"改为 **向上游提 PR**：`dsh-node-addon-require-builtin`
+  新增 LoongArch64 解码器 + `packages/require-builtin/linux-loong64-gnu` 平台包；`deepseek-harness` 的 `native/system` 新增 `packages/linux-loong64` 并把 CI 矩阵
+  （`scripts/github-matrix.mjs`）加上 loong64（需要上游有龙芯 runner 或交叉编译）。Human 要求"严格遵守上游要求，代码优雅、干净"。
+- **#43/#44 结果（2026-11-30）**：DSH 已在龙芯原生运行并端到端验证（docs/08 §14、docs/07 §14）；补丁集在 `nixos/patches/dsh-node-addon-loongarch/`（9 文件，含 apply.py）。**上游 PR 尚未提交**——按分工归后续「上游 PR 提交」卡，本仓库先把可复现补丁与验证结果公开，避免抢跑上游模板要求。

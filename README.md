@@ -76,12 +76,12 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 | QQ 3.2.35 | ✅ 实机运行（扫码登录界面） | 同上 |
 | WPS Office 365 12.1.2 | ✅ 实机启动（中文 EULA 完整渲染） | 同上；自带 Qt 只有 xcb 插件，走 XWayland |
 | telegram-desktop 7.4.4 | ✅ 源码构建并运行 | 龙芯上 GCC 不稳定（三次崩溃位置互不相同），改用 clang 21.1.8 stdenv 构建 |
-| DeepSeek Harness 桌面 | ⚠️ 启动器已就绪，DSH 本体暂不能原生运行 | 官方 dsh-tauri 桌面版运行时是 Electron（龙芯无 Electron）；本仓库提供系统菜单「**DSH**」入口（独立 Firefox 应用窗口，`nixos/packages/dsh-launcher`）。但 DSH 本体依赖的原生模块（`node-addon-*`）只有 x64/arm64 预编译件，龙芯上启动报 `No usable native binding found`——目前可用方式是把 `DSH_WEB_URL` 指向局域网里另一台跑 DSH 的机器；已向上游提运行时可选（wry）的 feature request（dsh-tauri/deepseek-harness-desktop#1653）|
+| DeepSeek Harness 桌面 | ✅ 龙芯原生运行（本地补丁构建） | 上游桌面版运行时是 Electron（龙芯无 Electron），且 DSH 本体的 `node-addon-*` 原生模块只发 x64/arm64 预编译件。本仓库在 `nixos/patches/dsh-node-addon-loongarch/` 提供 LoongArch64 补丁（N-API 构建 + node 内部 getter 解码器移植），从源码构建平台包后 DSH 原生跑通；系统菜单「**DSH**」→ 独立应用窗口（首次访问用启动器自动抓取的 token 链接，之后靠 30 天 cookie）。DSH 本体在用户 `~/.local`（不在系统闭包），`npm update -g` 后需重跑安装脚本；沙箱/会话持久化的 `node-addon-system` 未接，属后续卡 |
 
-实机截图：[微信登录](docs/images/34-wechat-login-loongarch64.png)、[QQ 登录](docs/images/34-qq-login-loongarch64.png)、[WPS EULA](docs/images/34-wps-eula-loongarch64.png)、[telegram 欢迎页](docs/images/34-telegram-welcome-loongarch64.png)。兼容层原理、模块签名踩坑、四轮编译对照见 [docs/07 §12](docs/07-caelestia-build.md)，新旧世界 ABI 与调研过程见 [docs/11](docs/11-app-research.md)。
+实机截图：[微信登录](docs/images/34-wechat-login-loongarch64.png)、[QQ 登录](docs/images/34-qq-login-loongarch64.png)、[WPS EULA](docs/images/34-wps-eula-loongarch64.png)、[telegram 欢迎页](docs/images/34-telegram-welcome-loongarch64.png)、[DSH 原生运行](docs/images/44-dsh-native-gui.png)。兼容层原理、模块签名踩坑、四轮编译对照见 [docs/07 §12](docs/07-caelestia-build.md)，新旧世界 ABI 与调研过程见 [docs/11](docs/11-app-research.md)。
 
 **明确缺口**（龙芯上确实做不了，不回避）：QQ 音乐（无官方龙芯包；微信/QQ/WPS 已经由 liblol 兼容层支持，见上）、Chromium 系与所有 Electron 应用
-（obsidian、android-studio、google-chrome；DSH 桌面版只提供应用窗口启动器、本体暂不能原生运行）、LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam；
+（obsidian、android-studio、google-chrome；DSH 桌面版已按上面的方式在龙芯原生运行）、LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam；
 GTK 应用回落到默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。逐项原因见 [docs/07 §4](docs/07-caelestia-build.md)。
 
 **向上游反馈**：已就 6 个上游提交 8 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
