@@ -222,6 +222,25 @@ $ curl -s https://api.github.com/repos/HougeLangley/LoongArch64-NixOS | grep -E 
 - 更新流程：改文件 → `git add` → `git commit -m "说明改了什么"` → `git push origin main`（推送凭据由 Human 保管，不写入仓库）。
 - 本仓库为公开仓库，任何人不需登录即可浏览与克隆。
 
+## 6A. 隐私安全整改：历史重写与强制推送（#42，2026-11-30）
+
+Human 指令：公开仓库中不得出现其真实用户名，且必须彻查并禁止私钥/公钥材料暴露。处置与验证：
+
+| 步骤 | 内容 |
+|---|---|
+| 备份 | 重写前 `git clone --mirror` 做镜像备份（host 侧，不在仓库内） |
+| 扫描（前） | HEAD：真实用户名 51 处 / 13 文件；公钥实体 2 行（`users.nix` 的 ed25519 + rsa，注释里另含邮箱与人名@主机名）；私钥全格式 0；`ghp_` token 0。全历史：用户名涉及 7 个提交，两把公钥各 1 个提交 |
+| 重写 | `git filter-branch --tree-filter` 对全部提交的文本文件做 7 条替换（两把公钥整串→占位、邮箱→`user@example.com`、用户名→`user`、另一个人名/主机名→通用值），再 `reflog expire` + `gc --prune=now` |
+| 工作树 | `users.nix`：`userName = "user"`、`adminKeys = [ ]` 并给出"在此填入你自己的公钥"指引（示例用省略写法，避免被公钥扫描误报） |
+| 构建验证 | 目标机独立目录 `nix flake check` → all checks passed（以 `user` 为用户名的闭包成功构建）；toplevel 可评估 |
+| 推送 | `git push --force` ×2（第二次清除示例注释里的截断假串）→ 远端 main `425d041`，29 个提交 |
+| 终验（新 clone） | 全历史：用户名 0 / 公钥实体 0（含"任何 ssh-*-AAAA…"严格口径）/ 私钥全格式 0 / token 0 / 邮箱、人名 0；HEAD grep 0；匿名 200；本地 == 远端 |
+
+边界与遗留：
+- 公开仓库的用户名现为通用名 `user`，公钥为空；**已部署机器的本地副本不受影响**（仍用原用户名与原公钥）。以后若从公开仓库重建，须先回填自己的用户名与公钥，否则会创建新用户且无法 SSH 登录。
+- GitHub 对已不可达的旧提交在一段时间内仍可能通过旧 SHA 直接访问（缓存）；如需彻底清除可联系 GitHub Support 执行 GC。
+- 范围外发现（已上报 Human，未处置）：`users.nix` 中的密码 sha512-crypt 哈希属可离线爆破的凭据材料；docs 中的局域网 IP 与仓库 URL 中的账号名。
+
 ## 7. 复现（在新机器上重建本仓库）
 
 ```bash
