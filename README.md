@@ -75,12 +75,12 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 | QQ 3.2.35 | ✅ 实机运行（扫码登录界面） | 同上 |
 | WPS Office 365 12.1.2 | ✅ 实机启动（中文 EULA 完整渲染） | 同上；自带 Qt 只有 xcb 插件，走 XWayland |
 | telegram-desktop 7.4.4 | ✅ 源码构建并运行 | 龙芯上 GCC 不稳定（三次崩溃位置互不相同），改用 clang 21.1.8 stdenv 构建 |
-| deepseek-harness-desktop | ⚠️ 短期不可行 | 社区 Tauri 仓库的 WebView 运行时其实是 Electron，龙芯无 Electron；替代：用 Firefox 应用模式打开 DSH Web 界面，或等上游支持 WebKitGTK |
+| DeepSeek Harness 桌面 | ✅ 已提供「DSH」桌面入口 | 官方 dsh-tauri 桌面版运行时是 Electron（龙芯无 Electron），无法原生打包；本仓库改用**独立 Firefox 应用窗口**打开 DSH Web GUI（系统菜单「DSH」，`nixos/packages/dsh-launcher`），并向上游提交了运行时可选（wry/WebKitGTK）的 feature request（dsh-tauri/deepseek-harness-desktop#1653）|
 
 实机截图：[微信登录](docs/images/34-wechat-login-loongarch64.png)、[QQ 登录](docs/images/34-qq-login-loongarch64.png)、[WPS EULA](docs/images/34-wps-eula-loongarch64.png)、[telegram 欢迎页](docs/images/34-telegram-welcome-loongarch64.png)。兼容层原理、模块签名踩坑、四轮编译对照见 [docs/07 §12](docs/07-caelestia-build.md)，新旧世界 ABI 与调研过程见 [docs/11](docs/11-app-research.md)。
 
 **明确缺口**（龙芯上确实做不了，不回避）：QQ 音乐（无官方龙芯包；微信/QQ/WPS 已经由 liblol 兼容层支持，见上）、Chromium 系与所有 Electron 应用
-（obsidian、android-studio、google-chrome）、LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam；
+（obsidian、android-studio、google-chrome；DSH 桌面版用应用窗口启动器替代）、LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam；
 GTK 应用回落到默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。逐项原因见 [docs/07 §4](docs/07-caelestia-build.md)。
 
 **向上游反馈**：已就 6 个上游提交 8 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、

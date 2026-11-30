@@ -48,8 +48,8 @@
 | Q5.2 | QQ 经 liblol 启动 | ✅ 已满足 | `docs/images/34-qq-login-loongarch64.png`（扫码登录 + 5 个 Electron 进程，07:37） |
 | Q5.3 | WPS 365 启动 | ✅ 已满足 | `docs/images/34-wps-eula-loongarch64.png`（中文 EULA 完整渲染，9 进程，08:06） |
 | Q5.4 | telegram-desktop 构建并运行 | ✅ 已满足（bonus） | clang 21.1.8 构建 `/nix/store/ay5w78yi…-telegram-desktop-7.4.4`，`docs/images/34-telegram-welcome-loongarch64.png`；GCC 三轮崩溃对照见 `docs/07 §12.4` |
-| Q5.5 | la_ow_syscall 模块加载 | ✅ 已满足（test 激活）；重启自加载待 #36 | `lsmod` 实测 81920 已加载、dmesg「module successfully initialized」；模块文件在 `/run/current-system/kernel-modules/.../updates/` |
-| Q5.6 | deepseek-harness-desktop | ⛔ 短期不可行（如实记录） | 运行时为 Electron、龙芯无资产；替代方案见 `docs/11 §3.5` 与 README |
+| Q5.5 | la_ow_syscall 重启后自动加载 | ✅ 已满足 | 2026-11-30 16:34 重启后实测：`lsmod` 有 `la_ow_syscall 81920`，`dmesg` 时间戳 `[5.12] la_ow_syscall: loading out-of-tree module taints kernel` → `[5.17] module successfully initialized`——开机 5 秒即自动加载；当前系统 `lcbysvxg…`（Gen 5，`/nix/var/nix/profiles/system-5-link`）running |
+| Q5.6 | deepseek-harness-desktop | ✅ 替代方案已交付（#39） | 官方桌面版运行时是 Electron、龙芯无资产；已提供 `nixos/packages/dsh-launcher`（独立 Firefox 应用窗口 + 系统菜单「DSH」），上游 feature request：dsh-tauri/deepseek-harness-desktop#1653 |
 | Q5.7 | fcitx5 中文输入回归 | ✅ 已满足 | 见 Q2.3/Q2.4（wowtype-check 7/0、候选窗截图） |
 
 **可选（独立 flake 输出，非默认闭包）**：thunderbird、krita、telegram-desktop（`nixosConfigurations.loongarch64-heavy` / `packages.heavy-apps`）。
