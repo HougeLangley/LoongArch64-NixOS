@@ -1,6 +1,6 @@
 # 09 — 向上游反馈 LoongArch64 构建经验
 
-- 日期：2026-11-28 / 29（最后更新 2026-11-29 08:1x）
+- 日期：2026-11-28 / 29（最后更新 2026-11-29 21:0x，含第一轮回复跟进）
 - 执行：玄策（编程）
 - 关联任务：#18 向上游反馈 LoongArch64 构建经验（总卡 #14 第四问「我们的构建、编译、打包的成功经验反馈给上游」）
 - 素材来源：docs/06（探测）、docs/07（配方与构建，§5 补丁 / §7 问题 / §8 素材）、docs/08（部署）、#21（v2raya 2.5.16 打包）
@@ -34,7 +34,9 @@ mmap_rnd_bits 一条最初归因存疑（nixpkgs 是读内核 configfile 的 `CO
 
 ## 3. 上游回应
 
-截至 2026-11-29 08:1x（含后补的 issue #20），8 条 issue 均刚发布，尚无回应。后续回应与处理计划由维护者在本节续记（本文随仓库推送后，以上游页面的实际状态为准）。
+- **tuigreet#261**：维护者 NotAShelf 2026-11-28T17:03Z 评论「I don't believe in loongarch」并 CC @amaanq（非技术性回应，未见要求补充信息）；我们 2026-11-29 已礼貌回复：说明龙芯是真实 ISA（3A6000 + NixOS 7.3.6）、贴出确切编译错误与一行修复、说明已用该修复构建运行 tuigreet 0.11.2，并表示可提供完整构建日志或提 PR。
+- **caelestia-dots/cli#194** 与 **shell#2366**：起初仅 github-actions 机器人评论（要求标题加 `[BUG]`/`[FEATURE]`/`[CRASH]` 前缀），非维护者提问；已按机器人要求给两条标题加 `[BUG]` 前缀，**改后机器人评论已自动消失（当前 comments=0）**，规则满足。
+- **其余 5 条**（cpptrace#339、v2rayA#2157、nixpkgs#18/#19/#20）：截至本轮无任何评论/回应，按卡面要求不催促上游，只记录观察状态。
 
 ## 4. 被拒 / 待改进 / 后续计划
 
@@ -52,3 +54,25 @@ export GH_TOKEN=…   HTTPS_PROXY=http://192.168.50.29:20171
 curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.com/user        # 验证 token
 # 每条 issue 的正文见本文件 §1 的链接；提交脚本：python3 post.py issue <owner/repo> <title> <body.md>
 ```
+
+## 6. 第一轮回复跟进（2026-11-29 21:0x，观澜 #31）
+
+逐条 API 实取（state / comments / 本轮动作）：
+
+| # | issue | 状态 | 评论数 | 本轮动作 |
+|---|---|---|---|---|
+| 1 | tuigreet/tuigreet#261 | open | 2 | 已回复维护者：龙芯真实性 + 确切错误 + 一行修复 + 可提供日志/PR |
+| 2 | jeremy-rifkin/cpptrace#339 | open | 0 | 无回应，只观察 |
+| 3 | caelestia-dots/cli#194 | open | 0 | 标题加 `[BUG]` 前缀（改后机器人要求前缀的评论已自动消失，规则满足） |
+| 4 | caelestia-dots/shell#2366 | open | 0 | 标题加 `[BUG]` 前缀（同上，机器人评论已消失） |
+| 5 | v2rayA/v2rayA#2157 | open | 0 | 无回应，只观察 |
+| 6 | loongson-community/nixpkgs#18 | open | 0 | 无回应，只观察 |
+| 7 | loongson-community/nixpkgs#19 | open | 0 | 无回应，只观察 |
+| 8 | loongson-community/nixpkgs#20 | open | 0 | 无回应，只观察 |
+
+复核要求（下轮跟进时照此执行）：
+1. 逐条 `GET /repos/{owner}/{repo}/issues/{n}` 与 `/comments`，记录 state、comments、维护者最新要求；
+2. 维护者要求补充信息（日志/复现/测试）的，24 小时内补齐（需真机数据的协调采集后回复）；
+3. 上游修复/合入的，在目标机（Gen 3，内核 7.3.6，可回滚）验证后回帖确认；
+4. 无回应的继续记录，不催促、不重复轰炸；
+5. 建议下次跟进时点：**2026-12-01 之后**（距今约 2 天），或任一 issue 出现新评论时立即处理。

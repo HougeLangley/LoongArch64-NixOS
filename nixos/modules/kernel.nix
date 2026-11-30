@@ -10,11 +10,23 @@
 # 回滚：systemd-boot 启动菜单保留旧代次（6.18.65），若 7.3.6 有问题可在开机时选回上一代。
 {
   pkgs,
+  # #34：龙芯"旧世界"ABI 的系统调用兼容内核模块（flake.nix 用 linuxPackages_latest.callPackage 构建）
+  la-ow-syscall,
   ...
 }:
 
 {
   boot.kernelPackages = pkgs.linuxPackages_latest;
+
+  # ---------- 旧世界 ABI 兼容内核模块（#34，Human 2026-11-30 批准加载）----------
+  # 微信 / QQ / WPS 的官方龙芯包是"旧世界"ABI（Loongnix / UOS 那套 glibc 与系统调用语义），新世界内核
+  # 缺几组旧世界系统调用，程序会在启动后直接退出。AOSC-OS 的 liblol 方案 = 本模块（la_ow_syscall，用 kprobes
+  # 给新世界内核补旧世界系统调用）+ 用户空间预加载库（packages/liblol）。README：github.com/AOSC-Dev/la_ow_syscall
+  # 要求 CONFIG_KPROBES=y、CONFIG_KALLSYMS=y（本机 7.3.6 都开）；模块未签名，内核未开 CONFIG_MODULE_SIG_FORCE，
+  # 加载时只会有 "module verification failed" 的 taint 提示，不影响使用。卸载：modprobe -r la_ow_syscall。
+  # 回滚：systemd-boot 菜单选回旧代次即可（旧代次没有这个模块）。
+  boot.extraModulePackages = [ la-ow-syscall ];
+  boot.kernelModules = [ "la_ow_syscall" ];
 
   # 龙芯 7.3.6 内核 vm.mmap_rnd_bits 上限实测为 18（19/20 → EINVAL）；nixpkgs 的
   # ASLR 加固默认 55-nixos-aslr-entropy.conf 写 20（x86 取值）会使 systemd-sysctl

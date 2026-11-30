@@ -70,6 +70,13 @@ nix flake check
 实测闭包（#25 后）：1802 个路径 / 20.0 GB，内核 7.3.6，v2raya 2.5.16，WowType 0.7.14；详见 `../docs/07-caelestia-build.md`。
 
 显示器模式：固定为 HDMI-A-1 2560x1440@59.95（原生最高分辨率；换机器必改，见上方警告与 docs/07「显示器配置（必读）」）。
+旧世界 ABI 兼容层与国产应用（#30 调研 → #34 落地；调研报告见 `../docs/11-app-research.md`，配置说明见 `../docs/07-caelestia-build.md` §12）：
+- `packages/la-ow-syscall`（AOSC 的内核模块，给新世界内核补旧世界系统调用）**进主系统**，由 `modules/kernel.nix` 配置随启动加载（Human 2026-11-30 批准）；
+- `packages/liblol`（AOSC 的用户空间预加载库）；`packages/{qq,wechat,wps-office}`（腾讯 / 金山官方 LoongArch64 .deb 重打包，可执行文件改由 liblol 的加载器启动）**进 heavy 变体**（`modules/desktop/heavy-apps.nix`，与 thunderbird / krita / telegram-desktop 一起）；
+- `telegram-desktop`（`flake.nix`：nixpkgs 源码构建，**clang 21.1.8 stdenv**——GCC 16.2 / 15.3 在龙芯上编它各崩过一次（位置互不相同，像持续高负载下编译器不稳定），换 clang 后一次编过；并关掉 tlottie 的计时类单测）。
+官方龙芯包都是「旧世界」ABI，新世界系统上直接运行会报 `GLIBC_2.27 not found`——没有这个内核模块 + liblol 就跑不起来。
+构建单个：`nix build .#wechat-loongarch64` / `.#qq-loongarch64` / `.#wps-office-loongarch64` / `.#la-ow-syscall` / `.#liblol` / `.#telegram-desktop`。
+
 界面语言：系统与应用（Thunar / Kate / Okular / Gwenview / fcitx5 配置工具）为简体中文；Firefox 通过官方 zh-CN 语言包中文化。
 输入法：fcitx5 默认输入法列表 键盘 / 拼音 / WowType，开箱即用；GTK 深色主题为 Adwaita-dark（以 adw-gtk3-dark 之名提供），Thunar 深色模式可读。
 

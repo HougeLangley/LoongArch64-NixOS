@@ -87,6 +87,45 @@
 
       # 本 flake 自建的包（caelestia 三包）用这份 pkgs（extend 只接受单个函数，用 composeManyExtensions 合并）
       pkgs = nixpkgs.legacyPackages.${system}.extend (nixpkgs.lib.composeManyExtensions buildFixes);
+      # #30 原型用的包集：QQ / 微信 / WPS 是 unfree（官方闭源二进制），只在原型包上放开 unfree，不改全局 pkgs
+      # （这个 nixpkgs 的 unfree 检查读的是导入时的 config，用 extend 设 allowUnfree 不生效，所以单独 import 一份）
+      unfree = import nixpkgs {
+        inherit system;
+        config.allowUnfree = true;
+        overlays = buildFixes;
+      };
+
+      # ---------- 旧世界 ABI 兼容层与三款国产应用（#30 调研 → #34 落地，详见 docs/11）----------
+      # 微信 / QQ / WPS 的官方龙芯包是"旧世界" ABI，新世界 glibc 直接运行报 GLIBC_2.27 not found；
+      # AOSC 的 liblol = 内核模块 la_ow_syscall（modules/kernel.nix 加载）+ 用户空间预加载库（本处 liblol，
+      # 由三个重打包包经 specialArgs 传入、在 installCheck 阶段把 ELF 改由它的加载器启动）。
+      liblol = unfree.callPackage ./packages/liblol { };
+      la-ow-syscall = pkgs.linuxPackages_latest.callPackage ./packages/la-ow-syscall { };
+      qq-loongarch64 = unfree.callPackage ./packages/qq { inherit liblol; };
+      wechat-loongarch64 = unfree.callPackage ./packages/wechat { inherit liblol; };
+      wps-office-loongarch64 = unfree.callPackage ./packages/wps-office { inherit liblol; };
+      # telegram-desktop 7.4.4 在龙芯上的三处修正（#30 / #34 实测）：
+      #  ① tlottie 有两个"渲染须在帧预算内完成"的计时类单测在龙芯上失败（240 通过 / 2 失败），关 checkPhase；
+      #  ② GCC 16.2.0 在 style_giveaway.cpp 处编译器内部错误（RTL cprop 段错误）；换 GCC 15.3.0 后在 calls_group_menu.cpp
+      #     处又段错误；再放开栈上限（ulimit -s unlimited）后过了前两处，却在 core_settings.h 处打印诊断时崩在 GC 标记——
+      #     三处互不相同、横跨两个 GCC 版本，不像单个确定的编译器 bug，更像龙芯上编译器持续高负载下不稳定
+      #     （#16 时 rustc 1.99.1 编 eza 也偶发段错误）。改用 clang 21.1.8 的 stdenv（另一个后端，libstdc++ ABI 兼容，
+      #     依赖仍是 nixpkgs 的 gcc 构建），并保留 ulimit；见 docs/07 §12.4。
+      telegram-desktop =
+        let
+          tg-tlottie = (pkgs.extend (_: super: {
+            tlottie = super.tlottie.overrideAttrs (old: { doCheck = false; });
+          })).telegram-desktop;
+          # 包装器 passthru.unwrapped 是真正的编译派生项；换 clang stdenv（GCC 15/16 在龙芯上编 telegram 各崩过一次，
+          # 位置互不相同：RTL cprop / 段错误 / 打印诊断时的 GC 标记——像编译器在持续高负载下不稳定，换后端），再放开栈上限
+          unwrapped-clang = (tg-tlottie.override { stdenv = pkgs.clangStdenv; }).unwrapped;
+        in
+        tg-tlottie.override {
+          unwrapped = unwrapped-clang.overrideAttrs (old: {
+            # 顺带放开栈上限（编译器自身进程不再受 8 MB 限制）
+            preBuild = (old.preBuild or "") + "\nulimit -s unlimited\n";
+          });
+        };
 
       # ---------- vendor 的 Caelestia 三包（表达式在 packages/，来源与改动见各文件头）----------
       m3shapes = pkgs.callPackage ./packages/m3shapes { };
@@ -131,8 +170,16 @@
               caelestia-cli
               caelestia-dots
               caelestia-hm-module
+              # #34：旧世界兼容层、三款国产应用、telegram（heavy-apps 模块使用）
+              la-ow-syscall
+              telegram-desktop
+              qq-loongarch64
+              wechat-loongarch64
+              wps-office-loongarch64
               ;
             home-manager-input = home-manager;
+            # deepseek-harness-desktop 的接入位：#35 打包完成后改这里传入包，heavy-apps 模块会自动装上
+            dsh-desktop = null;
           };
           modules = [
             ./configuration.nix
@@ -158,13 +205,17 @@
         # 默认输出 = 整个系统闭包
         default = nixosSystem.config.system.build.toplevel;
 
-        # 可选：只构建三个重型应用的环境（nix profile install / nix shell 用）
+        # 可选：只构建 heavy 变体里那组应用的环境（nix profile install / nix shell 用）；与 modules/desktop/heavy-apps.nix 同清单
         heavy-apps = pkgs.buildEnv {
           name = "heavy-apps";
           paths = with pkgs; [
             thunderbird
             krita
+          ] ++ [
             telegram-desktop
+            qq-loongarch64
+            wechat-loongarch64
+            wps-office-loongarch64
           ];
         };
 
@@ -174,8 +225,16 @@
         # #21/#25：v2raya 2.5.16（overlay 后的 pkgs.v2raya）、WowType、Firefox zh-CN、adw-gtk3-dark 兼容主题
         inherit (pkgs) v2raya;
         wowtype = pkgs.callPackage ./packages/wowtype { };
-        firefox-zh-cn = pkgs.callPackage ./packages/firefox-zh-cn { };
-        adw-gtk3-dark-compat = pkgs.callPackage ./packages/adw-gtk3-dark-compat { };
+        # #34：旧世界 ABI 兼容层（la-ow-syscall 内核模块 + liblol 用户空间）、三款国产应用（官方 LoongArch64
+        # 包重打包，经 liblol 加载器启动）、telegram-desktop（gcc15 + 关 tlottie 计时单测）
+        inherit
+          la-ow-syscall
+          liblol
+          qq-loongarch64
+          wechat-loongarch64
+          wps-office-loongarch64
+          telegram-desktop
+          ;
 
         # 安装阶段要用的官方工具，与系统闭包来自同一份 nixpkgs
         inherit (nixosSystem.config.system.build)

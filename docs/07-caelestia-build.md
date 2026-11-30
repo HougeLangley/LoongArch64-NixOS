@@ -1,8 +1,8 @@
 # 07 — Caelestia 桌面与 v2rayA 配方、构建记录
 
-- 日期：2026-11-28（#16）；2026-11-29 更新（#21、#25）
+- 日期：2026-11-28（#16）；2026-11-29 更新（#21、#25、#29）；2026-11-30 更新（#34）
 - 执行：玄策（编程）
-- 关联任务：#16 扩展 NixOS 配方构建 caelestia 桌面与 v2rayA（总卡 #14 的配方部分）；#21 v2raya 升级到官方 2.5.16（§6）；#25 桌面中文化 / Thunar 可读性 / fcitx5 + WowType（§11）
+- 关联任务：#16 扩展 NixOS 配方构建 caelestia 桌面与 v2rayA（总卡 #14 的配方部分）；#21 v2raya 升级到官方 2.5.16（§6）；#25 桌面中文化 / Thunar 可读性 / fcitx5 + WowType（§11）；#34 旧世界兼容层 + 微信/QQ/WPS + telegram（§12）
 - 机器：`ssh root@192.168.50.14`（龙芯 3A6000，已装好 NixOS 27.05，见 `02-build.md` / `03-install.md`）
 - 配方依据：`06-caelestia-probe.md`（青岚的探测结论）+ Human 的 x86_64 NixOS 文档包（Yoga-14-ILL10-20261128.zip）
 - 长命令全部在目标机的 tmux 会话里执行（Human 要求）
@@ -19,12 +19,13 @@
 | 项目 | 结果 |
 |---|---|
 | NixOS / nixpkgs | `27.05.20261127.6aa9dfb (Axolotl)`，nixpkgs `loongson-community/nixpkgs` loong-master 锁定 `6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792`（与基础系统同一提交）；home-manager 锁定 `5f5abf5eb8de62d954232f3797b5bf4505656b91` |
-| **新系统闭包 store path** | **#29 后（#25 内容 + 显示器模式固化，部署用这个）：`/nix/store/3yqyj5f3qxw9hacdi0pn93kaww8j7k11-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**；#25（中文化 + Thunar 可读 + fcitx5/WowType）：`/nix/store/j77fcska492zibzffs60dy4yhdq756bn-…`；#21（v2raya 2.5.16）：`/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-…`；#16 原版（v2raya 2.2.7.5）：`/nix/store/ws4jfvci6fsj7181hp7x8k8rwxccsa82-…`（二者名字后缀相同，均已不是最新） |
+| **新系统闭包 store path** | **#34 后（#29 内容 + 旧世界兼容内核模块 la_ow_syscall，部署用这个）：`/nix/store/sdl8017sa1pi685bxj4y65n6z3bdrasj-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**；#29（显示器固化）：`/nix/store/3yqyj5f3qxw9hacdi0pn93kaww8j7k11-…`；#25（中文化 + Thunar 可读 + fcitx5/WowType）：`/nix/store/j77fcska492zibzffs60dy4yhdq756bn-…`；#21（v2raya 2.5.16）：`/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-…`；#16 原版（v2raya 2.2.7.5）：`/nix/store/ws4jfvci6fsj7181hp7x8k8rwxccsa82-…`（二者名字后缀相同，均已不是最新） |
 | 构建命令 | tmux 里：`nix build . --out-link /root/result-desktop --print-build-logs --max-jobs 3 --cores 3 --keep-going --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"`（客户端环境先 export 代理） |
-| 构建结果 | #16：`BUILD_EXIT=0`，BUILD_END 2026-11-28T14:39:00Z；#21 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-28T15:25:32Z；#25 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T10:32:59Z；#29 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T13:01:28Z；四次 `nix flake check` 都 `all checks passed!` |
-| 闭包规模 | #25 后 1802 个 store path，NAR 合计 20,016,014,736 字节（约 20.0 GB）；与 #17 已部署闭包逐名对比只多了 8 类路径（wowtype、adw-gtk3-dark-compat、gnome-themes-extra、fcitx5-profile、HM 的 gtk settings.ini/gtkrc、wowtype-config 的 python 环境），firefox 包装器与 glibc-locales 同名换路径 |
+| 构建结果 | #16：`BUILD_EXIT=0`，BUILD_END 2026-11-28T14:39:00Z；#21 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-28T15:25:32Z；#25 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T10:32:59Z；#29 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T13:01:28Z；#34：`BUILD_EXIT=0`，2026-11-30T03:34:31Z；五次 `nix flake check` 都 `all checks passed!` |
+| 闭包规模 | #34 后 1803 个 store path，NAR 合计 20,024,566,264 字节（比 #29 只多内核模块与模块树）；#25 后 1802 个 store path，NAR 合计 20,016,014,736 字节（约 20.0 GB）；与 #17 已部署闭包逐名对比只多了 8 类路径（wowtype、adw-gtk3-dark-compat、gnome-themes-extra、fcitx5-profile、HM 的 gtk settings.ini/gtkrc、wowtype-config 的 python 环境），firefox 包装器与 glibc-locales 同名换路径 |
 | 内核 / initrd | `linux-7.3.6/vmlinuz.efi` 23.7 MB + initrd 26.2 MB ≈ 50 MB/代（ESP 2 GiB 足够） |
 | 桌面组件版本 | hyprland 0.57.2、quickshell 0.3.2、caelestia-shell 1.0.0（vendor rev 77a7e1e7）、caelestia-cli（rev ea4cc5e2）、m3shapes 1.0.0（rev 32ad9ce）、qtengine 0.2.4、xdg-desktop-portal-hyprland 1.5.0、greetd 0.10.3 + cage 0.3.1 + foot 1.28.0 + tuigreet 0.11.2（打补丁）、fcitx5 5.1.23 + fcitx5-chinese-addons + **WowType 0.7.14（#25）**、firefox 161.0 **+ 官方 zh-CN 语言包（#25）**、Qt 6.12.0 |
+| 国产应用 / 旧世界兼容（#34） | 内核模块 `la_ow_syscall`（AOSC，kmodigest 签名，`boot.extraModulePackages` + `boot.kernelModules`）进主系统；`liblol` 用户空间 + 微信 / QQ / WPS（官方 LoongArch64 包重打包，ELF 改由 liblol 加载器启动）+ telegram-desktop（clang 21.1.8 构建）进 `loongarch64-heavy` 变体；六款逐个 EXIT=0，微信 / QQ / WPS / telegram 均在目标机真实运行到登录 / 欢迎界面（§12） |
 | 语言 / 主题（#25） | `locale.conf`：LANG=LC_CTYPE=LC_MESSAGES=LC_TIME=zh_CN.UTF-8，会话 `LANGUAGE=zh_CN:zh`；GTK 主题名 `adw-gtk3-dark` 由 `adw-gtk3-dark-compat`（= Adwaita-dark）提供，home-manager 写 `gtk-3.0/settings.ini`；fcitx5 默认输入法列表 keyboard-us / pinyin / wowtype，默认拼音 |
 | v2rayA | **v2raya 2.5.16（官方最新 release，2026-11-18）+ 自带 v2raya_core 2.5.16（based on xray-core 26.10.31）+ v2raya-assets（geoip.dat / geosite.dat）**，由本仓库 `packages/v2raya` 从官方源码构建、`upstreamV2raya` overlay 接入 `services.v2raya` 模块（#21，§6）。#16 原版用 nixpkgs 2.2.7.5 + 外部 v2ray-core 5.49.0，已被替换 |
 | 工具链 | gcc 16.2.0 / clang+llvm 21.1.8 / go 1.27.4 / rustc 1.99.1（全部进 `environment.systemPackages`） |
@@ -112,7 +113,7 @@ nixos/
 ├── flake.lock                     + home-manager 节点（nixpkgs 节点不变：rev 6aa9dfb5…）
 ├── configuration.nix              + kernel / desktop/* / services/v2raya / home-manager 模块（不含 heavy-apps）
 ├── hardware-configuration.nix     + hardware.graphics.enable + enableRedistributableFirmware（AMD RX 460 需要）
-├── modules/kernel.nix             linuxPackages_latest（7.3.6）+ gcc/gdb/cmake/ninja/pkg-config/clang/llvm/go/rustc/cargo
+├── modules/kernel.nix             linuxPackages_latest（7.3.6）+ gcc/gdb/cmake/ninja/pkg-config/clang/llvm/go/rustc/cargo；#34：加载 la_ow_syscall 内核模块
 ├── modules/desktop/hyprland.nix   programs.hyprland、greetd→cage→foot→tuigreet（含龙芯补丁包装）、xdg-desktop-portal、
 │                                  polkit、gnome-keyring、libinput、udisks2/gvfs/tumbler、thunar、dconf、qt.enable、
 │                                  QT_QPA_PLATFORMTHEME=qtengine、upower、avahi、samba-wsdd、gpu-screen-recorder、docker（nix-ld 龙芯不可构建，未启用）
@@ -129,6 +130,9 @@ nixos/
 ├── packages/wowtype/default.nix            #25：WowType 0.7.14（vendor 上游 nix/package.nix，src 换 fetchFromGitHub tag）
 ├── packages/firefox-zh-cn/default.nix      #25：Firefox 包装层追加官方 zh-CN 语言包 + intl.locale.requested 默认值
 ├── packages/adw-gtk3-dark-compat/default.nix  #25：名为 adw-gtk3-dark 的主题 = Adwaita-dark（gnome-themes-extra）的符号链接
+├── packages/la-ow-syscall/default.nix    #34：AOSC 的旧世界系统调用兼容内核模块（针对 linuxPackages_latest，kmodigest 签名）
+├── packages/liblol/default.nix            #34：AOSC liblol 用户空间预加载库（旧世界 ABI 符号版本兼容）
+├── packages/{qq,wechat,wps-office}/default.nix  #34：官方 LoongArch64 包重打包，ELF 改由 liblol 加载器启动（heavy 变体）
 ├── packages/m3shapes/default.nix          vendor github:soramanew/m3shapes@32ad9ce（Apache-2.0）
 ├── packages/caelestia-shell/default.nix   vendor github:caelestia-dots/shell@77a7e1e7（GPL-3.0）
 ├── packages/caelestia-cli/default.nix     vendor github:caelestia-dots/cli@ea4cc5e2（GPL-3.0）
@@ -512,6 +516,123 @@ Human 反馈三件事：界面仍是英文；深色模式下 Thunar 文字与背
      在输入法列表里切到 WowType 打「zhognguo」（故意按反）出「中国」；`wowtype-config` 能打开设置界面。
 - 注意：激活会把当前「仅 keyboard-us」的 fcitx5 profile 替换成默认列表并在同目录留 `profile.bak.<时间戳>`。
 
+## 12. 旧世界 ABI 兼容层与国产应用落地、telegram 入 heavy（#34，2026-11-30）
+
+背景见 `docs/11-app-research.md`（#30）：微信 / QQ / WPS 的官方龙芯包是"旧世界"ABI，在新世界系统上直接运行报
+`GLIBC_2.27 not found`；AOSC-OS 的 liblol（内核模块 la_ow_syscall + 用户空间预加载库）是解法。Human 四项拍板
+（2026-11-30）：① 批准加载 la_ow_syscall；② WPS 用 365 官方版；③ telegram 纳入 heavy-apps；④ deepseek-harness-desktop 立项（#35）。
+
+### 12.1 放置决定
+
+- **内核模块进主系统**（`modules/kernel.nix`：`boot.extraModulePackages = [ la-ow-syscall ]`、`boot.kernelModules = [ "la_ow_syscall" ]`）：
+  它是三款应用运行的前提，必须随启动加载；体积极小（一个 .ko）。
+- **三款应用进 heavy 变体**（`modules/desktop/heavy-apps.nix`）：都是 unfree 的官方闭源二进制重打包，主系统闭包保持"全部自由软件 + 体积最小"；
+  三款不需要本地编译，不增加 heavy 变体的编译时间（那里真正耗时的是 thunderbird / krita / telegram）。
+- **deepseek-harness-desktop 接入位**：flake.nix `specialArgs.dsh-desktop = null`，heavy-apps 模块 `lib.optionals (dsh-desktop != null)`——#35 打包完成后把包传进来即自动装上。
+  **#35 一手核实后的更正（2026-11-30）**：dsh-tauri 仓库的 WebView 运行时是 **Electron**（`tauri-runtime-electron` 子模块 + `electron-rs`，
+  默认 Electron 44.7.0；README 原文"旧 WebView2、WKWebView 和 WebKitGTK 兼容实现未迁移"），Electron 官方与 AOSC 都没有 loongarch64 版本，
+  所以它在龙芯上**短期不可行**——#30 里"需自研闭包、工具链可得"的分级是误判（见 docs/11 §3.5 的更正）。接入位保留：上游若让运行时可选
+  （wry/WebKitGTK）或龙芯出现 Electron 后即可用。替代路线：DSH 本体是 Node、龙芯原生可跑，用 Firefox app 模式做桌面启动器打开 DSH Web GUI。
+
+### 12.2 内核模块：三个实测才走通的坑
+
+1. NixOS 的模块聚合器（nixpkgs `pkgs/os-specific/linux/kmod/aggregator.nix`）要求每个树外模块旁有 `<模块>.ko.cer`
+   （签名摘要，装配 linux-7.3.6-modules 时 cat 拼成 modules.cer）。手工只装 .ko → `cat: extra/la_ow_syscall.ko.cer: No such file`。
+2. 用 kbuild 的 `modules_install` 想让它签名生成 .cer → 走内核自带的 `sign-file`，而 nixpkgs 的 `kernel.dev` 里没有内核构建时的签名密钥 → 失败。
+3. 正解：make 时带上 **`kernel.commonMakeFlags`**（内核那组工具链参数 + `cmd_sign=kmodigest`——nixpkgs 用这个工具替代 sign-file，
+   做确定性签名、不需要密钥，对树外模块同样适用），再 `modules_install`。装出来在 `lib/modules/7.3.6/updates/`：
+   `la_ow_syscall.ko.xz`（342,960 B）+ `la_ow_syscall.ko.cer`（260 B）。
+   另：非结构化派生项里列表是空格拼接的字符串，`"${commonMakeFlags[@]}"` 会把整串当一个参数（gcc 报 "LD=…: linker input file not found"），要不加引号展开。
+   还有：不能用 `kernel.makeFlags`（那是内核自己配合 O= 构建目录用的，拼进自定义 make 报 "empty variable name"）；
+   这个 nixpkgs 的构建依赖属性叫 `kernel.moduleBuildDependencies`（不是 `moduleBuildInputs`）。
+
+**实测（目标机，Human 已批准）**：
+```
+$ nixos-rebuild test --flake /root/nixos#loongarch64        → TEST_EXIT=0，切到 sdl8017sa…，is-system-running=running，sshd active
+$ journalctl -u systemd-modules-load | grep la_ow          → Failed to find module 'la_ow_syscall'
+$ insmod /run/current-system/kernel-modules/lib/modules/7.3.6/updates/la_ow_syscall.ko.xz   → rc=0
+$ lsmod | grep la_ow                                       → la_ow_syscall  81920  1
+$ dmesg | grep la_ow   → la_ow_syscall: loading out-of-tree module taints kernel.
+                        la_ow_syscall module successfully initialized
+$ cat /sys/module/la_ow_syscall/version                    → 0.1.1
+```
+"Failed to find module" 是 NixOS 既定行为：`modprobe` 只在**开机时的系统**（`/run/booted-system/kernel-modules`）的模块树里找，
+新代次新加的树外模块要**重启后**才自动加载（`nixos-rebuild boot`/switch + 重启，由部署卡 #36 做）。本卡用 insmod 验证了模块本身
+可用；内核 `CONFIG_MODULE_DECOMPRESS=y` 所以直接 insmod .xz 可以。内核没开 `CONFIG_MODULE_SIG_FORCE`，未强制签名。
+
+### 12.3 三款应用怎么接 liblol
+
+`packages/{wechat,qq,wps-office}` 在 **installCheck 阶段**对包内每个 ELF 做两件事：可执行文件把解释器改成 `${liblol}/preload/ld.so.1`
+（这样应用自己拉起的子进程——QQ 是 Electron 多进程、微信有 WeChatAppEx、WPS 有 wpp/et/wpspdf——也走兼容加载器），所有动态库把
+`${liblol}/preload` 放到 RUNPATH 最前（libc.so.6 等优先用 liblol 的副本，其余依赖仍由 autoPatchelf 设好的 nixpkgs 路径提供）。
+为什么在 installCheck 阶段：autoPatchelf 在 postFixup 钩子里运行且会改写解释器，必须排在它之后；而 **`doInstallCheck = false` 时
+installCheck 阶段整个被跳过**（第一轮改写块进了派生项却没执行，产物路径与接入前一字不差——靠这个发现的），要显式 `doInstallCheck = true`。
+
+**运行实测（目标机，模块已 insmod，用户 Wayland 会话 + 私有 D-Bus）**：
+- 微信 `wechat-4.1.13.29`（/nix/store/4mb3khky…）：进程存活、WeChatAppEx GPU 子进程拉起、无缺库、无 core dump；
+  截图 `docs/images/34-wechat-login-loongarch64.png`——**登录二维码已拉到**（"扫码登录 / 仅传输文件"）。首屏约 10 秒内会先显示"网络连接已断开"，
+  随后自动换成二维码（瞬态，不是故障）。域名解析在 liblol 加载器下实测正常（getent hosts / curl 200），不是 NSS 问题。
+- QQ `qq-3.2.35-2026-11-03`（/nix/store/zxr5ysz4…）：5 个进程（Electron 浏览器 / GPU / 渲染 / 工具进程全部经 liblol 加载器），hotUpdate 模块工作；
+  截图 `docs/images/34-qq-login-loongarch64.png`——**"手机QQ扫码登录"二维码**。本次测试带了 `--no-sandbox`；NixOS 上没有 setuid 的
+  chrome-sandbox，Electron 默认走用户命名空间（本机 `user.max_user_namespaces=259930`），部署验证时若沙箱报错再决定是否固定加该参数。
+- WPS `wpsoffice-12.1.2.25882.AK.preread.sw`（/nix/store/3zfr5fkf…，WPS 365 官方龙芯包）：9 个进程存活，**中文 EULA 对话框完整渲染**
+  （截图 `docs/images/34-wps-eula-loongarch64.png`）。注意 WPS 自带的 Qt 只有 xcb 平台插件，必须能看到 `DISPLAY`（真实 Hyprland 会话里有
+  `DISPLAY=:0` 走 XWayland）——没有 DISPLAY 时它在 `QGuiApplicationPrivate::createEventDispatcher` 段错误，我第一轮测试环境漏了 DISPLAY
+  才撞上，不是包的问题。它的 fetch 还改成了断点续传循环（CDN 中途断流 `curl 18: end of response with N bytes missing`，整文件重试不可靠）。
+- 三款共同的已知小问题：liblol 自带的是 Debian 版 glibc，找不到 NixOS 的 locale 数据（`Gtk-WARNING: Locale not supported by C library`，回退 C locale）
+  和 fontconfig 对 `48-guessfamily.conf` 的几条告警；界面文字与渲染不受影响（截图为证），排序 / 日期格式可能偏英文——留给部署验证时判断是否要补 `LOCALE_ARCHIVE`。
+
+### 12.4 telegram-desktop：GCC 连续三次崩溃 → 换 clang 构建成功
+
+telegram-desktop 7.4.4 是 nixpkgs 源码构建（tg_owt、tde2e、tlottie 等 23 个派生项）。tlottie 的两个"渲染须在帧预算内完成"的计时类单测在龙芯上
+失败（240 通过 / 2 失败，不是功能错误），用 overlay 关 `doCheck`。真正的麻烦是编 telegram-desktop-unwrapped（2530 个编译单元）时**编译器自己崩**：
+
+| 轮次 | 工具链 | 崩溃位置（编译单元） | 编译器栈 / 阶段 |
+|---|---|---|---|
+| 1 | GCC 16.2.0（默认 stdenv） | 897/2530 `Telegram/gen/styles/style_giveaway.cpp:4714` | `internal compiler error: Segmentation fault`，`during RTL pass: cprop`，`pass_rtl_cprop::execute` |
+| 2 | GCC 15.3.0（`override { stdenv = gcc15Stdenv }`） | 1494/2530 `calls/group/calls_group_menu.cpp:623`（`rpl::producer_base::start` 的深层模板） | `internal compiler error: Segmentation fault` |
+| 3 | GCC 15.3.0 + `ulimit -s unlimited` | 1854/2530 `core/core_settings.h:183`（只是触发一条诊断信息） | `diagnostic_context::diagnostic_impl → internal_error → crash_signal ← ggc_set_mark ← gt_ggc_mx_lang_tree_node`：**打印诊断时的 GC 标记阶段** |
+
+三轮各崩一处、位置互不相同、横跨两个 GCC 版本；第 3 轮在放开栈上限后顺利编过了前两处。这不像某个确定的编译器 bug（确定的 bug 会在同一文件、同一阶段复现），
+更像**龙芯上编译器进程在持续高负载下的不稳定**：同一台机器上 #16 时 rustc 1.99.1 编 eza 偶发 SIGSEGV（重试即过）、tlottie 的计时类单测失败，是同一类现象。
+可能的方向（留给后续卡）：① 用 `--keep-failed` 保留的构建现场对崩溃文件做**单文件隔离重编**——能稳定编过说明是并发 / 负载相关（可试 `--cores 1` 串行或限并发），
+稳定复现说明是代码触发（可报 GCC 上游，预处理后的源文件就在现场）；② 换编译器后端；③ 排查机器本身（内存 / 内核 7.3.6 在长时间高负载下的稳定性，memtest 需要重启，归部署侧）。
+
+**本卡的处理与结果**：flake.nix 里 telegram-desktop 的 unwrapped 改为 **clang 21.1.8 stdenv**（另一个后端；nixpkgs 的 clangStdenv 用 libstdc++，
+与 gcc 编的依赖 ABI 兼容）+ `ulimit -s unlimited`，构建加 `--keep-failed`。第四轮（2026-11-30 01:48–03:26，1 小时 37 分，7 线程）
+**2529/2530 全部编过、链接成功、`TG_EXIT=0`**，三次 GCC 崩溃点全部顺利通过，零编译器错误；产物 `/nix/store/ay5w78yi3zdyh1788pwrjl4akr7i7lmx-telegram-desktop-7.4.4`
+（`bin/Telegram`）。用户会话启动实测：欢迎界面正常渲染（截图 `docs/images/34-telegram-welcome-loongarch64.png`，"Start Messaging / 使用简体中文继续"）。
+这也是"龙芯上 GCC 在持续高负载下不稳定、而非 telegram 代码问题"的又一旁证（clang 同一份代码零崩溃）；单文件隔离复现与向 GCC 上游报 bug 仍是后续工作。
+telegram 已随 heavy 变体一起进 `heavy-apps`（Human 拍板 ③）。
+
+### 12.5 构建结果（#34）
+
+| 项 | flake 输出 | 结果 | store path |
+|---|---|---|---|
+| 内核模块 | `.#la-ow-syscall` | EXIT=0（kmodigest 签名，`updates/la_ow_syscall.ko.xz` 342,960 B + `.ko.cer` 260 B，vermagic `7.3.6 SMP preempt mod_unload modversions LOONGARCH 64BIT`） | `/nix/store/8ayb4vnkld38pi1igr3rc912s8c6kmsb-la_ow_syscall-0.1.1-unstable-2026-03-09` |
+| liblol | `.#liblol` | EXIT=0 | `/nix/store/vysqy8rx92amb290pki8h2pxi9b2blf0-liblol-0.1.11` |
+| 微信 | `.#wechat-loongarch64` | EXIT=0；**真实运行到登录二维码** | `/nix/store/4mb3khky8bly6gpg08z9xfhgws97q60d-wechat-4.1.13.29` |
+| QQ | `.#qq-loongarch64` | EXIT=0；**真实运行到扫码登录**（5 个 Electron 进程） | `/nix/store/zxr5ysz4y8bh5nh5pza160l23lbnx63x-qq-3.2.35-2026-11-03` |
+| WPS | `.#wps-office-loongarch64` | EXIT=0；**真实运行到 EULA 对话框**（9 个进程） | `/nix/store/3zfr5fkfa21pxpffrmigqchmybdmb04b-wpsoffice-12.1.2.25882.AK.preread.sw` |
+| 主系统（含模块配置） | `.`（默认输出） | `BUILD_EXIT=0`，`nix flake check` all checks passed；比 #29 闭包只多内核模块与模块树装配 | `/nix/store/sdl8017sa1pi685bxj4y65n6z3bdrasj-nixos-system-loongarch64-27.05.20261127.6aa9dfb` |
+| heavy 变体 | `.#loongarch64-heavy` | 可评估；`environment.systemPackages` 评估含 thunderbird / krita / telegram-desktop / qq / wechat / wpsoffice 六款，主系统一款不含。**变体整体未构建**（thunderbird / krita 要本地编译数小时，不在本卡六款门槛内；telegram 与三款国产应用均已单独构建通过） | toplevel drv `x3hdkl42…`（评估） |
+| telegram-desktop | `.#telegram-desktop` | **EXIT=0**（clang 21.1.8，2529/2530，`TG_EXIT=0` @ 2026-11-30T03:26:21Z）；**真实运行到欢迎界面** | `/nix/store/ay5w78yi3zdyh1788pwrjl4akr7i7lmx-telegram-desktop-7.4.4` |
+
+实测记录（目标机）：
+```
+$ nixos-rebuild test --flake /root/nixos#loongarch64      → TEST_EXIT=0，is-system-running=running，sshd active
+$ insmod /run/current-system/kernel-modules/lib/modules/7.3.6/updates/la_ow_syscall.ko.xz
+$ lsmod | grep la_ow          → la_ow_syscall  81920  1 ；dmesg：la_ow_syscall module successfully initialized
+$ 微信：alive=yes children=1 missing-libs=0，35 秒后截图为登录二维码
+$ QQ：alive=yes procs=5（--no-sandbox），截图为"手机QQ扫码登录"
+$ WPS：alive=yes procs=9（需 DISPLAY=:0 走 XWayland），截图为中文 EULA 对话框
+```
+截图：`docs/images/34-wechat-login-loongarch64.png`、`34-qq-login-loongarch64.png`、`34-wps-eula-loongarch64.png`、`34-telegram-welcome-loongarch64.png`。
+
+六款逐个 `EXIT=0`：la-ow-syscall、liblol、qq、wechat、wps、telegram-desktop（卡面门槛全部满足）。最终主系统：`BUILD_EXIT=0`、`nix flake check` all checks passed，
+闭包 1803 path / 20,024,566,264 字节，与 #29 闭包逐名对比只多 la_ow_syscall 与模块树装配。工作区与目标机构建源 md5 一致。
+**部署注意**：模块要**重启后**才由 modprobe 自动加载（NixOS 的 modprobe 只在开机时系统的模块树里找）；切代后、重启前可先 `insmod …/updates/la_ow_syscall.ko.xz`。
+
 ## 构建结果
 
 ```
@@ -596,4 +717,15 @@ $ Hyprland --verify-config -c <临时 HOME>/.config/hypr/hyprland.lua（替换�
 $ edid-decode /sys/class/drm/card1-HDMI-A-1/edid → XMI 10161 'Mi Monitor'；DTD 1: 2560x1440 59.950550 Hz；范围 48–144 Hz
 $ grep "Dumping detected modes" -A5 …/hyprland.log → Mode 0: 2560x1440@59.95Hz (preferred)；Mode 1: 2560x1440@143.98Hz；Mode 2: 2560x1440@120.00Hz
 $ grep "Modesetting HDMI-A-1" …/hyprland.log → Modesetting HDMI-A-1 with 2560x1440@59.95Hz（当前运行值）
+```
+
+### #34 构建结果（旧世界兼容层 + 三款国产应用 + telegram）
+
+```
+六款逐个：la-ow-syscall EXIT=0 / liblol EXIT=0 / qq-loongarch64 EXIT=0 / wechat-loongarch64 EXIT=0 /
+          wps-office-loongarch64 EXIT=0 / telegram-desktop EXIT=0（clang 21.1.8，TG_EXIT=0 @ 03:26:21Z）
+主系统：  BUILD_EXIT=0 @ 2026-11-30T03:34:31Z，nix flake check all checks passed!
+          /nix/store/sdl8017sa1pi685bxj4y65n6z3bdrasj-nixos-system-loongarch64-27.05.20261127.6aa9dfb（1803 path / 20,024,566,264 B）
+目标机：  nixos-rebuild test TEST_EXIT=0 → is-system-running running；insmod updates/la_ow_syscall.ko.xz → lsmod 在位（0.1.1）
+运行：    微信→登录二维码  QQ→扫码登录  WPS→中文 EULA  Telegram→欢迎界面（四张截图 docs/images/34-*.png）
 ```
