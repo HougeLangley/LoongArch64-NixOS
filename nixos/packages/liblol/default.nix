@@ -25,6 +25,15 @@ let
     url = "https://github.com/AOSC-Dev/liblol/releases/download/debian/v0.1.11-1/liblol_${version}-1_loong64.deb";
     hash = "sha256-eMGmOe0HBPozMqa+Do4cYeSDZ7QLR+PgphucCFEGG/U=";
   };
+  # 与预加载库同源的 GCC 运行时（AOSC 的 gcc-runtime-16，基于同一份 AOSC glibc 构建）。
+  # 为什么不能直接用 nixpkgs 的 libstdc++（#47 教训）：nixpkgs 的 libstdc++/libgcc_s 自带 RUNPATH 指向
+  # glibc-2.44 的 ld-linux-loongarch-lp64d.so.1，被装进旧世界进程后形成"两个加载器"，多线程程序
+  # （WPS 的 ksolaunch / wpscloudsvr / wpsoffice）在新线程启动时于 libc 里空指针解引用（SIGSEGV 0x3d8/0x71）。
+  # AOSC 版没有 RUNPATH，其 NEEDED ld-linux-loongarch-lp64d.so.1 会解析到 $out/preload 自带的同名加载器。
+  gccRuntime = fetchurl {
+    url = "https://repo.aosc.io/debs/pool/stable/main/g/gcc-runtime-16_16.2.0-0_loongarch64.deb";
+    hash = "sha256-KyFliqe/He9OZfOZxwV2I6Lm66L1MYGdhrJXoRjGWKM=";
+  };
 in
 stdenvNoCC.mkDerivation {
   pname = "liblol";
@@ -36,7 +45,9 @@ stdenvNoCC.mkDerivation {
     dpkg
     autoPatchelfHook
   ];
-  buildInputs = [ (lib.getLib stdenv.cc.cc) ];
+  # 作为派生器属性进入沙箱输入（不能放进 nativeBuildInputs：stdenv 会把非目录文件当 hook 去 source）
+  inherit gccRuntime;
+  buildInputs = [ (lib.getLib stdenv.cc.cc) ]; # autoPatchelf 兜底用
   unpackCmd = "dpkg -x $src .";
   sourceRoot = ".";
   dontBuild = true;
@@ -45,10 +56,12 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     mkdir -p $out/preload
     cp -a usr/lib/loongarch64-debian-linux-gnuow/preload/. $out/preload/
-    # deb 里的 libstdc++.so.6 是指向 Debian 系统目录的悬空链接（/nix/store/loongarch64-linux-gnu/…），
-    # 在 NixOS 上改指到我们自己的 libstdc++（新世界构建，符号版本由预加载的 libc 提供）
-    rm -f $out/preload/libstdc++.so.6
-    ln -s ${lib.getLib stdenv.cc.cc}/lib/libstdc++.so.6 $out/preload/libstdc++.so.6
+    # deb 里的 libstdc++.so.6 是指向系统目录的悬空链接；改用同源的 AOSC gcc-runtime-16（见上）
+    dpkg -x ${gccRuntime} gccrt
+    GRT=$(dirname "$(find gccrt -name 'libstdc++.so.6.0.*' | head -1)")
+    rm -f $out/preload/libstdc++.so.6 $out/preload/libgcc_s.so.1
+    cp -L $GRT/libstdc++.so.6.0.36 $out/preload/libstdc++.so.6 # deb 里没有 .so.6 链接，直接用带版本号的实文件
+    cp -L $GRT/libgcc_s.so.1 $out/preload/libgcc_s.so.1
     cp -a usr/share/doc/liblol $out/share/doc/ 2>/dev/null || true
     runHook postInstall
   '';

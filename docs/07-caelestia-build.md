@@ -733,6 +733,83 @@ ret                         ; jirl $zero, $ra, 0
 - 已知边界：`npm update -g @deepseek-ai/dsh` 会重建 node_modules 冲掉平台包——升级 DSH 后重跑 install.sh；解码器对 GCC 16 的形状负责，若上游/工具链改变 getter 形状会 fail-closed 并报明确错误（不会猜）。
 - 上游 PR 素材（#44）：补丁集 + 平台包目录 `packages/require-builtin/linux-loong64-gnu` + CI 矩阵（`scripts/github-matrix.mjs`）加 `linux-loong64`。
 
+## 15. WPS「正在新建文档」卡死诊断与部分修复（#47，2026-11-30）
+
+现象（Human / 青岚实测）：首页「新建 → 文字 → 空白文档」后标签页标题变「文字文稿1」但正文永远停在「正在新建文档…」；
+单独 `wps <文件>` 则进程直接消失 / SIGSEGV。本节是证据级定位过程（gdb / strace / coredumpctl / LD_DEBUG / ydotool 真实点击）。
+
+### 15.1 根因一（已修复）：liblol 预加载目录里的 libstdc++ 来自 nixpkgs → 一个进程里两个动态加载器
+
+- coredumpctl：`ksolaunch /qingbangong`（账号模块）SIGSEGV 读 **0x3d8**、`wpsoffice Run -Entry=EntryPoint`（云服务）SIGSEGV 读 **0x71**，
+  都是空指针 + 小偏移。gdb 对 core 的回溯：崩溃点在 **liblol 的 libc.so.6** 内 `ld.d $t2, $fp, 984`，`$fp = 0`；strace 显示
+  崩溃发生在**新线程刚启动、还没执行任何系统调用**时。
+- LD_DEBUG=libs 指向元凶：`find library=ld-linux-loongarch-lp64d.so.1 … search path=gcc-16.2.0-lib/lib:glibc-2.44-57/lib (RUNPATH from file liblol-…/preload/libstdc++.so.6)`
+  → 我们在 liblol 包里把悬空的 `libstdc++.so.6` 指到了 nixpkgs GCC 16 的 libstdc++，它自带 RUNPATH 指向 **nixpkgs glibc 2.44 的新世界加载器**，
+  于是旧世界进程里被同时装进了 liblol 的加载器（AOSC glibc 2.41）和 nixpkgs 的加载器（2.44）。`libgcc_s.so.1` 同理。
+- A/B 实证：把 libstdc++/libgcc_s 换成 **AOSC 的 `gcc-runtime-16`（16.2.0，与 liblol 同一份 glibc 构建，无 RUNPATH，NEEDED 的
+  `ld-linux-loongarch-lp64d.so.1` 会解析到 preload 自带的同名加载器）**后：`ksolaunch` 不再崩（0 core），首页拉起的
+  `wpscloudsvr`（账号服务）、`wpsoffice`（浏览器宿主）、`promecefpluginhost` 全部稳定存活（此前每次启动至少 2 个 SIGSEGV）。
+- 修复：`nixos/packages/liblol/default.nix` 新增 `gccRuntime`（AOSC 仓库 `gcc-runtime-16_16.2.0-0_loongarch64.deb`，sha256 已核），
+  用它提供 `$out/preload/libstdc++.so.6` 与 `libgcc_s.so.1`。三个旧世界包（QQ / 微信 / WPS）共用，一起受益。
+- 顺带确认的无关项（都做了对照实验，避免后人重走）：不是安装路径（bwrap 绑定到 Debian 原路径 `/opt/kingsoft/wps-office` 行为不变）；
+  不是配置内容（全新 HOME、挪走 Office.conf 行为不变）；不是 locale（LC_ALL=C / C.utf8 / zh_CN.UTF-8 行为不变）；不是 NSS；
+  不是 WPS 自带的旧版 libstdc++（单独换它不够，因为 libgcc_s 仍来自 nixpkgs）。
+
+### 15.2 根因二（未解，已精确定位）：首页新建文档时等待账号服务的「登录状态锁」，而账号服务永久持有它
+
+- 用 ydotool 真实点击「新建 → 文字 → 空白文档」并对首页进程树 strace：**没有任何 fork/exec**（编辑器不是独立进程），
+  点击后首页只反复做一件事：`openat("/tmp/__#_QING LOGIN STATUS KEY_#__1000.lock", O_RDWR|O_CREAT|O_EXCL) = EEXIST` →
+  读锁文件 → 读 `/proc/sys/kernel/random/boot_id` → `.rmlock` 同样 EEXIST → `flock(LOCK_EX|LOCK_NB) = -1 EAGAIN`，循环。
+- 锁文件内容是 QLockFile 格式（pid / 进程名 / 主机名 / boot id），持有者 **`wpscloudsvr /qingbangong … silentautologin`**；
+  `/proc/locks` 显示它对 `QING_EXIST_MUTEX`、`QING_MUTEX`、`QING LOGIN STATUS` 三把锁都持有 FLOCK WRITE。该进程本身空闲
+  （主线程 ppoll，无网络连接；`account.wps.cn` 直连 49 ms 可达），杀掉后首页会立即把它拉起来并再次持锁。
+- 单独 `wps <文件>`（无首页、无锁文件）走的是另一道门：启动器 `office6/wps` 的 main 在
+  `dlopen(NULL)→dlsym(GetHostInterface)`、`dlopen(libkbaseconfigcenter.so)→dlsym(configValue/configSupport)`、读完
+  cfgs/oem.ini、product_new.dat、setup.cfg、语言配置、Office.conf 后**主动返回 -1**，从未尝试加载主库 libkso.so
+  （反汇编 main：只做环境变量整理与 argv 解析，返回值来自其调用的启动函数）。两者是否同源（配置中心问的也是账号状态）待证。
+- strace 7.3 对这些旧世界进程不稳定（自身 SIGSEGV），后续取证改用 gdb 断点 + coredumpctl。
+- 多组件模式对照（2026-11-30 23:35）：flathub 的 WPS 365 包说明给出开关 `[6.0] wpsoffice\Application%20Settings\AppComponentMode=prome_independ`
+  （整合模式 → 多组件模式；Arch 中文论坛多位用户靠它解决 WPS 365「打不开文件」）。实测：设置后 `wps` 不再起首页、直接走独立编辑器，
+  而独立启动器同样在读完配置后返回 -1——**两种模式最终撞在同一道门（独立启动器的提前返回）**。测试后已把 Office.conf 还原为整合模式。
+- 账号状态对照：把 `WPS Cloud Files/userdata/qing/{qing,info,datacache}.db` 与 `Kingsoft/qing` 挪开（探针脚本曾**单独**启动 `wpscloudsvr /qingbangong /start_from=qingipc silentautologin` 以定位其打开的数据库——单独启动会在启动期 SIGSEGV
+  （23:20:35 的 core 即此；21:31 的 strace 下同样如此），由首页拉起时则稳定运行，属探针副作用，非正常路径的回归）。挪开（全新账号状态）再新建，仍卡，
+  三把 QING 锁照旧被 wpscloudsvr 持有（已原样还原 Human 账号状态）。配置/状态类假设至此穷尽。
+
+### 15.3 真机验证（修复后的 heavy 闭包，test 代次 gm9m7jjr…，2026-11-30 22:34 切换，SSH 全程可用）
+
+- 身份自检脚本 ✓ → `nixos-rebuild test` EXIT=0（18 秒）→ `systemctl is-system-running` = running。
+- 新 liblol：`preload/libstdc++.so.6` 为 AOSC gcc-runtime-16 的实文件；运行中的 WPS 首页进程 maps 里**只有一个加载器**
+  （`liblol-0.1.11/preload/ld-linux-loongarch-lp64d.so.1`），libstdc++ 来自 `liblol-0.1.11/preload/`。
+- 首页拉起全家族（wpsoffice / wpscloudsvr / promecefpluginhost）**0 个 core**（修复前每次启动 ≥2 个 SIGSEGV）。
+- 「新建 → 文字 → 空白文档」：仍停在「正在新建文档…」（根因二未解，截图 `47-newdoc-after-liblol-fix-still-hangs.png`）。
+- 回归：微信（2 进程）、QQ（主进程 + 网络服务）在新 liblol 上正常启动，0 core。 注意：QQ（Electron）收到 SIGTERM 会走 `abort()`（coredump 显示 SIGABRT / SI_TKILL）——
+  那是收尾方式造成的，不是运行崩溃；验证 QQ 稳定性请用关闭窗口或 `kill -9`，并看空转期间有无 core（复测：空转 25 秒 7 进程 0 core，单一加载器）。
+- 输入法回归（青岚实测，22:42）：WPS「打开文件」对话框的文件名框（原生 Qt5 控件）里 Ctrl+Space 激活 fcitx5 → 键入 nihao → 候选
+  「1. 你好」→ 空格上屏，`wl-paste` 回读「你好」——`QT_IM_MODULE=fcitx` 修复在 WPS 内真实生效；文档正文因编辑器打不开无法测，不是输入法问题。
+- 青岚另报：同一代次上 `wps <文件>` 出现 `wpsoffice` SIGSEGV（栈 libX11.so.6.4.0 ← libgdk-3.so.0.2420.32）。我在 runuser 环境复现同一命令
+  未出现 core（启动器静默返回 -1）；该崩溃依赖会话环境（真实桌面会话），归入根因二打开路径的待查项，尚未定位。
+
+### 15.4 下一步（按成本排序）
+
+1. 用修复后的闭包复测 Human 流程，确认崩溃消失（本节 15.1 已在手动 A/B 中验证）。
+2. 弄清 `QING LOGIN STATUS` 锁协议：候选实验——在 AOSC 真机/同版本 WPS 上观察 wpscloudsvr 是否长期持有该锁（若是，说明客户端应走别的路径）；
+   让 Human 在 WPS 里**登录账号后再新建**（首页显示「我的云空间 空间已满」，365 版新建可能先走云端）；或在 Office.conf 里找禁用云/账号服务的开关。
+3. 备选路线：改用经典架构的 WPS 11.1.0.x 龙芯包（编辑器为独立进程，`wps <文件>` 直接可用），由 Human 拍板。
+4. 独立启动器 `office6/wps` 的提前返回是两种模式的共同门。反汇编已推进一层：main 的返回值来自 `0x12009c020`——它遍历一张"启动处理器"对象表，
+   逐个调用虚函数（vtable+32 判定、+16 再判定、+24 执行并返回其结果），没有处理器接受就返回 -1（责任链模式）。即 -1 = "没有任何启动模块认领这次启动"。
+   gdb 实测（2026-12-01 00:05）：在该循环的全部虚调用处断点，**一次都没有命中**，直接到"链结束 s1=-1"——即启动处理器表为空，
+   启动器没有任何已注册的启动模块可调用（main 本身几乎不创建对象，注册应来自配置/静态初始化，待查）。
+   排除：启动器引用的发行版识别文件（/etc/debian_version、/etc/lsb-release、/etc/redhat-release、/usr/lib/os-release，NixOS 上都不存在）
+   临时补齐后行为不变（/etc 只读，部分文件未能创建，仅 /usr/lib/os-release 与 debian_version 生效）。
+   下一步：找处理器表的注册点——对 `_ZNSt8_Rb_tree…`（map）插入函数下断点看谁在填表，或对比 Debian 上同一二进制的 LD_DEBUG（看 Debian 是否 dlopen 了
+   我们没加载的模块，例如 libkso / libwpsmain 之外的"启动模块"）
+   （大概率与 cfgs/product_new.dat 或账号/许可状态有关），
+   或用 gdb 在该函数入口断下、单步到首个为 0 的返回值），而不是继续在外围做对照实验。社区参考：
+   [flathub cn.wps.wps_365](https://github.com/flathub/cn.wps.wps_365)（AppComponentMode 开关）、
+   [Arch 中文论坛：WPS 整合模式打不开文件](https://forum.archlinuxcn.org/t/topic/14715/18)、
+   [Linux Mint 论坛：wpscloudsvr 导致崩溃的社区处理](https://forums.linuxmint.com/viewtopic.php?p=2459182)（删除/改名 wpscloudsvr，
+   在我们这里不可取：首页会重新拉起它，且它会失去云功能）。
+
 ## 构建结果
 
 ```

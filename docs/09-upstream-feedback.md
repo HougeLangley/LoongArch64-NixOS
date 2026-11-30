@@ -1,6 +1,6 @@
 # 09 — 向上游反馈 LoongArch64 构建经验
 
-- 日期：2026-11-28 / 29（最后更新 2026-11-29 21:0x，含第一轮回复跟进）
+- 日期：2026-11-28 / 30（最后更新 2026-11-30 22:0x，含第二轮回复跟进）
 - 执行：玄策（编程）
 - 关联任务：#18 向上游反馈 LoongArch64 构建经验（总卡 #14 第四问「我们的构建、编译、打包的成功经验反馈给上游」）
 - 素材来源：docs/06（探测）、docs/07（配方与构建，§5 补丁 / §7 问题 / §8 素材）、docs/08（部署）、#21（v2raya 2.5.16 打包）
@@ -20,7 +20,7 @@
 | 9 | **dsh-tauri/deepseek-harness-desktop** | issue #1653（2026-11-30，#39） | https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653 | 功能请求：把 WebView 运行时做成 Cargo 构建期 feature（默认 Electron，可选 wry），让没有 Electron 发行版的平台（龙芯 LoongArch64：Electron 44.7.0 只有 x64/arm64，AOSC 亦无 electron 包）能自行用 wry 构建、由龙芯社区维护；明确不要求团队重新支持 wry（尊重 #1434 / PR #1307 的立场）；若不接受，询问是否接受社区 fork。英文正文 + 中文摘要，按其 feature_request 模板 | docs/07 §13、docs/11 §3.5：v0.34.0 的 lib.rs 全是 `ElectronRuntime`、无 wry 分支 |
 | 8 | **loongson-community/nixpkgs** | issue #20 | https://github.com/loongson-community/nixpkgs/issues/20 | `linuxPackages_latest` 7.3.6 的 `CONFIG_ARCH_MMAP_RND_BITS_MAX=20`，但运行时写 `vm.mmap_rnd_bits=19/20` → EINVAL（14–18 可写）；nixpkgs 按 CONFIG 值写 20 导致 `switch-to-configuration` 退出码 4。附上游 v7.3 代码阅读（只有 riscv 运行时改写）与两种待排查方向（内核补丁 clamp / config 与镜像不一致） | docs/08 §9.3 真机实测（2026-11-29 07:3x） |
 
-「至少 2 个不同上游」：实际覆盖 6 个不同上游（8 条 issue）（tuigreet、cpptrace、caelestia-dots/cli、caelestia-dots/shell、v2rayA、loongson-community/nixpkgs），全部为可访问的公开链接（HTTP 201 创建）。
+「至少 2 个不同上游」：实际覆盖 **7 个不同上游（9 条 issue）**（tuigreet、cpptrace、caelestia-dots/cli、caelestia-dots/shell、v2rayA、loongson-community/nixpkgs、dsh-tauri），全部为可访问的公开链接（HTTP 201 创建）。
 
 提交时的纪律：每条 issue 用英文写、给复现命令与证据、不含内网地址 / 口令 / token；提交前用 GitHub 搜索确认无重复（各仓库 loongarch / mmap_rnd / cpptrace / npmmirror 关键词均为 0 条）。
 
@@ -35,9 +35,10 @@ mmap_rnd_bits 一条最初归因存疑（nixpkgs 是读内核 configfile 的 `CO
 
 ## 3. 上游回应
 
-- **tuigreet#261**：维护者 NotAShelf 2026-11-28T17:03Z 评论「I don't believe in loongarch」并 CC @amaanq（非技术性回应，未见要求补充信息）；我们 2026-11-29 已礼貌回复：说明龙芯是真实 ISA（3A6000 + NixOS 7.3.6）、贴出确切编译错误与一行修复、说明已用该修复构建运行 tuigreet 0.11.2，并表示可提供完整构建日志或提 PR。
+- **tuigreet#261**：维护者 NotAShelf 2026-11-28T17:03Z 评论「I don't believe in loongarch」并 CC @amaanq；我们 2026-11-29 12:56Z 礼貌回复（龙芯真实性 + 确切错误 + 一行修复 + 已构建运行 + 可提供日志/PR）。**维护者 2026-11-29 13:57Z 回复「I know your time is valuable, so is mine. Have the decency to respect mine or take this elsewhere. You will be banned from this repository if you continue using a LLM to communicate.」并于 13:59Z 关闭 issue（closed/completed）——补丁未被接受、未合入。**处置：不再回复该 issue（尊重维护者明确要求、避免封禁），补丁继续由我们下游维护（`nixos/patches/utmp-raw-loongarch64.patch`）；如实记录并作为团队教训（对外沟通用简短人话，避免模板化/长段 LLM 风格）。
 - **caelestia-dots/cli#194** 与 **shell#2366**：起初仅 github-actions 机器人评论（要求标题加 `[BUG]`/`[FEATURE]`/`[CRASH]` 前缀），非维护者提问；已按机器人要求给两条标题加 `[BUG]` 前缀，**改后机器人评论已自动消失（当前 comments=0）**，规则满足。
-- **其余 5 条**（cpptrace#339、v2rayA#2157、nixpkgs#18/#19/#20）：截至本轮无任何评论/回应，按卡面要求不催促上游，只记录观察状态。
+- **dsh-tauri#1653**：维护者 hairyf 2026-11-30T10:32Z 给出方向性回复（迁移 wry 很难、不建议基于现有版本迭代；他们在探索 bun/dshb、考虑转 npm 源 @dshb/dsh、考虑 tauri v3 + CEF；可行方向：① 基于 v0.25.2（最后的 wry 版本）refork 迭代 ② 等 dsh.fast 发布）。我们 12:02Z 简短回复：说明龙芯现状（Electron 无产物、node-addon-* 缺 linux-loong64 绑定、正源码构建）、确认 refork v0.25.2 可行、询问 v0.25.2 的 wry 是否仍接受 bug/PR 或视为冻结自维护。
+- **其余 6 条**（cpptrace#339、cli#194、shell#2366、v2rayA#2157、nixpkgs#18/#19/#20）：截至本轮无任何评论/回应，按卡面要求不催促上游，只记录观察状态（cli/shell 的机器人前缀评论已按规则处理后消失）。
 
 ## 4. 被拒 / 待改进 / 后续计划
 
@@ -62,7 +63,7 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 
 | # | issue | 状态 | 评论数 | 本轮动作 |
 |---|---|---|---|---|
-| 1 | tuigreet/tuigreet#261 | open | 2 | 已回复维护者：龙芯真实性 + 确切错误 + 一行修复 + 可提供日志/PR |
+| 1 | tuigreet/tuigreet#261 | **closed** | 3 | 已回复（证据式）；维护者以「疑似 LLM 沟通」关单并威胁封禁 → **不再跟进**，补丁下游维护 |
 | 2 | jeremy-rifkin/cpptrace#339 | open | 0 | 无回应，只观察 |
 | 3 | caelestia-dots/cli#194 | open | 0 | 标题加 `[BUG]` 前缀（改后机器人要求前缀的评论已自动消失，规则满足） |
 | 4 | caelestia-dots/shell#2366 | open | 0 | 标题加 `[BUG]` 前缀（同上，机器人评论已消失） |
@@ -70,6 +71,7 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 | 6 | loongson-community/nixpkgs#18 | open | 0 | 无回应，只观察 |
 | 7 | loongson-community/nixpkgs#19 | open | 0 | 无回应，只观察 |
 | 8 | loongson-community/nixpkgs#20 | open | 0 | 无回应，只观察 |
+| 9 | dsh-tauri/deepseek-harness-desktop#1653 | open | 2 | 维护者给出方向（refork v0.25.2 / 等 dsh.fast）；已简短回复，等 Human 拍板 |
 
 复核要求（下轮跟进时照此执行）：
 1. 逐条 `GET /repos/{owner}/{repo}/issues/{n}` 与 `/comments`，记录 state、comments、维护者最新要求；
@@ -96,3 +98,28 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
   新增 LoongArch64 解码器 + `packages/require-builtin/linux-loong64-gnu` 平台包；`deepseek-harness` 的 `native/system` 新增 `packages/linux-loong64` 并把 CI 矩阵
   （`scripts/github-matrix.mjs`）加上 loong64（需要上游有龙芯 runner 或交叉编译）。Human 要求"严格遵守上游要求，代码优雅、干净"。
 - **#43/#44 结果（2026-11-30）**：DSH 已在龙芯原生运行并端到端验证（docs/08 §14、docs/07 §14）；补丁集在 `nixos/patches/dsh-node-addon-loongarch/`（9 文件，含 apply.py）。**上游 PR 尚未提交**——按分工归后续「上游 PR 提交」卡，本仓库先把可复现补丁与验证结果公开，避免抢跑上游模板要求。
+
+## 9. 第二轮回复跟进（2026-11-30 22:0x，观澜 #46）
+
+逐条 API 实取（`/issues/{n}` + `/comments`，全部公开链接）：
+
+| # | 条目 | 状态 | 评论数 | 本轮动作 / 结论 |
+|---|---|---|---|---|
+| 1 | tuigreet/tuigreet#261 | **closed**（2026-11-29T13:59Z） | 3 | 维护者以「疑似 LLM 沟通」关单并警告封禁；**不再回复、补丁下游维护**，如实记录教训 |
+| 2 | jeremy-rifkin/cpptrace#339 | open | 0 | 无回应，只观察 |
+| 3 | caelestia-dots/cli#194 | open | 0 | 无回应，只观察（标题前缀已按机器人规则处理） |
+| 4 | caelestia-dots/shell#2366 | open | 0 | 无回应，只观察（同上） |
+| 5 | v2rayA/v2rayA#2157 | open | 0 | 无回应，只观察 |
+| 6 | loongson-community/nixpkgs#18 | open | 0 | 无回应，只观察 |
+| 7 | loongson-community/nixpkgs#19 | open | 0 | 无回应，只观察 |
+| 8 | loongson-community/nixpkgs#20 | open | 0 | 无回应，只观察 |
+| 9 | dsh-tauri/deepseek-harness-desktop#1653 | open | 2 | 维护者 hairyf 给方向（v0.25.2 refork wry / 等 dsh.fast / 他们在探索 bun 与 tauri v3+CEF）；已简短回复并提问 v0.25.2 的 wry 是否仍接受 bug/PR；**是否跟进 ①/② 待 Human 拍板**，在拍板前只记录不行动 |
+
+**#43 上游 PR**：尚未提交（补丁集在 `nixos/patches/dsh-node-addon-loongarch/`，PR 卡 submit 后在本表补录链接）。搜索实取「本账号 2026-11-30 新建条目」仅 #1653 一条，确认无遗漏。
+
+**教训（团队级，已交 PMO）**：
+1. 上游沟通短、像人话、只讲事实与可执行修复；避免模板化结构、长段落与「总结式」措辞（tuigreet#261 的直接触发点）。
+2. 上游明确表达不满/要求停止时立即停止，不争辩、不重复打扰（尊重「按上游要求」）。
+3. 对外每个动作（回复/改标题/关单）后，把动作与上游反馈（含负面）如实入档，不美化。
+
+**下次跟进时点**：**2026-12-02 之后**，或任一 issue/PR 出现新评论时立即处理；dsh-tauri#1653 的跟进以 Human 对 ①/② 方向拍板为前提。

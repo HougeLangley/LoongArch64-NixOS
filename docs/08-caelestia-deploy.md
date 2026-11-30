@@ -430,28 +430,70 @@ cd /root/nixos && nixos-rebuild boot --flake .#loongarch64-heavy
 # 4) 重启后点桌面「DSH」图标（或执行 dsh-desktop）
 ```
 
-## 15. WPS 与 fcitx5 输入修复（#40，2026-11-30 20:4x–20:5x）
+## 15. WPS 与 fcitx5 无法输入：诊断与修复（#40，2026-11-30）
 
-### 15.1 根因（真机 environ 实证）
+> 前置：#43 代办的配方层修复（`nixos/modules/desktop/input.nix` 补单数 `QT_IM_MODULE=fcitx`）已随 Gen 6 部署并在 20:32 真实重启后生效。
+> 已知边界：WPS 侧的中文上屏验证依赖 #47（WPS 新建文档卡死）修复后才能在可编辑文档里完成；普通应用（foot / Thunar / Kate）已实测通过。
 
-- 修复前会话进程 environ 实测（Gen 5 时期）：Hyprland 与 fcitx5 均只有 `QT_IM_MODULES=wayland;fcitx`（复数，Qt6 拼写）+ GTK_IM_MODULE/XMODIFIERS——**无单数 QT_IM_MODULE**。
-- WPS 自带 Qt5 → 读单数 QT_IM_MODULE → 变量缺失 → 连不上 fcitx5 → 无法输入。GTK 应用读 GTK_IM_MODULE=fcitx（在）→ 不受影响——解释了「部分场景输入正常、WPS 不行」的现象。
+### 15.1 根因（修复前实证）
 
-### 15.2 修复（配方层）
+会话环境只有复数 `QT_IM_MODULES=wayland;fcitx`（Qt6 读取），**缺单数 `QT_IM_MODULE`（Qt5 读取）**。WPS 是自带 Qt5（`libQt5CoreKso.so.5`）的应用，`QT_IM_MODULE` 为空时不会加载任何输入法上下文插件 → 按键直达应用、无法唤起 fcitx5。GTK 应用读 `GTK_IM_MODULE=fcitx`，不受影响——这解释了 Human 看到「普通应用能输、WPS 不能」。
 
-- `modules/desktop/input.nix` 第 29–34 行经 environment.sessionVariables 接线四项 IM 环境变量：GTK_IM_MODULE=fcitx / **QT_IM_MODULE=fcitx（单数，注释明写「Qt5 应用（WPS 自带的 Qt 就是 Qt5）读的是单数 QT_IM_MODULE」）** / QT_IM_MODULES=wayland;fcitx / XMODIFIERS=@im=fcitx——单复数都给，Qt5/Qt6 应用全覆盖。
-- 随 Gen 6（pfq71p4l，2026-11-30 20:31 构建部署）生效。
+### 15.2 修复（配方层，#43 代办）
 
-### 15.3 验证 ✅
+`nixos/modules/desktop/input.nix:29-34`，经 `environment.sessionVariables`（PAM 层）同时下发四项：
 
-| 层 | 证据 |
-|---|---|
-| 部署层 | `/run/current-system/etc/set-environment` 实测四行全齐（含 export QT_IM_MODULE="fcitx"） |
-| 进程层 | 重启后 Hyprland（1939）与 fcitx5（2006）environ 均含 QT_IM_MODULE=fcitx（单复数并存） |
-| 真实场景 | **Human 亲测：kate/WPS 键入「你好妳」上屏成功**（imtest40.txt 测试）——Qt5 应用 WPS 的 fcitx5 输入在真实用户场景生效 |
-| 重启回归 | Gen 6 即 20:23 断电重启后进入的代次，Human 重启后持续键入正常 = 重启后仍生效 ✓ |
+```
+GTK_IM_MODULE=fcitx
+QT_IM_MODULE=fcitx        # 单数：Qt5 / WPS 读取
+QT_IM_MODULES=wayland;fcitx  # 复数：Qt6 读取
+XMODIFIERS=@im=fcitx
+```
 
-### 15.4 备注
+随 Gen 6（`pfq71p4l…`）`nixos-rebuild test` → `boot` 部署；`/etc/set-environment` 四行全齐。
 
-- 修复期间 Gen 5 首启 systemd 卡死事件（§13.5）与 #42 隐私整改的 authorizedKeys 清空事件（SSH 全线锁死，Human 断电重启 + identity 脚本闸门恢复）相继发生并恢复——本卡验证在 Gen 6 稳定运行后完成。
-- 卡务说明：本卡认领/提交由 agent-1 会话代管（执行会话团队资格失效），机器侧执行与取证由青岚完成。
+### 15.3 诊断记录（20:44，重启后实取）
+
+| 进程 | GTK_IM_MODULE | QT_IM_MODULE | QT_IM_MODULES | XMODIFIERS |
+|---|---|---|---|---|
+| Hyprland 1939 | fcitx | fcitx | wayland;fcitx | @im=fcitx |
+| fcitx5 2006（daemon） | fcitx | fcitx | wayland;fcitx | @im=fcitx |
+| quickshell 2037（GTK/会话层样本） | fcitx | fcitx | wayland;fcitx | @im=fcitx |
+| WPS 主进程 4865（Qt5） | fcitx | fcitx | wayland;fcitx | @im=fcitx |
+
+- fcitx5 profile：`DefaultIM=pinyin`，输入法列表 keyboard-us / pinyin / wowtype；`fcitx5-remote` 返回 1（在线、英文态，exit 0）。
+- WPS 侧插件：`QT_IM_MODULE=fcitx` 让 WPS 加载自带的 `office6/qt/plugins/platforminputcontexts/libfcitxplatforminputcontextplugin.so`。文件名是 fcitx4 风格，但 strings 含 `org.fcitx.Fcitx-%1` / `org.fcitx.Fcitx.InputContext` / `org.fcitx.Fcitx.InputMethod`，是 fcitx5 协议；20:44 的 wpsoffice core 模块表里已出现它。
+- fcitx5 持有 DBus 名：`org.fcitx.Fcitx5`、`org.fcitx.Fcitx-0`、`org.freedesktop.portal.Fcitx`。管线层面无断点。
+
+### 15.4 验证
+
+**普通应用 ✅（20:45–20:47，重启后，自动化键入 + 剪贴板实取）**
+
+- foot：候选框 + 上屏两帧（**图像待补**：原始截图含目标机用户名，重截脱敏后补入；测试时两帧均已核对内容）。
+- Thunar 重命名框：第二次上屏 `你好.txt`（`thunar-clip2.txt` 11 字节 = `你好.txt\n`）。
+- Kate（Qt6）：第二次上屏 `你好`（`kate-clip2.txt` 7 字节）；首次尝试上屏的是原始拉丁串 `nihao`，说明第一次 Ctrl+Space 未切到拼音，第二次成功——候选与上屏行为正常。
+- 注意：Kate 是 Qt6，走复数变量，只能证明通用通路；Qt5 通路必须由 WPS 证明。
+
+**WPS ⏳（待 #47）** — 20:37 的自动化键入测试没有产生证据：`wps-committed.png` 与 `wps-candidate.png` 是同一帧（WPS 停在「正在新建文档...」），剪贴板 0 字节；20:54 WPS 首页显示「加载失败」。原因是 #47 范围的 WPS 新建/打开故障（编辑器进程启动早期 `exit_group(-1)`），不是输入法问题。#47 修复后在其回归项「fcitx5 输入正常」中补 WPS 上屏截图，引用到本节。
+
+**重启后仍生效 ✅** — Gen 6 于 20:32:09 真实重启（`systemctl reboot`），上述会话进程 env 四项与全部键入测试都发生在重启之后。
+
+### 15.5 与 WPS 崩溃的关系（如实记录）
+
+Gen 5/6 上 `ksolaunch` SIGSEGV 在修复前（16:35–18:59）就有 10 次、修复后（20:35–20:43）4 次，签名一致；`wpsoffice` kcef 浏览器子进程 SIGABRT 修复前 17:34 一次。与输入法修复无因果，归 #47 处理。
+
+### 15.6 遗留
+
+- WPS 中文上屏截图待 #47 修复后补（QA 第三项）。
+- 任何重新同步部署副本后的 rebuild，都要先跑 `apply-local-identity.sh`（见 §14.2），否则 SSH 会被锁死。
+- 公开仓库的 `users.nix` 为 `user` + 空公钥（#42），本机身份只存在于 `/root/identity/identity.json`。
+
+### 15.7 复现命令（给读者）
+
+```bash
+# 进程 env 四项（任选会话内进程）
+for p in $(pgrep -u user -x Hyprland) $(pgrep -u user -x fcitx5); do tr '\0' '\n' </proc/$p/environ | grep -E '^(GTK_IM_MODULE|QT_IM_MODULE|QT_IM_MODULES|XMODIFIERS)='; done
+# fcitx5 状态（1=英文态 2=中文态）
+fcitx5-remote
+# 键入测试：foot / Thunar / WPS 各一次：Ctrl+Space → nihao → 候选 → 上屏
+```
