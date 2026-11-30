@@ -50,6 +50,17 @@ PUSH_EXIT=0
 
 两次收尾提交的推送输出分别为 `d452bc0..03ab7db  main -> main` 与 `03ab7db..97adcee  main -> main`（PUSH_EXIT=0）。
 
+### 2026-11-30 补推：#30/#31/#32/#34 已验收产物入库
+
+| 项 | 值 |
+|---|---|
+| 提交 | `c97b6d2`，2026-11-30 13:4x +0800 |
+| 内容 | `docs/11-app-research.md`（五款应用调研，含 packages/ 路径更正与 deepseek 短期不可行结论）、`docs/07`（§12 五款配方：liblol/la_ow_syscall 模块签名/telegram clang 构建）、`docs/08`（§11 显示器固化部署验证）、`docs/09`（§6 上游 8 条跟进）、`nixos/packages/{wechat,qq,wps-office,la-ow-syscall,liblol}`（五个新包）+ `nixos/modules/kernel.nix` 模块加载 + `heavy-apps` 接线 + flake 六包输出、`docs/images/`（32-* 显示器实拍、34-* 微信/QQ/WPS/telegram 实机截图） |
+| 推送输出 | `e431c74..c97b6d2  main -> main`，PUSH_EXIT=0 |
+| 验证 | 匿名 clone：HEAD=c97b6d2、58 文件 = 本地 git ls-files 58；docs/07/08/09/11、nixos/flake.nix、kernel.nix、packages/wechat 均逐字节 SAME；全历史口令 0、token 0；仓库页与 docs/07、docs/11 raw 均 200 |
+
+说明：本提交为「已验收内容追平」——#30/#31/#32/#34 均已由白砚验收，内容零改动入库；#36（部署验证）与 #37（五款文档同步与最终推送）的增量留待其交付后再推。
+
 ### 2026-11-29 显示器配置警告推送（#29 内容 + README 必读）
 
 | 项 | 值 |
