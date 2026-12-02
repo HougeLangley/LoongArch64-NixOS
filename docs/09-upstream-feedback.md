@@ -141,3 +141,61 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 
 **沟通纪律**：沿用 §9（短、人话、只讲事实；维护者有异议只回一次）。**下次跟进时点**：2026-12-03 之后看 #14682 有无回复；若有维护者要求改风格/换位置，按意见迭代。
 
+
+## 11. tuigreet-loongarch64 下游 fork（#70，2026-12-02）
+
+**决策（Human）**：tuigreet 上游 issue #261 被维护者关闭并警告（「疑似 LLM 沟通」事件，见 §3/§9），不再向上游沟通；
+按 Human 决策 fork 双线维护：① 同步上游所有新内容；② 保持 LoongArch64 兼容。
+
+**上游现状（2026-12-02 实测）**：
+
+| 上游 | 依赖 | 龙芯构建 |
+|---|---|---|
+| master `1587ae83`（2026-11-25） | `utmpx 0.2.0` | ✅ **零补丁**（2m13s，`tuigreet 0.11.0 (loongarch64-unknown-linux-gnu)`）——提交 `8863b04c8` 已替换掉 `utmp-rs` |
+| tag 0.11.2（2026-11-25，nixpkgs 在用） | `utmp-rs 0.4.0` | ✅ 需一行补丁（`utmp-raw` 的 cfg 分派缺 `loongarch64`），构建产物 `tuigreet 0.11.2.r0.g01dfb27 (loongarch64-unknown-linux-gnu)` |
+
+**fork 维护机制**（详细文档在 `nixos/patches/tuigreet/README.md`）：
+
+| 项目 | 内容 |
+|---|---|
+| 仓库 | <https://github.com/HougeLangley/tuigreet-loongarch64>（2026-12-02 建仓并推送） |
+| 分支 | `master` = 上游 `1587ae8`；`loongarch64` = `cf88e6a`（+ 文档/回归脚本/补丁历史）；`loongarch64-v0.11.2` = `d09d07b`（+ vendored 补丁）；tag `loongarch64-v0.11.2` 同 commit |
+| 同步 | 每 1–2 周或上游发版时 `git fetch upstream && git merge upstream/master`；冲突优先上游，补丁失效即删并记 `CHANGES.md` |
+| 回归 | `nixos/patches/tuigreet/build-fork.sh [ref]` → `cargo build --release` + `--version` + `REGRESSION_OK`（≤0.11.2 自动 vendor `utmp-raw` 并打补丁） |
+| 发布 | 回归通过后打 tag `loongarch64-vX.Y.Z`（对齐上游版本），tag 注上游 commit 与验证环境 |
+| 与上游关系 | 只做下游维护：不发帖/PR/评论 #261；上游若主动接受补丁则删除对应补丁 |
+
+**与桌面集成**：当前 `nixos/modules/desktop/hyprland.nix` 用 nixpkgs tuigreet 0.11.2 + `patches/utmp-raw-loongarch64.patch`
+（与 fork 的 0.11.2 线是同一份补丁）——**已对齐，登录链不改**。等上游发布含 `utmpx` 的新 tag 后，再把包装切到
+fork 的 `loongarch64-vX.Y.Z` 产物；切换时需 Human 在登录界面确认一次。桌面登录链现状可直接验证：首次登录即
+greetd → cage → foot → tuigreet。
+
+**已知非问题**：非 TTY 环境跑 `tuigreet --version` 退出时 crossterm 工作线程会打一行 panic（上游 0.11.2 与
+nixpkgs 同版二进制同样如此）；greetd 真实 TTY 不受影响。
+
+**推送后验证（2026-12-02，从 GitHub fork 克隆复跑）**：`loongarch64` 分支 `ci/build-loong64.sh` →
+`REGRESSION_OK cf88e6a loongarch64`（零补丁，`tuigreet 0.11.0`）；`loongarch64-v0.11.2` 分支
+`cargo build --release` → `tuigreet loongarch64.rv0.11.2.0-gd09d07b`（1m45s）。
+
+**待办**：上游发新 tag（含 `utmpx`）后切换桌面包装并请 Human 在登录界面确认一次。
+
+## 12. 后续跟进补录（2026-12-02～12-03）
+
+### 12.1 dsh-tauri#1653 维护者二次回复（2026-11-30，hairyf）
+
+维护者补充说明：**release 会打乱版本排序**（与我们自行发布版本号会和上游序列冲突），建议的做法是
+**fork 后维护自己的分支**；可以合并上游 `v0.25` 分支，但不要走 release。
+
+- 与我方「基于 v0.25.2 refork、自行维护」的方向一致，**结论 = 自行维护 / 自行发布，不依赖上游 release**；
+- 该 issue 仍 open，但不再作为阻塞项等待上游；fork 的维护与发布节奏参照 tuigreet 下游 fork 的做法（`#70`，
+  <https://github.com/HougeLangley/tuigreet-loongarch64>）；dsh 侧 fork 待排期。
+- 链接：<https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653>
+
+### 12.2 tuigreet#261 礼貌收尾（2026-12-02 13:44Z）
+
+在维护者 2026-11-29 关单并明确要求停止沟通之后，我方账号于 2026-12-02 13:44Z 在 #261 下发出简短收尾声明：
+感谢对方的时间，说明我们已 **fork 自行维护**（tuigreet-loongarch64），后续不再打扰该仓库；issue 保持 closed。
+
+- 目的：给维护者与后来读者一个明确收尾，同时把「不再跟进、下游维护」的决定留痕；
+- 与我方记录一致：补丁继续由下游维护（`nixos/patches/utmp-raw-loongarch64.patch`），对外不再联系上游；
+- 链接：<https://github.com/tuigreet/tuigreet/issues/261>
