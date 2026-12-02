@@ -3,7 +3,8 @@
 # 排除项及原因（全部是 nix build --dry-run 实测，不是猜的）：
 #   - qq / wechat / qqmusic：nixpkgs 里是 x86_64 预编译二进制，龙芯无包（docs/06 §7「暂不可行」）
 #   - google-chrome / obsidian / android-studio / localsend / godot_4：预编译二进制或 meta 不含 loongarch64
-#   - libreoffice-*：构建依赖 openjdk-minimal-jre-21，龙芯无 openjdk 包
+#   - libreoffice-*（nixpkgs 默认版）：构建依赖 openjdk-minimal-jre-21，龙芯无 openjdk 包；
+#     heavy 变体已接入无 Java 版（nixos/packages/libreoffice-loongarch64，#51/#52）
 #   - obs-studio：包自身 meta.platforms 不含 loongarch64
 #   - adw-gtk3：构建依赖 dart-sass（预编译二进制，龙芯无包）→ GTK 应用用默认 Adwaita 主题
 #   - steam：客户端 x86 预编译（docs/06 §1.3）

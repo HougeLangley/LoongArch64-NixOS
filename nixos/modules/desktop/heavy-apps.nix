@@ -1,4 +1,5 @@
-# 可选：重型应用（telegram-desktop；thunderbird / krita 暂缓，见下）+ 三款国产闭源应用（#34）
+# 可选：重型应用（telegram-desktop；thunderbird / krita 暂缓，见下）+ 两款国产闭源应用（微信/QQ，#34）
+#       + LibreOffice 无 Java 版（#51/#52 起替代 WPS 365）
 #
 # 这个模块**不**在默认配置里（configuration.nix 不导入它）。原因：NixOS 会把 specialisation 的
 # toplevel 一起构建进主系统的 toplevel，所以不能靠 specialisation 做"可选"——实测发现
@@ -16,10 +17,10 @@
 #     （#34：改用 clang 21.1.8 stdenv——GCC 16.2 / 15.3 编它都会触发编译器内部错误；并关掉 tlottie 的计时类单测）
 #
 # #34 放置决定（卡面要求说明理由）：
-#   - **内核模块 la_ow_syscall 放主系统**（modules/kernel.nix）：它是微信 / QQ / WPS 这三款"旧世界"程序运行的前提，
+#   - **内核模块 la_ow_syscall 放主系统**（modules/kernel.nix）：它是微信 / QQ 这两款"旧世界"程序运行的前提，
 #     必须随每次启动加载，而且体积极小（一个 .ko）；放主系统才能保证无论装哪个变体模块都在。
-#   - **三款应用本体放本 heavy 变体**：它们都是 unfree 的官方闭源二进制（重打包），主系统闭包保持"全部自由软件 +
-#     体积最小"更干净；需要的人部署 `loongarch64-heavy` 变体即可。三款都不需要本地编译，所以这个变体里它们
+#   - **两款应用本体放本 heavy 变体**：它们都是 unfree 的官方闭源二进制（重打包），主系统闭包保持"全部自由软件 +
+#     体积最小"更干净；需要的人部署 `loongarch64-heavy` 变体即可。两款都不需要本地编译，所以这个变体里它们
 #     不增加编译时间（变体里真正耗时的是 thunderbird / krita / telegram）。
 #   - deepseek-harness-desktop：接入位在 flake.nix 的 specialArgs（`dsh-desktop`），#35 打包完成后传入即自动装上。
 {
@@ -28,7 +29,8 @@
   telegram-desktop,
   qq-loongarch64,
   wechat-loongarch64,
-  wps-office-loongarch64,
+  # #52：WPS 365 弃用（新建文档卡死，Human 决策），办公套件改 LibreOffice（无 Java，#51）
+  libreoffice-loongarch64,
   dsh-desktop ? null,
   ...
 }:
@@ -52,7 +54,8 @@
       telegram-desktop
       qq-loongarch64
       wechat-loongarch64
-      wps-office-loongarch64
+      # #52：WPS 365 弃用（新建文档卡死归根因二，Human 决策），办公套件改 LibreOffice（无 Java，#51）
+      libreoffice-loongarch64
     ]
     # 接入位：#35 把 dsh-desktop 传进来时装上；没传就跳过（不报错，不占位凑数）
     ++ lib.optionals (dsh-desktop != null) [ dsh-desktop ];

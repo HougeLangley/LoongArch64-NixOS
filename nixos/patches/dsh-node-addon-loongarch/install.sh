@@ -3,8 +3,10 @@
 #
 # 背景（docs/07 §14、docs/11 §3.5）：DSH 的 node-addon-require-builtin 只发布了 x64/arm64 的预编译平台包，龙芯没有，
 # `dsh` 启动即 "No usable native binding found"。源码在 https://github.com/deepseek-ai/dsh-node-addon-require-builtin（MIT），
-# 构建脚本本身认得 loong64，缺的只是：① 按架构解码 Node 内部 getter 机器码的 LoongArch64 实现（本目录 apply.py 打的补丁）；
+# 构建脚本本身认得 loong64，缺的只是：① 按架构解码 Node 内部 getter 机器码的 LoongArch64 实现（本目录 0001-*.patch，即上游 PR 的内容）；
 # ② 一个 linux-loong64-gnu 平台包。本脚本把两步做成可复现的一条命令。
+# 补丁就是向上游提交的那一份（0001-native-add-LoongArch64-loong64-runtime-probing.patch，git apply 即可），
+# 含 LoongArch64 运行时探测与解码器自测用例；见 docs/09 §10。
 #
 # 用法（在目标机上，以普通用户运行；需要：node ≥ 24.22.3、gcc、make、python3、git，能访问 github 与 npm registry）：
 #   bash install.sh                 # 装到 ~/.local（npm install -g --prefix ~/.local 的 DSH）
@@ -26,7 +28,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_URL="https://github.com/deepseek-ai/dsh-node-addon-require-builtin.git"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "缺少命令: $1" >&2; exit 1; }; }
-need node; need cc; need make; need python3; need git
+need node; need cc; need make; need git
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 [ "$NODE_MAJOR" -ge 24 ] || { echo "需要 node >= 24（当前 $(node --version)）" >&2; exit 1; }
 # node-gyp 要 node 的开发头文件：优先 nixpkgs 的 nodejs（include/node），其次官方安装
@@ -48,7 +50,8 @@ git fetch -q --depth 1 origin "$REV"
 git checkout -q "$REV"
 echo "==> 源码: $(pwd) @ $(git rev-parse --short HEAD)"
 git reset -q --hard HEAD   # 保证补丁打在干净树上（重复运行也幂等）
-python3 "$HERE/apply.py" .
+git apply --check "$HERE"/0001-native-add-LoongArch64-loong64-runtime-probing.patch
+git apply "$HERE"/0001-native-add-LoongArch64-loong64-runtime-probing.patch
 # shellcheck disable=SC2086
 $PNPM install --frozen-lockfile
 for product in require-builtin internal-loader; do

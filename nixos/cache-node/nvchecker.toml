@@ -1,0 +1,48 @@
+# 上游版本巡检配置（nvchecker 2.22，龙芯实测可用；GitHub 源选不需要 token 的类型，60 次/小时的匿名额度够夜间一跑）
+# 用法：nvchecker -c nvchecker.toml -p nvchecker-old.json --json .json >/dev/null  （由 check-updates.sh 调用）
+# 分层（docs/14）：risk = "manual" 的高风险包类只检出告警，不自动构建；risk = "auto" 的由发布任务跟随 nixpkgs 构建。
+
+##### 我们自己钉版本的包（nixos/packages/*）#####
+[liblol]                                   # packages/liblol：AOSC 的 Debian 版预编译产物
+source = "github"
+github = "AOSC-Dev/liblol"
+use_latest_release = true
+risk = "manual"                            # 旧世界兼容层，微信/QQ 依赖，换版需人工验证
+
+[la_ow_syscall]                            # packages/la-ow-syscall：内核模块，随内核重建
+source = "github"
+github = "AOSC-Dev/la_ow_syscall"
+use_max_tag = true
+risk = "manual"
+
+[kernel-stable]                            # packages/linux-kernel-org：kernel.org stable 分支最新补丁版
+source = "regex"
+url = "https://www.kernel.org/releases.json"
+regex = '"moniker":\\s*"stable",\\s*"version":\\s*"([0-9.]+)"'
+risk = "manual"                            # 内核：补丁适配 + 1–2 小时构建 + 重启验证，人工放行
+
+##### nixpkgs 提供的包：版本由 loong-master 的 nixpkgs 分支决定 #####
+[nixpkgs-loong]
+source = "github"
+github = "loongson-community/nixpkgs"
+branch = "loong-master"
+risk = "auto"                              # 每日发布任务跟随分支 HEAD 构建，变更即自动进缓存
+
+##### 对照源：只做信息，不触发构建 #####
+[libreoffice-stable]
+source = "regex"
+url = "https://download.documentfoundation.org/libreoffice/stable/"
+regex = 'href="([0-9]+\.[0-9]+\.[0-9]+)/"'
+risk = "info"                              # 我们用 nixpkgs 的 26.8.3.1；这里看上游有没有更新的稳定版
+
+[telegram-desktop]
+source = "github"
+github = "telegramdesktop/tdesktop"
+use_latest_release = true
+risk = "info"
+
+[caelestia-dots]
+source = "github"
+github = "caelestia-dots/caelestia"
+use_latest_release = true
+risk = "info"                              # flake.nix 钉 rev 66125ba4；更新走 flake input/rev

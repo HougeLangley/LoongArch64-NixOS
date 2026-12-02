@@ -1,0 +1,466 @@
+From 2357e22b7a139251379e6abf385eb9fbe362d2bc Mon Sep 17 00:00:00 2001
+From: LoongArch64-NixOS contributors <noreply@example.invalid>
+Date: Tue, 1 Dec 2026 08:39:25 +0800
+Subject: [PATCH] native: add LoongArch64 (loong64) runtime probing
+
+Node's `process.arch` is `loong64` on LoongArch64, but the native probe only
+knew x64, arm64 and x86, so loading the addon on that platform failed closed with
+"unsupported linux architecture current-context reader" even though the rest of
+the build (N-API sources, binding.gyp, build.ts) already handles the target.
+
+This adds the two missing runtime pieces, mirroring the AArch64 design:
+
+* `runtime_context/linux_loong64.cc`: LP64D returns a pointer-sized
+  `v8::Local<Context>` directly in `$a0`, so it uses the same direct reader as
+  x86-64 and AArch64.
+* `runtime_probe/linux_loong64.cc` + `MatchLoong64FieldGetter`: LoongArch has
+  fixed 4-byte instructions, so the getter body is walked one instruction at a
+  time like the AAPCS64 matcher. It recognizes frame-record setup/restore
+  (`addi.d`/`st.d`/`ld.d` on `$sp`, `$fp`, `$ra`), the field load
+  (`ld.d`/`ldptr.d` from `$a0` into `$a0`), register zeroing moves and `ret`,
+  and rejects everything else. Offsets go through the shared plausibility check.
+  GCC builds the accessor with a frame record (32 bytes on nixpkgs nodejs
+  24.22.3 / GCC 16), so it is resolved by the wide-window retry, exactly like
+  hardened x86-64 bodies.
+
+Tests: add the real nixpkgs getter as a decoder fixture (resolved at stage 2,
+offset 512) plus fail-closed cases for unrecognized instructions, a body that
+returns without loading a field, and a double field load. The existing arm64/x64
+fixtures are unchanged.
+
+Validation: `pnpm typecheck`, `pnpm test`, `pnpm test:optional` and
+`pnpm test:backends` (node 24.18.0 headers) pass on linux-arm64; both products
+build and load on loongarch64 (nixpkgs nodejs 24.22.3, GCC 16.2, glibc).
+
+Per AGENTS.md the optional package matrix is deliberately not widened here: that
+should follow once a loong64 CI path exists for this repository.
+---
+ packages/native/binding.gyp                   |   2 +
+ packages/native/src/native_types.cc           |   2 +
+ packages/native/src/runtime_context/helper.h  |   3 +
+ .../src/runtime_context/linux_loong64.cc      |  13 ++
+ .../native/src/runtime_context/platform.cc    |   2 +
+ .../src/runtime_probe/getter_decoder.cc       | 136 ++++++++++++++++++
+ .../native/src/runtime_probe/getter_decoder.h |   8 ++
+ .../native/src/runtime_probe/linux_loong64.cc |  18 +++
+ packages/native/src/runtime_probe/parser.h    |   1 +
+ packages/native/src/runtime_probe/platform.cc |   2 +
+ scripts/build.ts                              |   2 +
+ test/getter_decoder_selftest.cc               |  34 ++++-
+ test/getter_fixtures.inc                      |  12 ++
+ 13 files changed, 233 insertions(+), 2 deletions(-)
+ create mode 100644 packages/native/src/runtime_context/linux_loong64.cc
+ create mode 100644 packages/native/src/runtime_probe/linux_loong64.cc
+
+diff --git a/packages/native/binding.gyp b/packages/native/binding.gyp
+index a177002..22dfedd 100644
+--- a/packages/native/binding.gyp
++++ b/packages/native/binding.gyp
+@@ -20,6 +20,7 @@
+         "src/runtime_context/darwin_x64.cc",
+         "src/runtime_context/linux_arm64.cc",
+         "src/runtime_context/linux_x64.cc",
++        "src/runtime_context/linux_loong64.cc",
+         "src/runtime_context/win32_arm64.cc",
+         "src/runtime_context/win32_x64.cc",
+         "src/runtime_context/win32_ia32.cc",
+@@ -32,6 +33,7 @@
+         "src/runtime_probe/darwin_x64.cc",
+         "src/runtime_probe/linux_arm64.cc",
+         "src/runtime_probe/linux_x64.cc",
++        "src/runtime_probe/linux_loong64.cc",
+         "src/runtime_probe/win32_arm64.cc",
+         "src/runtime_probe/win32_x64.cc",
+         "src/runtime_probe/win32_ia32.cc",
+diff --git a/packages/native/src/native_types.cc b/packages/native/src/native_types.cc
+index 5063e80..100bc5c 100644
+--- a/packages/native/src/native_types.cc
++++ b/packages/native/src/native_types.cc
+@@ -83,6 +83,8 @@ std::string ArchName() {
+   return "arm64";
+ #elif defined(__x86_64__) || defined(_M_X64)
+   return "x64";
++#elif defined(__loongarch__)
++  return "loong64";
+ #elif defined(__arm__)
+   return "arm";
+ #elif defined(__i386__) || defined(_M_IX86)
+diff --git a/packages/native/src/runtime_context/helper.h b/packages/native/src/runtime_context/helper.h
+index 19e3acf..26117a7 100644
+--- a/packages/native/src/runtime_context/helper.h
++++ b/packages/native/src/runtime_context/helper.h
+@@ -52,6 +52,9 @@ Result<CurrentContextRead> ReadLinuxArm64CurrentV8Context(
+ Result<CurrentContextRead> ReadLinuxX64CurrentV8Context(
+     void* isolate,
+     const CurrentContextSymbols& symbols);
++Result<CurrentContextRead> ReadLinuxLoong64CurrentV8Context(
++    void* isolate,
++    const CurrentContextSymbols& symbols);
+ Result<CurrentContextRead> ReadWin32Arm64CurrentV8Context(
+     void* isolate,
+     const CurrentContextSymbols& symbols);
+diff --git a/packages/native/src/runtime_context/linux_loong64.cc b/packages/native/src/runtime_context/linux_loong64.cc
+new file mode 100644
+index 0000000..de08bbf
+--- /dev/null
++++ b/packages/native/src/runtime_context/linux_loong64.cc
+@@ -0,0 +1,13 @@
++#include "helper.h"
++
++namespace esplus::node::require_builtin {
++
++Result<CurrentContextRead> ReadLinuxLoong64CurrentV8Context(
++    void* isolate,
++    const CurrentContextSymbols& symbols) {
++  // LoongArch64 LP64D (glibc and musl agree): a pointer-sized v8::Local<Context>
++  // is returned directly in $a0, like x86-64 and AArch64.
++  return ReadDirectCurrentV8Context("linux-loong64", isolate, symbols);
++}
++
++}  // namespace esplus::node::require_builtin
+diff --git a/packages/native/src/runtime_context/platform.cc b/packages/native/src/runtime_context/platform.cc
+index 1349cda..b221d33 100644
+--- a/packages/native/src/runtime_context/platform.cc
++++ b/packages/native/src/runtime_context/platform.cc
+@@ -32,6 +32,8 @@ Result<CurrentContextRead> ReadCurrentV8Context(
+   return ReadLinuxArm64CurrentV8Context(isolate, symbols);
+ #elif defined(__linux__) && defined(__x86_64__)
+   return ReadLinuxX64CurrentV8Context(isolate, symbols);
++#elif defined(__linux__) && defined(__loongarch__)
++  return ReadLinuxLoong64CurrentV8Context(isolate, symbols);
+ #elif defined(__linux__)
+   return UnsupportedContextReader("unsupported linux architecture current-context reader");
+ #elif defined(_WIN32) && defined(_M_ARM64)
+diff --git a/packages/native/src/runtime_probe/getter_decoder.cc b/packages/native/src/runtime_probe/getter_decoder.cc
+index a5560dc..1f2f3a4 100644
+--- a/packages/native/src/runtime_probe/getter_decoder.cc
++++ b/packages/native/src/runtime_probe/getter_decoder.cc
+@@ -503,6 +503,81 @@ X86Body WalkX86Getter(const uint8_t* code, size_t size) {
+   return body;  // fell off the end without a ret
+ }
+ 
++// ---------------------------------------------------------------------------
++// LoongArch64 (LP64D): `this` in $a0, result in $a0. Fixed 4-byte instructions,
++// walked one at a time like the AArch64 matcher. Recognized shapes (observed on
++// nixpkgs nodejs 24.22.3 / GCC 16, and their benign variants):
++//
++//   addi.d $sp, $sp, -16; st.d $fp, $sp, 8; addi.d $fp, $sp, 16;
++//   ld.d   $fp, $sp, 8;    ld.d $a0, $a0, <off>; addi.d $sp, $sp, 16;
++//   or     $tX, $zero, $zero; ret
++//
++// Everything else fails closed.
++// ---------------------------------------------------------------------------
++bool DecodeLoong64FieldLoad(uint32_t insn, size_t* offset) {
++  constexpr uint32_t kLdD = 0x28c00000u;      // ld.d   rd, rj, si12
++  constexpr uint32_t kLdptrD = 0x26000000u;   // ldptr.d rd, rj, si14 (scaled by 8)
++  constexpr uint32_t kOpcodeMask = 0xffc00000u;
++  constexpr uint32_t kRegA0 = 4;
++  if ((insn & kOpcodeMask) != kLdD && (insn & kOpcodeMask) != kLdptrD) return false;
++  if ((insn & 0x1f) != kRegA0 || ((insn >> 5) & 0x1f) != kRegA0) return false;
++  if ((insn & kOpcodeMask) == kLdD) {
++    const uint32_t si12 = (insn >> 10) & 0xfffu;
++    const int32_t value = static_cast<int32_t>(si12 << 20) >> 20;
++    if (value < 0) return false;
++    *offset = static_cast<size_t>(value);
++    return true;
++  }
++  const uint32_t si14 = (insn >> 10) & 0x3fffu;
++  const int32_t value = static_cast<int32_t>(si14 << 18) >> 18;
++  if (value < 0) return false;
++  *offset = static_cast<size_t>(value) * 8;
++  return true;
++}
++
++bool IsLoong64FrameInsn(uint32_t insn) {
++  constexpr uint32_t kOpcodeMask = 0xffc00000u;
++  constexpr uint32_t kAddiD = 0x02c00000u;
++  constexpr uint32_t kStD = 0x29c00000u;
++  constexpr uint32_t kLdD = 0x28c00000u;
++  constexpr uint32_t kRegRa = 1;
++  constexpr uint32_t kRegSp = 3;
++  constexpr uint32_t kRegFp = 22;
++  const uint32_t rd = insn & 0x1f;
++  const uint32_t rj = (insn >> 5) & 0x1f;
++  const uint32_t opcode = insn & kOpcodeMask;
++  if (opcode == kAddiD) {
++    // addi.d $sp, $sp, imm / addi.d $fp, $sp, imm
++    return rj == kRegSp && (rd == kRegSp || rd == kRegFp);
++  }
++  if (opcode == kStD) {
++    // st.d $fp|$ra, $sp, imm
++    return rj == kRegSp && (rd == kRegFp || rd == kRegRa);
++  }
++  if (opcode == kLdD) {
++    // ld.d $fp|$ra, $sp, imm (frame restore; the field load reads from $a0)
++    return rj == kRegSp && (rd == kRegFp || rd == kRegRa);
++  }
++  return false;
++}
++
++bool IsLoong64ZeroMove(uint32_t insn) {
++  constexpr uint32_t kRegZero = 0;
++  if ((insn & 0xffff8000u) == 0x00150000u) {  // or rd, rj, rk
++    const uint32_t rj = (insn >> 5) & 0x1f;
++    const uint32_t rk = (insn >> 10) & 0x1f;
++    return rj == kRegZero || rk == kRegZero;
++  }
++  if ((insn & 0xffc00000u) == 0x03800000u) {  // ori rd, rj, ui12
++    return ((insn >> 5) & 0x1f) == kRegZero && ((insn >> 10) & 0xfffu) == 0;
++  }
++  return false;
++}
++
++bool IsLoong64Return(uint32_t insn) {
++  return insn == 0x4c000020u;  // jirl $zero, $ra, 0
++}
++
+ }  // namespace
+ 
+ Result<GetterPattern> MatchX64SysVFieldGetter(void* getter,
+@@ -688,6 +763,67 @@ Result<GetterPattern> MatchArm64AapcsFieldGetter(void* getter,
+   return Failure("arm64 getter did not terminate with ret");
+ }
+ 
++Result<GetterPattern> MatchLoong64FieldGetter(void* getter,
++                                                 std::string_view platform_tag,
++                                                 size_t window_bytes) {
++  if (window_bytes > kHardenedGetterCodeWindowBytes) {
++    window_bytes = kHardenedGetterCodeWindowBytes;
++  }
++  const size_t words = window_bytes / sizeof(uint32_t);
++  if (words == 0) return Failure("loong64 getter window is too small to decode");
++
++  std::array<uint32_t, kHardenedGetterCodeWindowBytes / sizeof(uint32_t)> code{};
++  std::memcpy(code.data(), getter, words * sizeof(code[0]));
++
++  bool found_load = false;
++  bool has_frame = false;
++  size_t offset = 0;
++
++  for (size_t index = 0; index < words; index++) {
++    const uint32_t insn = code[index];
++
++    if (IsLoong64Return(insn)) {
++      if (!found_load) {
++        return Failure("loong64 getter returned without loading a field");
++      }
++      if (!IsPlausibleOffset(offset)) {
++        return Failure("loong64 parsed getter offset is implausible");
++      }
++      std::string shape;
++      if (has_frame) shape += "frame-";
++      shape += "ld.d-a0-[this-a0]-ret";
++
++      GetterPattern pattern;
++      pattern.offset = offset;
++      std::string text(platform_tag);
++      text += ' ';
++      text += shape;
++      pattern.pattern = std::move(text);
++      return Result<GetterPattern>::Ok(pattern);
++    }
++
++    if (IsLoong64FrameInsn(insn)) {
++      has_frame = true;
++      continue;
++    }
++    if (IsLoong64ZeroMove(insn)) continue;
++
++    size_t candidate = 0;
++    if (DecodeLoong64FieldLoad(insn, &candidate)) {
++      if (found_load) {
++        return Failure("loong64 getter loads more than one field");
++      }
++      found_load = true;
++      offset = candidate;
++      continue;
++    }
++
++    return Failure("loong64 getter contains an unrecognized instruction");
++  }
++
++  return Failure("loong64 getter did not terminate with ret");
++}
++
+ Result<GetterPattern> MatchArm64Win64FieldGetter(void* getter,
+                                                  std::string_view platform_tag) {
+   std::array<uint32_t, kArm64WordWindow> code{};
+diff --git a/packages/native/src/runtime_probe/getter_decoder.h b/packages/native/src/runtime_probe/getter_decoder.h
+index 42fec31..91d6449 100644
+--- a/packages/native/src/runtime_probe/getter_decoder.h
++++ b/packages/native/src/runtime_probe/getter_decoder.h
+@@ -118,6 +118,14 @@ Result<GetterPattern> MatchArm64FieldGetter(void* getter,
+ // The returned pattern text is byte-identical to MatchArm64FieldGetter's for
+ // every shape that function accepts, so routing a platform through this walker
+ // cannot change the diagnostics of a getter that already matched.
++// LoongArch64 LP64D (Linux): `this` in $a0, result in $a0, fixed 4-byte
++// instructions walked one at a time like the AArch64 matcher. Recognizes the
++// frame-recorded `ld.d $a0, $a0, <off>` accessor GCC emits for the getter.
++Result<GetterPattern> MatchLoong64FieldGetter(void* getter,
++                                                 std::string_view platform_tag,
++                                                 size_t window_bytes);
++// AArch64 AAPCS: `this` in X0, result in X0 — the same getter and ABI as
++// MatchArm64FieldGetter, but walked one instruction at a time in the style of
+ Result<GetterPattern> MatchArm64AapcsFieldGetter(void* getter,
+                                                  std::string_view platform_tag,
+                                                  size_t window_bytes);
+diff --git a/packages/native/src/runtime_probe/linux_loong64.cc b/packages/native/src/runtime_probe/linux_loong64.cc
+new file mode 100644
+index 0000000..59d4199
+--- /dev/null
++++ b/packages/native/src/runtime_probe/linux_loong64.cc
+@@ -0,0 +1,18 @@
++#include "parser.h"
++
++#include "getter_decoder.h"
++#include "helper.h"
++
++namespace esplus::node::require_builtin {
++
++Result<GetterPattern> ParseLinuxLoong64BuiltinModuleRequireGetterOffset(
++    void* getter) {
++  // LoongArch64 LP64D: `this` in $a0, result in $a0. Node built with GCC on
++  // loongarch64 (nixpkgs 24.22.3, GCC 16) emits an 8-instruction body with a
++  // frame record (32 bytes), so the field load sits past the standard window
++  // and is reached by the wide-window retry, exactly like hardened x86-64.
++  return DecodeGetterWithWideWindowRetry(getter, "linux-loong64",
++                                        MatchLoong64FieldGetter);
++}
++
++}  // namespace esplus::node::require_builtin
+diff --git a/packages/native/src/runtime_probe/parser.h b/packages/native/src/runtime_probe/parser.h
+index 25ff87f..2145452 100644
+--- a/packages/native/src/runtime_probe/parser.h
++++ b/packages/native/src/runtime_probe/parser.h
+@@ -8,6 +8,7 @@ Result<GetterPattern> ParseDarwinArm64BuiltinModuleRequireGetterOffset(void* get
+ Result<GetterPattern> ParseDarwinX64BuiltinModuleRequireGetterOffset(void* getter);
+ Result<GetterPattern> ParseLinuxArm64BuiltinModuleRequireGetterOffset(void* getter);
+ Result<GetterPattern> ParseLinuxX64BuiltinModuleRequireGetterOffset(void* getter);
++Result<GetterPattern> ParseLinuxLoong64BuiltinModuleRequireGetterOffset(void* getter);
+ Result<GetterPattern> ParseWin32Arm64BuiltinModuleRequireGetterOffset(void* getter);
+ Result<GetterPattern> ParseWin32X64BuiltinModuleRequireGetterOffset(void* getter);
+ Result<GetterPattern> ParseWin32Ia32BuiltinModuleRequireGetterOffset(void* getter);
+diff --git a/packages/native/src/runtime_probe/platform.cc b/packages/native/src/runtime_probe/platform.cc
+index 6044662..d714957 100644
+--- a/packages/native/src/runtime_probe/platform.cc
++++ b/packages/native/src/runtime_probe/platform.cc
+@@ -12,6 +12,8 @@ Result<GetterPattern> ParseBuiltinModuleRequireGetterOffset(void* getter) {
+   return ParseLinuxArm64BuiltinModuleRequireGetterOffset(getter);
+ #elif defined(__linux__) && defined(__x86_64__)
+   return ParseLinuxX64BuiltinModuleRequireGetterOffset(getter);
++#elif defined(__linux__) && defined(__loongarch__)
++  return ParseLinuxLoong64BuiltinModuleRequireGetterOffset(getter);
+ #elif defined(__linux__)
+   return Result<GetterPattern>::Failure(Status::Failure(
+       ProbeStatus::kUnsupportedNoGetter,
+diff --git a/scripts/build.ts b/scripts/build.ts
+index da4030c..04141fc 100644
+--- a/scripts/build.ts
++++ b/scripts/build.ts
+@@ -48,6 +48,7 @@ const commonSources = [
+   path.join(packageRoot, 'src', 'runtime_context', 'darwin_x64.cc'),
+   path.join(packageRoot, 'src', 'runtime_context', 'linux_arm64.cc'),
+   path.join(packageRoot, 'src', 'runtime_context', 'linux_x64.cc'),
++  path.join(packageRoot, 'src', 'runtime_context', 'linux_loong64.cc'),
+   path.join(packageRoot, 'src', 'runtime_context', 'win32_arm64.cc'),
+   path.join(packageRoot, 'src', 'runtime_context', 'win32_x64.cc'),
+   path.join(packageRoot, 'src', 'runtime_context', 'win32_ia32.cc'),
+@@ -60,6 +61,7 @@ const commonSources = [
+   path.join(packageRoot, 'src', 'runtime_probe', 'darwin_x64.cc'),
+   path.join(packageRoot, 'src', 'runtime_probe', 'linux_arm64.cc'),
+   path.join(packageRoot, 'src', 'runtime_probe', 'linux_x64.cc'),
++  path.join(packageRoot, 'src', 'runtime_probe', 'linux_loong64.cc'),
+   path.join(packageRoot, 'src', 'runtime_probe', 'win32_arm64.cc'),
+   path.join(packageRoot, 'src', 'runtime_probe', 'win32_x64.cc'),
+   path.join(packageRoot, 'src', 'runtime_probe', 'win32_ia32.cc'),
+diff --git a/test/getter_decoder_selftest.cc b/test/getter_decoder_selftest.cc
+index 2f11028..f143e8e 100644
+--- a/test/getter_decoder_selftest.cc
++++ b/test/getter_decoder_selftest.cc
+@@ -17,6 +17,7 @@ using esplus::node::require_builtin::MatchArm64FieldGetter;
+ using esplus::node::require_builtin::MatchArm64Win64FieldGetter;
+ using esplus::node::require_builtin::MatchX64SysVFieldGetter;
+ using esplus::node::require_builtin::MatchX64Win64FieldGetter;
++using esplus::node::require_builtin::MatchLoong64FieldGetter;
+ using esplus::node::require_builtin::MatchX86ThiscallFieldGetter;
+ using esplus::node::require_builtin::Result;
+ 
+@@ -747,6 +748,33 @@ int main() {
+   // exercises the production decode path rather than a single matcher. The stage
+   // that resolved each shape is reported, which is what documents that only
+   // genuinely long bodies (Fedora's 28-byte frame record) need the wider window.
++  // loong64: the frame-recorded accessor is 32 bytes, so the standard window
++  // cannot reach the load and only the wide window resolves it. Everything the
++  // matcher does not recognize fails closed.
++  {
++    const unsigned char* fx = kFx_loong64_nixpkgs_node_24_22_3;
++    ExpectReject("loong64 frame record beyond standard window",
++                 MatchLoong64FieldGetter(const_cast<unsigned char*>(fx), "fx",
++                                         kGetterCodeWindowBytes));
++    ExpectPattern("loong64 frame record via wide window",
++                  MatchLoong64FieldGetter(const_cast<unsigned char*>(fx), "fx",
++                                          kHardenedGetterCodeWindowBytes),
++                  512, "fx frame-ld.d-a0-[this-a0]-ret");
++
++    uint32_t unknown[5] = {0x02c00000u, 0x28c80084u, 0x00148000u, 0x00150000u,
++                           0x4c000020u};  // word 2 is not a recognized shape
++    ExpectReject("loong64 unrecognized instruction",
++                 MatchLoong64FieldGetter(unknown, "fx", sizeof(unknown)));
++
++    uint32_t no_load[3] = {0x00150000u, 0x00150000u, 0x4c000020u};
++    ExpectReject("loong64 returns without loading a field",
++                 MatchLoong64FieldGetter(no_load, "fx", sizeof(no_load)));
++
++    uint32_t implausible[3] = {0x28c80084u, 0x28c80084u, 0x4c000020u};
++    ExpectReject("loong64 two field loads",
++                 MatchLoong64FieldGetter(implausible, "fx", sizeof(implausible)));
++  }
++
+   for (const GetterFixture& fx : kGetterFixtures) {
+     // Fixtures are byte buffers of their own exact length. Copy into a padded
+     // window so a matcher can read a full window without running off the end,
+@@ -756,9 +784,11 @@ int main() {
+     std::memcpy(window, fx.bytes, copy);
+ 
+     const bool is_arm64 = std::strcmp(fx.arch, "arm64") == 0;
++    const bool is_loong64 = std::strcmp(fx.arch, "loong64") == 0;
+     auto match = [&](size_t window_bytes) {
+-      return is_arm64 ? MatchArm64AapcsFieldGetter(window, "fx", window_bytes)
+-                      : MatchX64SysVFieldGetter(window, "fx", window_bytes);
++      if (is_arm64) return MatchArm64AapcsFieldGetter(window, "fx", window_bytes);
++      if (is_loong64) return MatchLoong64FieldGetter(window, "fx", window_bytes);
++      return MatchX64SysVFieldGetter(window, "fx", window_bytes);
+     };
+ 
+     int stage = 1;
+diff --git a/test/getter_fixtures.inc b/test/getter_fixtures.inc
+index 46d6def..f7277d1 100644
+--- a/test/getter_fixtures.inc
++++ b/test/getter_fixtures.inc
+@@ -372,6 +372,17 @@ const unsigned char kFx_x64_fedora44_libnode_0[] = {
+     0x02, 0x00, 0x00, 0xc3,
+ };
+ 
++// loong64 / nixpkgs nodejs 24.22.3 (GCC 16, -O2): frame-recorded leaf accessor.
++//   addi.d $sp, $sp, -16; st.d $fp, $sp, 8; addi.d $fp, $sp, 16;
++//   ld.d   $fp, $sp, 8;    ld.d $a0, $a0, 512; addi.d $sp, $sp, 16;
++//   move   $t2, $zero;     ret
++const unsigned char kFx_loong64_nixpkgs_node_24_22_3[] = {
++    0x63, 0xc0, 0xff, 0x02, 0x76, 0x20, 0xc0, 0x29,
++    0x76, 0x40, 0xc0, 0x02, 0x76, 0x20, 0xc0, 0x28,
++    0x84, 0x00, 0xc8, 0x28, 0x63, 0x40, 0xc0, 0x02,
++    0x0e, 0x00, 0x15, 0x00, 0x20, 0x00, 0x00, 0x4c,
++};
++
+ const GetterFixture kGetterFixtures[] = {
+     {"arm64", "apple-clang-21", "-O0 (+5 more)", kFx_arm64_apple_clang_21_0, 32, 0, false},
+     {"arm64", "apple-clang-21", "-O0 -mbranch-protection=standard (+2 more)", kFx_arm64_apple_clang_21_1, 36, 0, false},
+@@ -403,4 +414,5 @@ const GetterFixture kGetterFixtures[] = {
+     {"arm64", "official-nodejs-org", "real binary", kFx_arm64_official_nodejs_org_0, 12, 504, true},
+     {"arm64", "official-nodejs-org", "real binary", kFx_arm64_official_nodejs_org_1, 12, 520, true},
+     {"x64", "fedora44-libnode", "real binary", kFx_x64_fedora44_libnode_0, 12, 512, true},
++    {"loong64", "nixpkgs-node-24.22.3", "real binary (gcc-16 -O2)", kFx_loong64_nixpkgs_node_24_22_3, 32, 512, true},
+ };
+-- 
+2.56.1
+

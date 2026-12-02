@@ -100,10 +100,19 @@
       # AOSC 的 liblol = 内核模块 la_ow_syscall（modules/kernel.nix 加载）+ 用户空间预加载库（本处 liblol，
       # 由三个重打包包经 specialArgs 传入、在 installCheck 阶段把 ELF 改由它的加载器启动）。
       liblol = unfree.callPackage ./packages/liblol { };
-      la-ow-syscall = pkgs.linuxPackages_latest.callPackage ./packages/la-ow-syscall { };
+      # #64：la_ow_syscall 必须与实际运行的内核同版本（vermagic），台式机改用 linux-kernel-org 后随它构建
+      la-ow-syscall = (pkgs.linuxPackagesFor linux-kernel-org).callPackage ./packages/la-ow-syscall { };
       qq-loongarch64 = unfree.callPackage ./packages/qq { inherit liblol; };
       wechat-loongarch64 = unfree.callPackage ./packages/wechat { inherit liblol; };
       wps-office-loongarch64 = unfree.callPackage ./packages/wps-office { inherit liblol; };
+      # LibreOffice 26.8.3.1 无 Java + 关 Skia（#51；nixpkgs 表达式自带 withJava 开关，Skia 假定 clang 故关）
+      libreoffice-loongarch64 = pkgs.callPackage ./packages/libreoffice-loongarch64 { };
+      # linux 跟随 kernel.org stable（#62 自动更新管线演示包；版本/哈希由巡检+人工放行更新）
+      # 属性名不能带点（nix 会把 linux-7.3 当成嵌套路径 linux-7 → 3），所以叫 linux-kernel-org
+      # 用 import 而不是 callPackage：NixOS 的 boot.kernelPackages 会对 kernel 调 .override（传 features/randstructSeed），
+      # callPackage 的 .override 只认本文件的参数，会报 "unexpected argument 'features'"；import 返回的仍是 generic.nix 的 override
+      linux-kernel-org = import ./packages/linux-kernel-org { inherit (pkgs) lib linuxPackages_latest fetchurl; };
+      linuxPackages-kernel-org = pkgs.linuxPackagesFor linux-kernel-org;
       # telegram-desktop 7.4.4 在龙芯上的三处修正（#30 / #34 实测）：
       #  ① tlottie 有两个"渲染须在帧预算内完成"的计时类单测在龙芯上失败（240 通过 / 2 失败），关 checkPhase；
       #  ② GCC 16.2.0 在 style_giveaway.cpp 处编译器内部错误（RTL cprop 段错误）；换 GCC 15.3.0 后在 calls_group_menu.cpp
@@ -119,6 +128,10 @@
           # 包装器 passthru.unwrapped 是真正的编译派生项；换 clang stdenv（GCC 15/16 在龙芯上编 telegram 各崩过一次，
           # 位置互不相同：RTL cprop / 段错误 / 打印诊断时的 GC 标记——像编译器在持续高负载下不稳定，换后端），再放开栈上限
           unwrapped-clang = (tg-tlottie.override { stdenv = pkgs.clangStdenv; }).unwrapped;
+        # #64 Human 根因：Telegram 的"OpenGL 加速"（高级 → 实验性）触发 Polaris11 的 amdgpu ring gfx timeout →
+        # GPU 复位 → Hyprland/Firefox 连带崩溃（docs/08 §18.8）。持久化在 modules/home.nix：用户级 desktop 条目给
+        # Telegram 加 LIBGL_ALWAYS_SOFTWARE=1（Mesa 软件 GL），不改这个包——改包装层会触发 3 小时的 telegram 重编译
+        # （unwrapped 输出已被 GC，缓存里也没有，2026-12-02 实测）。
         in
         tg-tlottie.override {
           unwrapped = unwrapped-clang.overrideAttrs (old: {
@@ -175,7 +188,10 @@
               telegram-desktop
               qq-loongarch64
               wechat-loongarch64
-              wps-office-loongarch64
+              # #52：WPS 365 弃用（新建文档卡死，Human 决策，见 docs/11 §8），办公套件改 LibreOffice（无 Java，#51）
+              libreoffice-loongarch64
+              # #64：台式机内核跟随 kernel.org stable（modules/kernel.nix 用）
+              linux-kernel-org
               ;
             home-manager-input = home-manager;
             # deepseek-harness-desktop 的接入位：#35 打包完成后改这里传入包，heavy-apps 模块会自动装上
@@ -201,6 +217,14 @@
       #   sudo nixos-rebuild test --flake .#loongarch64-heavy
       nixosConfigurations."${hostName}-heavy" = mkSystem [ ./modules/desktop/heavy-apps.nix ];
 
+      # 龙芯笔记本 3A6000：Wi-Fi + rtw89 的差异模块 + 二进制缓存打包节点（docs/12、docs/13）
+      #   nix build .#nixosConfigurations.loongarch64-laptop.config.system.build.toplevel
+      #   nixos-rebuild switch --flake .#loongarch64-laptop   （在笔记本上）
+      nixosConfigurations."loongarch64-laptop" = mkSystem [
+        ./modules/laptop.nix
+        ./modules/cache-node.nix
+      ];
+
       packages.${system} = {
         # 默认输出 = 整个系统闭包
         default = nixosSystem.config.system.build.toplevel;
@@ -217,7 +241,8 @@
             telegram-desktop
             qq-loongarch64
             wechat-loongarch64
-            wps-office-loongarch64
+            # #52：WPS 365 弃用，办公套件改 LibreOffice（无 Java，#51）
+            libreoffice-loongarch64
           ];
         };
 
@@ -238,6 +263,9 @@
           wechat-loongarch64
           wps-office-loongarch64
           telegram-desktop
+          libreoffice-loongarch64
+          linux-kernel-org
+          linuxPackages-kernel-org
           ;
 
         # 安装阶段要用的官方工具，与系统闭包来自同一份 nixpkgs

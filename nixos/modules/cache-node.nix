@@ -1,0 +1,80 @@
+# 二进制缓存打包节点（#58，docs/13）：缓存盘挂载 + 发布 / 垃圾回收 / 自更新三个 service 与 timer
+#
+# 角色分工：本机（笔记本）构建并用 /etc/nix/loongarch64nix.secret 签名写入文件缓存 /srv/loongarch64nix-cache，
+# rsync 到分发服务器（nginx 静态提供 https://loongarch64nix.homebrewloongarch64.site/cache），台式机与用户当 substituter 用。
+# 脚本在同目录 cache-node/（publish.sh / gc.sh / update.sh），逻辑与边界见 docs/13。
+{ lib, pkgs, ... }:
+
+let
+  tools = with pkgs; [ git python3 rsync openssh nix nvchecker ];
+  # 脚本内联进 store 而不是引用源码树里的路径：flask 的 git 复制对未提交/意向添加的文件不稳定（#58 实测踩过）
+  mk =
+    name:
+    pkgs.writeShellScript "loongarch64nix-${name}" ''
+      export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
+      set -euo pipefail
+      ${builtins.readFile (../cache-node + "/${name}.sh")}
+    '';
+in
+{
+  # 缓存盘：笔记本外接的 Kingston SNV2S 250G，整盘 ext4（Human 2026-12-01 拍板格式化；label 16 字符内）
+  fileSystems."/srv/loongarch64nix-cache" = {
+    device = "/dev/disk/by-label/LOONGARCH64NIX-C";
+    fsType = "ext4";
+    options = [ "noatime" "x-systemd.growfs" ];
+  };
+
+  environment.systemPackages = [ pkgs.git pkgs.python3 pkgs.rsync ];
+
+  systemd.services.loongarch64nix-publish = {
+    description = "LoongArch64 NixOS binary cache: build, sign and publish";
+    after = [ "loongarch64nix-check-updates.service" ];
+    serviceConfig = { Type = "oneshot"; Nice = 10; IOSchedulingClass = "idle"; };
+    script = "${mk "publish"}";
+  };
+  systemd.timers.loongarch64nix-publish = {
+    description = "Daily: build + publish the cache";
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "daily"; Persistent = true; RandomizedDelaySec = "30m"; };
+  };
+
+  # 上游版本巡检（#62，docs/14）：夜间在发布之前跑 nvchecker，产出 updates.json / status.json 并同步到分发服务器
+  # /srv/http/status/（落地页可读）。只检出、只告警：risk=manual 的包（内核/内核模块/兼容层）不自动构建。
+  systemd.services.loongarch64nix-check-updates = {
+    description = "LoongArch64 NixOS: check upstream versions with nvchecker (alert only)";
+    serviceConfig = { Type = "oneshot"; Nice = 10; };
+    script = ''
+      export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
+      set -euo pipefail
+      bash ${scripts}/check-updates.sh
+      rsync -a /srv/loongarch64nix-cache/status/ root@43.132.149.98:/srv/http/status/
+    '';
+  };
+  systemd.timers.loongarch64nix-check-updates = {
+    description = "Nightly: upstream version check (before publish)";
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "*-*-* 02:30:00"; Persistent = true; };
+  };
+
+  systemd.services.loongarch64nix-gc = {
+    description = "LoongArch64 NixOS binary cache: garbage collection";
+    serviceConfig = { Type = "oneshot"; Nice = 19; IOSchedulingClass = "idle"; };
+    script = "${mk "gc"}";
+  };
+  systemd.timers.loongarch64nix-gc = {
+    description = "Weekly: store GC (30d) and cache size limit";
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "Sun *-*-* 05:00:00"; Persistent = true; };
+  };
+
+  systemd.services.loongarch64nix-update = {
+    description = "LoongArch64 NixOS binary cache: switch this node to the freshly built system (reboot only if kernel changed)";
+    serviceConfig = { Type = "oneshot"; };
+    script = "${mk "update"}";
+  };
+  systemd.timers.loongarch64nix-update = {
+    description = "Weekly: self-update, reboot only when the kernel changed";
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "Sun *-*-* 04:00:00"; Persistent = true; };
+  };
+}

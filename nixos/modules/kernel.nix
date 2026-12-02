@@ -7,16 +7,22 @@
 # 说明：docs/06 写「linuxPackages_latest 属性不存在」是用 `nix eval ...version` 的误判，实际存在。
 # 本机硬件（Realtek r8169 网卡、AMD RX 460 amdgpu、龙芯 AHCI/xHCI/HDAC）全是主线驱动，
 # Arch liveUSB 已在同一台机器上跑过 7.2.9，所以 7.3.6 的硬件兼容性有实证。
-# 回滚：systemd-boot 启动菜单保留旧代次（6.18.65），若 7.3.6 有问题可在开机时选回上一代。
+# 回滚：systemd-boot 启动菜单保留最近 10 个代次（含 7.3.6），若 7.3.7 有问题可在开机时选回上一代。
 {
   pkgs,
   # #34：龙芯"旧世界"ABI 的系统调用兼容内核模块（flake.nix 用 linuxPackages_latest.callPackage 构建）
   la-ow-syscall,
+  # #64：kernel.org stable 内核（flake 输出 linux-kernel-org，packages/linux-kernel-org）
+  linux-kernel-org,
   ...
 }:
 
 {
-  boot.kernelPackages = pkgs.linuxPackages_latest;
+  # #64（Human 拍板）：台式机内核用 linux-kernel-org —— 跟随 kernel.org stable 的 7.3.x（2026-12-02 为 7.3.7，
+  # #62 自动更新管线的产物，已签名入二进制缓存）。nixpkgs 的 linuxPackages_latest 当时仍钉 7.3.6（kernels-org.json 滞后）。
+  # la_ow_syscall 由 flake 用同一个内核构建（vermagic 必须一致）。
+  # 回滚：systemd-boot 菜单（timeout 5）保留最近 10 个代次，选上一个 7.3.6 的代次即可。
+  boot.kernelPackages = pkgs.linuxPackagesFor linux-kernel-org;
 
   # ---------- 旧世界 ABI 兼容内核模块（#34，Human 2026-11-30 批准加载）----------
   # 微信 / QQ / WPS 的官方龙芯包是"旧世界"ABI（Loongnix / UOS 那套 glibc 与系统调用语义），新世界内核

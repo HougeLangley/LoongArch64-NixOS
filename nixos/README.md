@@ -43,8 +43,11 @@ Caelestia 桌面（Hyprland + quickshell shell）、v2rayA、最新内核与工�
 
 - **nixpkgs**：`github:loongson-community/nixpkgs` 的 `loong-master` 分支（龙芯社区 / Nix4Loong 项目），
   官方 nixpkgs 对 `loongarch64-linux` 只是 Tier 3。锁定的提交见 `flake.lock`。
-- **二进制缓存**：`cache.nix4loong.cn`（+ 南京大学镜像），公钥 `cache.nix4loong.cn-2`。
-  构建/安装时建议 `--option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"`：
+- **二进制缓存**：`cache.nix4loong.cn`（+ 南京大学镜像），公钥 `cache.nix4loong.cn-2`。再加上**本项目自己的缓存** `https://loongarch64nix.homebrewloongarch64.site/cache`
+  （龙芯笔记本 3A6000 打包机持续构建并签名，经分发服务器 HTTPS 提供；公钥 `loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I=`）。
+  `nixos/modules/nix.nix` 已配好两者；站点与接入说明见 https://loongarch64nix.homebrewloongarch64.site ，细节见 `docs/13-binary-cache.md`。
+  构建/安装时建议 `--option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store https://loongarch64nix.homebrewloongarch64.site/cache"
+  --option trusted-public-keys "cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk= loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I="`：
   官方 cache.nixos.org 没有龙架构包，而且在某些网络下高并发会超时拖慢构建。
 - **Caelestia 三包走 vendor 而不是上游 flake**：上游 flake 用 `systems.flakeExposed` 决定输出平台，
   在它自己锁定的官方 nixpkgs 下没有 loongarch64-linux；把表达式拿进来用本地 `pkgs.callPackage` 构建，
@@ -60,7 +63,8 @@ Caelestia 桌面（Hyprland + quickshell shell）、v2rayA、最新内核与工�
 cd nixos
 tmux new -s build
 nix build . --out-link /root/result-desktop --print-build-logs \
-  --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"
+  --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store https://loongarch64nix.homebrewloongarch64.site/cache"
+  --option trusted-public-keys "cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk= loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I="
 readlink -f /root/result-desktop      # 系统闭包的 store path
 nix flake check
 ```
@@ -88,7 +92,8 @@ nix flake check
 ```bash
 # 先在 test 模式验证（立即生效但不设为默认启动项），确认能登录再固化
 sudo nixos-rebuild test --flake /root/nixos#loongarch64 \
-  --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"
+  --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store https://loongarch64nix.homebrewloongarch64.site/cache"
+  --option trusted-public-keys "cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk= loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I="
 sudo nixos-rebuild switch --flake /root/nixos#loongarch64    # 固化为默认
 sudo nixos-rebuild switch --rollback                          # 回滚到上一代
 ```

@@ -25,10 +25,15 @@
     extra-substituters = [
       "https://cache.nix4loong.cn" # Nix4Loong 主站
       "https://mirrors.nju.edu.cn/nix4loong/store" # 南京大学镜像，国内直连快
+      # 本项目自己的二进制缓存（龙芯笔记本 3A6000 打包机签名构建，经分发服务器 HTTPS 提供；docs/13）
+      # 排在上游之后：先问上游有没有，再问我们。上游没有的（LibreOffice、telegram、工具链、系统装配等）从这里拿。
+      "https://loongarch64nix.homebrewloongarch64.site/cache"
     ];
     # 缓存签名公钥。只认 -2：Nix4Loong 于 2026-11-10 轮换了密钥，旧的 -1 已作废。
     extra-trusted-public-keys = [
       "cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk="
+      # 本项目缓存的签名公钥（私钥只在笔记本打包机上；docs/13 §13.1）
+      "loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I="
     ];
   };
 
@@ -39,10 +44,10 @@
   # 本配方完全用 flake，不用 channel（nix-channel）：避免两套 nixpkgs 来源打架。
   nix.channel.enable = false;
 
-  # 每周自动清理 30 天前的旧代次，防止 /nix/store 无限增长
+  # 每天自动清理 7 天前的旧代次（#63：收紧节奏防硬盘装满；台式机已 boot 固化生效）
   nix.gc = {
     automatic = true;
-    dates = "weekly";
-    options = "--delete-older-than 30d";
+    dates = "daily";
+    options = "--delete-older-than 7d";
   };
 }

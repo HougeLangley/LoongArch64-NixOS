@@ -26,6 +26,7 @@
     ./modules/networking.nix
     ./modules/users.nix
     ./modules/kernel.nix
+    ./modules/gpu-amd.nix # AMD GPU 稳定化：DPM 固定 high（#61）
     ./modules/desktop/hyprland.nix
     ./modules/desktop/audio.nix
     ./modules/desktop/fonts.nix
@@ -45,6 +46,9 @@
       {
         home-manager.useGlobalPkgs = true;
         home-manager.useUserPackages = true;
+        # #61 代码审核：手工往 HM 托管路径里放过真实目录/文件（如 cp 一份 fcitx5 主题）会让 HM 激活因
+        # "would be clobbered" 整体失败——改为把冲突文件改名备份而不是拒绝激活。
+        home-manager.backupFileExtension = ".hm-backup";
         home-manager.extraSpecialArgs = {
           inherit caelestia-shell caelestia-cli caelestia-dots caelestia-hm-module;
         };

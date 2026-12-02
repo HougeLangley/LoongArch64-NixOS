@@ -113,6 +113,28 @@ in
     gtk4.extraConfig.gtk-application-prefer-dark-theme = true;
   };
 
+  # ---------- Telegram：OpenGL 加速的声明式保险（#64，Human 根因）----------
+  # Human 实测：关闭 Telegram「高级 → 实验性 → OpenGL 加速」后 GPU 挂起（amdgpu ring gfx timeout）归零。设置项存在
+  # tdata（随用户数据保留，升级不重置）。这里再用用户级 desktop 条目覆盖系统条目（同 id org.telegram.desktop），
+  # 给 Telegram 进程加 LIBGL_ALWAYS_SOFTWARE=1：Mesa 强制软件 GL，即便有人重新打开 OpenGL 也不会再碰 amdgpu。
+  # 用 xdg.dataFile 直接写 desktop 文件（同 id org.telegram.desktop.desktop 覆盖系统条目；
+  # HM 的 xdg.desktopEntries 在这版 HM 里没有产出文件，实测 2026-12-02）。
+  xdg.dataFile."applications/org.telegram.desktop.desktop".text = ''
+    [Desktop Entry]
+    Name=Telegram
+    Exec=env LIBGL_ALWAYS_SOFTWARE=1 Telegram -- %U
+    Icon=org.telegram.desktop
+    Type=Application
+    Terminal=false
+    Categories=Network;InstantMessaging;
+    StartupWMClass=telegramdesktop
+    Actions=quit
+
+    [Desktop Action quit]
+    Name=Quit Telegram
+    Exec=Telegram -quit
+  '';
+
   # ---------- dots 覆写（由 HM 托管，只读链接；dots 本体见下方 activation）----------
   xdg.configFile = {
     "caelestia/hypr-user.lua".source = ../dots/hypr-user.lua;
@@ -130,6 +152,9 @@ in
     "icons/hicolor/scalable/apps/input-keyboard-symbolic.svg".source = keyboardIcon;
     "fcitx5/themes/catppuccin-latte-sky".source =
       "${pkgs.catppuccin-fcitx5}/share/fcitx5/themes/catppuccin-latte-sky";
+    # #60：classicui.conf 配置的是 mocha-blue（深色），漏装会回退默认主题——微信等所有应用的候选窗都受影响
+    "fcitx5/themes/catppuccin-mocha-blue".source =
+      "${pkgs.catppuccin-fcitx5}/share/fcitx5/themes/catppuccin-mocha-blue";
   };
 
   # GTK 应用读 dconf 而非环境变量；和会话光标一致
