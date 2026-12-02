@@ -2,6 +2,8 @@
 # 上游版本巡检（docs/14）：nvchecker 对比上次记录 → 写出 updates.json（有变化的包）与 status.json（给落地页/告警看）。
 # 只检出、只告警：高风险包类（risk=manual）不自动构建；nixpkgs 分支变化（risk=auto）由每日发布任务自然跟随。
 set -euo pipefail
+# #67: 缓存盘改为手动挂载后，盘未挂载时跳过（不报失败、不阻塞启动）
+if ! mountpoint -q /srv/loongarch64nix-cache; then echo "SKIP: cache disk not mounted (/srv/loongarch64nix-cache)"; exit 0; fi
 SRC=/srv/loongarch64nix-src/nixos/cache-node
 STATE=/srv/loongarch64nix-cache-state
 OUT=/srv/loongarch64nix-cache/status

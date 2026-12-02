@@ -3,6 +3,8 @@
 # 由 loongarch64nix-publish.service 调用（每日）；不自动 nix flake update——版本以仓库锁定的 nixpkgs 为准，
 # 升级 nixpkgs 是仓库维护动作，不是打包机的动作。
 set -euo pipefail
+# #67: 缓存盘改为手动挂载后，盘未挂载时跳过（不报失败、不阻塞启动）
+if ! mountpoint -q /srv/loongarch64nix-cache; then echo "SKIP: cache disk not mounted (/srv/loongarch64nix-cache)"; exit 0; fi
 SRC=/srv/loongarch64nix-src
 CACHE=/srv/loongarch64nix-cache
 KEY=/etc/nix/loongarch64nix.secret

@@ -17,12 +17,8 @@ let
     '';
 in
 {
-  # 缓存盘：笔记本外接的 Kingston SNV2S 250G，整盘 ext4（Human 2026-12-01 拍板格式化；label 16 字符内）
-  fileSystems."/srv/loongarch64nix-cache" = {
-    device = "/dev/disk/by-label/LOONGARCH64NIX-C";
-    fsType = "ext4";
-    options = [ "noatime" "x-systemd.growfs" ];
-  };
+  # 缓存盘（#67 修复，Human 2026-12-02 指令）：可移动盘不进开机自动挂载——盘不在位/UUID 变化不得阻止启动。
+  # 需要缓存时手动挂载： mkdir -p /srv/loongarch64nix-cache && mount -L LOONGARCH64NIX-C -o noatime /srv/loongarch64nix-cache
 
   environment.systemPackages = [ pkgs.git pkgs.python3 pkgs.rsync ];
 
@@ -43,11 +39,15 @@ in
   systemd.services.loongarch64nix-check-updates = {
     description = "LoongArch64 NixOS: check upstream versions with nvchecker (alert only)";
     serviceConfig = { Type = "oneshot"; Nice = 10; };
-    # #65：原来引用了未定义的 `${scripts}`，eval 直接失败（publish 依赖本服务，连带每次都挂）。
-    # 用 mk 助手（第 13 行，含 PATH/set -euo 与 check-updates.sh 内容）生成脚本，再同步 status.json。
+    # #67（Human 2026-12-02 指令）：缓存盘为手动挂载的可移动盘，不进启动关键路径。
+    # 盘未挂载时整体跳过；已挂载时用 mk 助手（PATH/set -euo + check-updates.sh）并显式调用 rsync。
     script = ''
+      if ! mountpoint -q /srv/loongarch64nix-cache; then
+        echo "SKIP: cache disk not mounted (/srv/loongarch64nix-cache)"
+        exit 0
+      fi
       ${mk "check-updates"}
-      rsync -a /srv/loongarch64nix-cache/status/ root@43.132.149.98:/srv/http/status/
+      ${pkgs.rsync}/bin/rsync -a /srv/loongarch64nix-cache/status/ root@43.132.149.98:/srv/http/status/
     '';
   };
   systemd.timers.loongarch64nix-check-updates = {
