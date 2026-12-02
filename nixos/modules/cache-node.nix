@@ -6,7 +6,7 @@
 { lib, pkgs, ... }:
 
 let
-  tools = with pkgs; [ git python3 rsync openssh nix nvchecker ];
+  tools = with pkgs; [ git python3 rsync openssh nix nvchecker util-linux ];
   # 脚本内联进 store 而不是引用源码树里的路径：flask 的 git 复制对未提交/意向添加的文件不稳定（#58 实测踩过）
   mk =
     name:
@@ -39,10 +39,12 @@ in
   systemd.services.loongarch64nix-check-updates = {
     description = "LoongArch64 NixOS: check upstream versions with nvchecker (alert only)";
     serviceConfig = { Type = "oneshot"; Nice = 10; };
+    # rsync 走 ssh：service 环境默认 PATH 无 openssh → 手动 rsync 会 Broken pipe；显式给 PATH。
+    path = [ pkgs.openssh pkgs.rsync pkgs.util-linux ];
     # #67（Human 2026-12-02 指令）：缓存盘为手动挂载的可移动盘，不进启动关键路径。
     # 盘未挂载时整体跳过；已挂载时用 mk 助手（PATH/set -euo + check-updates.sh）并显式调用 rsync。
     script = ''
-      if ! mountpoint -q /srv/loongarch64nix-cache; then
+      if ! ${pkgs.util-linux}/bin/mountpoint -q /srv/loongarch64nix-cache; then
         echo "SKIP: cache disk not mounted (/srv/loongarch64nix-cache)"
         exit 0
       fi

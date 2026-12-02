@@ -92,6 +92,12 @@
 
   # ---------- 系统行为 ----------
   boot.tmp.cleanOnBoot = true;
+
+  # #67：外置缓存盘（Ugreen/Realtek RTL9210 USB-NVMe 盒，0bda:9210）在 UAS 模式下 Read Capacity 失败
+  # （dmesg: Aborted Command → 设备 0 字节后掉线）。禁用该盒子的 UAS、退回 usb-storage(BOT) 后正常识别为 sda。
+  # 只影响这个 VID:PID，不影响其它 USB 存储。
+  boot.kernelParams = [ "usb-storage.quirks=0bda:9210:u" ];
+
   zramSwap.enable = true;
 
   # ---------- 可选：重型应用（thunderbird / krita / telegram-desktop）----------
