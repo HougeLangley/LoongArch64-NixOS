@@ -1,5 +1,6 @@
 # 上游版本巡检配置（nvchecker 2.22，龙芯实测可用；GitHub 源选不需要 token 的类型，60 次/小时的匿名额度够夜间一跑）
-# 用法：nvchecker -c nvchecker.toml -p nvchecker-old.json --json .json >/dev/null  （由 check-updates.sh 调用）
+# 用法：由 check-updates.sh 调用——nvchecker 2.x 的 oldver/newver 通过动态生成的 [__config__] 传入
+# （1.x 的 -p/--new-version 已在 2.22 移除；脚本先生成 effective toml 再 nvchecker -c）
 # 分层（docs/14）：risk = "manual" 的高风险包类只检出告警，不自动构建；risk = "auto" 的由发布任务跟随 nixpkgs 构建。
 
 ##### 我们自己钉版本的包（nixos/packages/*）#####
