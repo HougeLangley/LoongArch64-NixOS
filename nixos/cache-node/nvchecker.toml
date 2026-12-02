@@ -18,7 +18,7 @@ risk = "manual"
 [kernel-stable]                            # packages/linux-kernel-org：kernel.org stable 分支最新补丁版
 source = "regex"
 url = "https://www.kernel.org/releases.json"
-regex = '"moniker":\\s*"stable",\\s*"version":\\s*"([0-9.]+)"'
+regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"'
 risk = "manual"                            # 内核：补丁适配 + 1–2 小时构建 + 重启验证，人工放行
 
 ##### nixpkgs 提供的包：版本由 loong-master 的 nixpkgs 分支决定 #####
@@ -43,6 +43,6 @@ risk = "info"
 
 [caelestia-dots]
 source = "github"
-github = "caelestia-dots/caelestia"
+github = "caelestia-dots/shell"
 use_latest_release = true
 risk = "info"                              # flake.nix 钉 rev 66125ba4；更新走 flake input/rev

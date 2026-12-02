@@ -11,8 +11,13 @@ mkdir -p "$STATE" "$OUT"
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
 
 log "nvchecker run"
-nvchecker -c "$SRC/nvchecker.toml" -p "$STATE/nvchecker-old.json" \
-  --new-version "$STATE/nvchecker-new.json" > "$STATE/nvchecker.log" 2>&1 || true
+# nvchecker 2.x：oldver/newver 由配置文件的 [__config__] 指定（1.x 的 -p/--new-version 已移除）
+EFF="$STATE/nvchecker-effective.toml"
+{
+  printf '[__config__]\noldver = "%s"\nnewver = "%s"\n\n' "$STATE/nvchecker-old.json" "$STATE/nvchecker-new.json"
+  cat "$SRC/nvchecker.toml"
+} > "$EFF"
+nvchecker -c "$EFF" > "$STATE/nvchecker.log" 2>&1 || true
 
 # 更新记录：只保留成功检出的
 python3 - "$STATE" "$OUT" <<'PY'
