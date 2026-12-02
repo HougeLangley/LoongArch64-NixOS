@@ -43,10 +43,10 @@ in
   systemd.services.loongarch64nix-check-updates = {
     description = "LoongArch64 NixOS: check upstream versions with nvchecker (alert only)";
     serviceConfig = { Type = "oneshot"; Nice = 10; };
+    # #65：原来引用了未定义的 `${scripts}`，eval 直接失败（publish 依赖本服务，连带每次都挂）。
+    # 用 mk 助手（第 13 行，含 PATH/set -euo 与 check-updates.sh 内容）生成脚本，再同步 status.json。
     script = ''
-      export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
-      set -euo pipefail
-      bash ${scripts}/check-updates.sh
+      ${mk "check-updates"}
       rsync -a /srv/loongarch64nix-cache/status/ root@43.132.149.98:/srv/http/status/
     '';
   };
