@@ -16,4 +16,10 @@
   # 打包机平时不合盖接显示器：greetd 在没有显示器时启动失败，系统会变成 degraded。
   # 需要用笔记本屏幕时改回 true（或在 configuration 里打开）。
   services.greetd.enable = lib.mkForce false;
+
+  # #67：外置缓存盘（Ugreen/Realtek RTL9210 USB-NVMe 盒，0bda:9210）在 UAS 模式下
+  # Read Capacity 失败（dmesg: Aborted Command → 设备 0 字节后掉线）。禁用该盒的 UAS、
+  # 退回 usb-storage(BOT) 后正常识别为 sda。只影响这个 VID:PID，不影响其它 USB 存储。
+  # 只放在笔记本模块里：台式机不接这个盒，不应改内核参数。
+  boot.kernelParams = [ "usb-storage.quirks=0bda:9210:u" ];
 }
