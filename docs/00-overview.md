@@ -409,7 +409,7 @@ systemctl reboot
 - **N-API 构建**：从公开源码在龙芯上构建 `require-builtin` / `internal-loader` 的 loong64 产物，装成与上游同形态的平台包；
 - **架构解码器移植**：插件会按架构解码 node 内部 getter 的机器码，x64/arm64 各有解码器、龙芯没有——补丁反汇编 `node::PrincipalRealm::builtin_module_require()` 后实现了 LoongArch64 版（帧记录 + `ld.d` + `ret` 识别，未识别的指令 fail-closed）。
 
-使用：系统菜单「DSH」→ 启动器探测 3080 端口，没起就 `systemd-run --user` 拉起 `dsh web`，从日志抓带 token 的链接打开独立应用窗口。**首次访问必须用带 token 的链接**（启动器自动处理），之后靠 `dsh-auth-*` cookie（30 天）；手动访问 `http://127.0.0.1:3080` 会看到「Connect to this Host」401 页，这不是故障。DSH 本体装在用户 `~/.local`（不在系统闭包），`npm update -g` 后需重跑安装脚本；沙箱/会话持久化需要的 `node-addon-system` 尚未接入，属后续卡。
+使用：系统菜单「DSH」→ 启动器探测 3080 端口，没起就 `systemd-run --user` 拉起 `dsh web`，从日志抓带 token 的链接打开独立应用窗口。**首次访问必须用带 token 的链接**（启动器自动处理），之后靠 `dsh-auth-*` cookie（30 天）；手动访问 `http://127.0.0.1:3080` 会看到「Connect to this Host」401 页，这不是故障。DSH 本体装在用户 `~/.local`（不在系统闭包），`npm update -g` 后需重跑安装脚本；沙箱/会话持久化需要的 `node-addon-system` 已接入（#66：npm 包自带 `src/flock.c`，一条 `cc` 即可编出 loong64 平台包，无需 pnpm 工作区或 musl 交叉工具链；沙箱 Landlock 启动器改 glibc 静态链接）——背景与验证见 docs/08 §20。
 
 ### 8.9 上游反馈
 
