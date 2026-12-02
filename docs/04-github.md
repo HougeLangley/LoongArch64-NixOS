@@ -61,6 +61,16 @@ PUSH_EXIT=0
 
 说明：本轮把 #38（四件套部署）、#39（DSH 启动器）、#41（144Hz）三张已验收卡的产物一次入库，同时消除了「README 写 @144 而配方仍 @59.95」的不一致窗口。
 
+### 2026-12-02 项目进展全面同步（#65）
+
+| 项 | 值 |
+|---|---|
+| 提交 | `ce6b531`（nixos 配方与补丁）+ `6547049`（README/docs/图片） |
+| 推送 | `bca31eb..6547049  main -> main`，PUSH_EXIT=0 |
+| 内容 | cache-node/harmonia 与定时器、gpu-amd DPM、内核 7.3.7、laptop 打包机配置、nix/home/desktop 更新、LibreOffice 与 linux-kernel-org 包、DSH 补丁规范化（作者行占位）；docs/12–14 新增，docs/07/08/09/11 更新，README 全面更新；11 张新截图 |
+| 验证 | 匿名 clone：HEAD=6547049、**107 文件 = 本地 ls-files 107**；README/12/13/14/kernel.nix/cache-node.nix/补丁逐字节一致；全历史五口径 0（用户名/口令/token/私钥/公钥实体）；仓库页 200；docs/images 39 张 |
+| 备注 | 提交前把 dsh 补丁 `From:` 作者行改为占位（`LoongArch64-NixOS contributors`），避免用户名出现在公开仓库 |
+
 ### 2026-12-01 40-* 脱敏图入库（#50 收尾）
 
 | 项 | 值 |
