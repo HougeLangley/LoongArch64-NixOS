@@ -22,8 +22,24 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | 构建系统闭包 | ✅ 已通过 | `docs/02-build.md` |
 | 抹盘安装到 NVMe | ✅ 已完成并首启验证 | `docs/03-install.md` |
 | caelestia 桌面 | ✅ 已部署并验证真实进桌面 | `docs/07-caelestia-build.md`、`docs/08-caelestia-deploy.md` |
+| 二进制缓存（笔记本节点） | ✅ 已部署并对外分发 | `docs/12-laptop.md`、`docs/13-binary-cache.md` |
+| 上游版本巡检与自动更新 | ✅ 管线运行中（内核 7.3.7 端到端验证） | `docs/14-autoupdate.md` |
+| 笔记本 3A6000 基础系统 | ✅ 已安装运行（含 harmonia 缓存） | `docs/12-laptop.md` |
 | 上游反馈 | ✅ 8 条 issue / 6 个上游 | `docs/09-upstream-feedback.md` |
 | 推送 GitHub | ✅ 已完成 | https://github.com/HougeLangley/LoongArch64-NixOS |
+
+## 二进制缓存与自动更新（可选基础设施，已运行）
+
+上游的 Nix4Loong 缓存不覆盖桌面应用、工具链等部分包，本仓库自带一条「打包机 → 缓存 → 分发」管线：
+
+- **缓存站点**：`https://loongarch64nix.homebrewloongarch64.site/cache`，由龙芯笔记本 3A6000 打包机
+  （harmonia，见 [`docs/12-laptop.md`](docs/12-laptop.md) §12.11）构建、签名，经 VPS 以 HTTPS 分发；
+- **客户端接入**：公钥 `loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I=` 已写入
+  `nixos/modules/nix.nix`，把站点 URL 加进 `substituters` 即生效；细节见 [`docs/13-binary-cache.md`](docs/13-binary-cache.md)；
+- **上游巡检**：nvchecker 每日 02:30 检查 liblol、la_ow_syscall、内核 stable、nixpkgs loong-master、
+  LibreOffice、Telegram、caelestia-dots 等源；内核/内核模块/兼容层/工具链只告警、不自动构建，
+  其余包走「检出 → 构建 → 签名 → 推送 → 分发」流程，运行手册见 [`docs/14-autoupdate.md`](docs/14-autoupdate.md)。
+
 
 ### 先看结论：构建真的通过了
 
@@ -66,22 +82,22 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 怎么复现：见 [docs/07-caelestia-build.md](docs/07-caelestia-build.md)（配方结构、vendor 三包、补丁、8 次构建失败与处理）、
 [docs/08-caelestia-deploy.md](docs/08-caelestia-deploy.md)（部署序列、进桌面取证、回滚与已知限制）。
 
-### 五款国内常用应用
+### 桌面应用清单（含国内常用软件）
 
-有三款国产软件（微信 / QQ / WPS）的官方龙芯包是"旧世界 ABI"，在新世界 NixOS 上直接跑会报 `GLIBC_2.27 not found`。本仓库用 AOSC 的 **liblol** 兼容层（内核模块 `la_ow_syscall` + 用户空间预加载库）把它们接进系统，**从应用菜单直接打开即可，无需任何额外设置**。
+有两款国产软件（微信 / QQ）的官方龙芯包是"旧世界 ABI"，在新世界 NixOS 上直接跑会报 `GLIBC_2.27 not found`。本仓库用 AOSC 的 **liblol** 兼容层（内核模块 `la_ow_syscall` + 用户空间预加载库）把它们接进系统，**从应用菜单直接打开即可，无需任何额外设置**。办公套件方面，WPS 365 因"新建文档卡死"已弃用（根因与复现见 docs/07 §12、docs/08 §15），改用 **LibreOffice 无 Java 版**（本仓库源码构建）。
 
 | 应用 | 状态 | 说明 |
 |---|---|---|
 | 微信 4.1.13.29 | ✅ 实机运行（登录二维码可见） | 官方龙芯 .deb 重打包 + liblol |
 | QQ 3.2.35 | ✅ 实机运行（扫码登录界面） | 同上 |
-| WPS Office 365 12.1.2 | ✅ 实机启动（中文 EULA 完整渲染） | 同上；自带 Qt 只有 xcb 插件，走 XWayland |
+| LibreOffice（无 Java） | ✅ 源码构建并运行（中文渲染、编辑、保存实测） | 替代已弃用的 WPS 365；不依赖 openjdk，构建产物见 docs/07 §12 |
 | telegram-desktop 7.4.4 | ✅ 源码构建并运行 | 龙芯上 GCC 不稳定（三次崩溃位置互不相同），改用 clang 21.1.8 stdenv 构建 |
 | DeepSeek Harness 桌面 | ✅ 龙芯原生运行（本地补丁构建） | 上游桌面版运行时是 Electron（龙芯无 Electron），且 DSH 本体的 `node-addon-*` 原生模块只发 x64/arm64 预编译件。本仓库在 `nixos/patches/dsh-node-addon-loongarch/` 提供 LoongArch64 补丁（N-API 构建 + node 内部 getter 解码器移植），从源码构建平台包后 DSH 原生跑通；系统菜单「**DSH**」→ 独立应用窗口（首次访问用启动器自动抓取的 token 链接，之后靠 30 天 cookie）。DSH 本体在用户 `~/.local`（不在系统闭包），`npm update -g` 后需重跑安装脚本；沙箱/会话持久化的 `node-addon-system` 未接，属后续卡 |
 
-实机截图：[微信登录](docs/images/34-wechat-login-loongarch64.png)、[QQ 登录](docs/images/34-qq-login-loongarch64.png)、[WPS EULA](docs/images/34-wps-eula-loongarch64.png)、[telegram 欢迎页](docs/images/34-telegram-welcome-loongarch64.png)、[DSH 原生运行](docs/images/44-dsh-native-gui.png)。兼容层原理、模块签名踩坑、四轮编译对照见 [docs/07 §12](docs/07-caelestia-build.md)，新旧世界 ABI 与调研过程见 [docs/11](docs/11-app-research.md)。
+实机截图：[微信登录](docs/images/34-wechat-login-loongarch64.png)、[QQ 登录](docs/images/34-qq-login-loongarch64.png)、[LibreOffice 中文渲染](docs/images/51-libreoffice-headless-zh-render.png)、[LibreOffice Writer](docs/images/52-writer-committed.png)、[telegram 欢迎页](docs/images/34-telegram-welcome-loongarch64.png)、[DSH 原生运行](docs/images/44-dsh-native-gui.png)。兼容层原理、模块签名踩坑、四轮编译对照见 [docs/07 §12](docs/07-caelestia-build.md)，新旧世界 ABI 与调研过程见 [docs/11](docs/11-app-research.md)。
 
-**明确缺口**（龙芯上确实做不了，不回避）：QQ 音乐（无官方龙芯包；微信/QQ/WPS 已经由 liblol 兼容层支持，见上）、Chromium 系与所有 Electron 应用
-（obsidian、android-studio、google-chrome；DSH 桌面版已按上面的方式在龙芯原生运行）、LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam；
+**明确缺口**（龙芯上确实做不了，不回避）：QQ 音乐（无官方龙芯包；微信/QQ 已经由 liblol 兼容层支持，见上）、Chromium 系与所有 Electron 应用
+（obsidian、android-studio、google-chrome；DSH 桌面版已按上面的方式在龙芯原生运行）、godot、localsend、obs-studio、steam；
 GTK 应用回落到默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。逐项原因见 [docs/07 §4](docs/07-caelestia-build.md)。
 
 **向上游反馈**：已就 6 个上游提交 8 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
@@ -115,6 +131,9 @@ LoongArch64-NixOS/
 │   ├── 07-caelestia-build.md      # 桌面配方、构建记录与龙芯补丁
 │   ├── 08-caelestia-deploy.md     # 部署、进桌面验证、回滚与已知限制
 │   ├── 09-upstream-feedback.md    # 对 6 个上游的反馈记录
+│   ├── 12-laptop.md               # 龙芯笔记本 3A6000：装机、缓存服务、headless 清理
+│   ├── 13-binary-cache.md         # 二进制缓存站点：构建、签名、分发、客户端接入
+│   ├── 14-autoupdate.md           # 上游版本巡检与自动更新管线（nvchecker + 定时器）
 │   └── images/                    # 真机截图（2560×1440）
 └── nixos/                         # NixOS 配方（flake）
     ├── README.md                  # 配方逐文件说明与可改项
@@ -187,8 +206,7 @@ nixos-version && uname -r                      # 基础系统：27.05.20261127.6
 Nix4Loong 也提供官方安装 ISO，愿意的话可以走 ISO 路线，本仓库走的是「从 Arch liveUSB 构建安装」路线。
 
 **Q：构建会不会慢到不能接受？**
-有 Nix4Loong 二进制缓存时，绝大多数包直接下载。实测这台 3A6000 机器上，依赖都已就位后的那次
-成功构建用时约 97 秒，本地只构建了 127 个派生（多为系统配置、initrd 这类轻量项）。首次构建还要
+有 Nix4Loong 二进制缓存时，绝大多数包直接下载。实测这台 3A6000 机器上，依赖都已就位后的那次构建，成功构建用时约 97 秒，本地只构建了 127 个派生（多为系统配置、initrd 这类轻量项）。首次构建还要
 加上下载依赖的时间，命中缓存越多越快；缓存没覆盖的包会在本机编译（4 核 8 线程），大包明显更慢。
 
 **Q：报「缓存签名错误 / 公钥过期」怎么办？**
@@ -223,10 +241,11 @@ cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=
 真实显示器 2560×1440 输出，firefox/mpv/kate/gwenview/thunar 均启动成功；证据（截图、hyprctl 输出、会话记录）
 见 `docs/08-caelestia-deploy.md`，配方见 `docs/07-caelestia-build.md`。
 
-**Q：为什么桌面里没有微信 / QQ / Chrome / LibreOffice？**
-这些在龙芯上没有可用的原生构建：QQ/微信是 x86 预编译二进制；Chromium 系及其上的 Electron 应用（obsidian、
-chrome 等）的构建系统只支持 x64/x86/arm/arm64；LibreOffice 依赖的 openjdk 没有 loongarch64 包。逐项原因与
-替代路线见 `docs/07` §4，未回避。
+**Q：为什么桌面里没有 Chrome / Electron 应用？**
+Chromium 系及其上的 Electron 应用（obsidian、chrome 等）的构建系统只支持 x64/x86/arm/arm64，龙芯上没有
+可用构建；微信/QQ 是 x86 预编译二进制，但经 liblol 兼容层已在龙芯桌面上原生跑起来（见上文应用清单）；
+LibreOffice 原本受 openjdk 缺包所限，现以「无 Java 版」源码构建后可用，并已取代卡死的 WPS 365。
+逐项原因与替代路线见 `docs/07` §4、`docs/11`，未回避。
 
 **Q：装坏之后怎么重装？**
 重新用 liveUSB 启动，按「最短路径」第 4 步重跑一遍即可。本配方不依赖盘外状态，重装后系统与首次安装完全一致。

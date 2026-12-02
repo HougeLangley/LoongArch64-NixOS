@@ -474,7 +474,7 @@ XMODIFIERS=@im=fcitx
 - Kate（Qt6）：第二次上屏 `你好`（`kate-clip2.txt` 7 字节）；首次尝试上屏的是原始拉丁串 `nihao`，说明第一次 Ctrl+Space 未切到拼音，第二次成功——候选与上屏行为正常。
 - 注意：Kate 是 Qt6，走复数变量，只能证明通用通路；Qt5 通路必须由 WPS 证明。
 
-**WPS ⏳（待 #47）** — 20:37 的自动化键入测试没有产生证据：`wps-committed.png` 与 `wps-candidate.png` 是同一帧（WPS 停在「正在新建文档...」），剪贴板 0 字节；20:54 WPS 首页显示「加载失败」。原因是 #47 范围的 WPS 新建/打开故障（编辑器进程启动早期 `exit_group(-1)`），不是输入法问题。#47 修复后在其回归项「fcitx5 输入正常」中补 WPS 上屏截图，引用到本节。
+**WPS ⏳（待 #47）** — 20:37 的自动化键入测试没有产生证据：`wps-committed.png` 与 `wps-candidate.png` 是同一帧（WPS 停在「正在新建文档...」），剪贴板 0 字节；20:54 WPS 首页显示「加载失败」。原因是 #47 范围的 WPS 新建/打开故障（编辑器进程启动早期 `exit_group(-1)`），不是输入法问题。#47 修复后在其回归项「fcitx5 输入正常」中补 WPS 上屏截图，引用到本节。（**2026-12-01 更新：WPS 已随 #52/Gen 8 移除，本待补项作废，见 §16.5。**）
 
 **重启后仍生效 ✅** — Gen 6 于 20:32:09 真实重启（`systemctl reboot`），上述会话进程 env 四项与全部键入测试都发生在重启之后。
 
@@ -484,7 +484,7 @@ Gen 5/6 上 `ksolaunch` SIGSEGV 在修复前（16:35–18:59）就有 10 次、�
 
 ### 15.6 遗留
 
-- WPS 中文上屏截图待 #47 修复后补（QA 第三项）。
+- WPS 中文上屏截图待 #47 修复后补（QA 第三项）。（**2026-12-01 更新：WPS 已随 #52/Gen 8 移除，作废，见 §16.5。**）
 - 任何重新同步部署副本后的 rebuild，都要先跑 `apply-local-identity.sh`（见 §14.2），否则 SSH 会被锁死。
 - 公开仓库的 `users.nix` 为 `user` + 空公钥（#42），本机身份只存在于 `/root/identity/identity.json`。
 
@@ -497,3 +497,226 @@ for p in $(pgrep -u user -x Hyprland) $(pgrep -u user -x fcitx5); do tr '\0' '\n
 fcitx5-remote
 # 键入测试：foot / Thunar / WPS 各一次：Ctrl+Space → nihao → 候选 → 上屏
 ```
+
+## 16. WPS 移除与 LibreOffice 部署验证（#52，2026-12-01）
+
+> 前置：#51 已交付（LibreOffice 26.8.3.1 龙芯构建成功，无 Java、关 Skia，见 docs/07 §16）。
+> 决策背景：WPS 365 弃用（新建文档卡死，根因见 #47/#48；Human 指令），办公套件改 LibreOffice；liblol 本体保留（微信/QQ 仍用）。
+
+### 16.1 配方变更（heavy 变体）
+
+- `nixos/modules/desktop/heavy-apps.nix`：参数与 `environment.systemPackages` 去掉 `wps-office-loongarch64`、加入 `libreoffice-loongarch64`（无 Java 版）。
+- `nixos/flake.nix`：`specialArgs` 与 `heavy-apps` buildEnv 同步接入 `libreoffice-loongarch64`；`wps-office-loongarch64` 的 let 绑定与 packages 输出保留（仍可单独 `nix build .#wps-office-loongarch64`，但不再进入任何系统闭包）。
+- 双侧一致性：目标机部署副本 `/root/nixos` 与本仓库的 `heavy-apps.nix`、`flake.nix` md5 相同（`d7ab3bb5…` / `96a557a5…`）。
+
+### 16.2 部署（Gen 8，如实记录）
+
+| 项 | 值 |
+|---|---|
+| 代次 | Generation 8（当前运行） |
+| 构建时间 | 2026-12-01 12:38:57 |
+| 闭包 | `/nix/store/aq2fcbh19jv9kl66m0yll3xm5lr15ksr-nixos-system-loongarch64-27.05.20261127.6aa9dfb`（24.16 GB） |
+| 生效方式 | boot 落链（12:45:05）+ 重启（约 12:46 进入 Gen 8） |
+| 部署执行 | host（192.168.50.29）发起的 SSH 会话执行（journal 12:37–12:38 有会话活动；**非本卡执行**，具体会话身份未确证；本卡负责验证） |
+
+### 16.3 机器侧验证（verify52.sh，ALL PASS）
+
+断言脚本固化在目标机 `/root/verify52.sh`（全部只读断言，`VERIFY52: ALL PASS` / exit=0，重跑即复现；首版 `readlink` 相对路径缺陷已修为 `readlink -f`）：
+
+| 检查 | 结果 |
+|---|---|
+| 回滚代次 | ✅ Gen 1–7 全部保留（list-generations 共 8 代） |
+| WPS 二进制 | ✅ `sw/bin` 无 wps / et / wpp / wpspdf |
+| WPS 桌面入口 | ✅ `sw/share/applications` 无 wps / kingsoft |
+| 系统闭包 | ✅ 无 `wps-office`；`libwps-0.4.14`（LibreOffice 的 MS Works 过滤器依赖）保留属正常 |
+| liblol | ✅ 保留在闭包（微信/QQ 依赖） |
+| LibreOffice | ✅ `soffice --version` = LibreOffice 26.8.3.1 680(Build:1)；闭包含 `libreoffice-26.8.3.1-wrapped` |
+| 回归二进制 | ✅ `wechat` / `qq` / `Telegram` / `dsh-desktop` 均在 `sw/bin`（注意 Telegram 桌面版二进制名首字母大写） |
+| 登录口令 | ✅ Gen 8 激活脚本不含口令设置（mutableUsers 保留原口令）；12:30 后 journal 无 chpasswd（journal 跨重启持久，部署窗口可追溯） |
+
+控制台口令正确性由 Human 日常使用确认——本卡没有改动前的 shadow 基线，只做到「部署未触碰口令」的间接证明，不宣称逐位比对。
+
+### 16.4 图形端到端验证
+
+会话环境（取自 Hyprland 进程 environ）：`GTK_IM_MODULE=fcitx` / `QT_IM_MODULE=fcitx` / `XMODIFIERS=@im=fcitx`；`fcitx5-remote` = 2（中文态，DefaultIM=pinyin）。自动化键入用 wtype（nixpkgs#wtype 本地构建）。
+
+- **新建文档 ✅**：Writer 窗口正常打开、界面中文（`52-writer-new.png`）。
+- **编辑 + fcitx5 中文输入 ✅**：fcitx5 候选条在 Writer 内正常弹出（`52-writer-candidate.png`），拼音上屏成功（`52-writer-committed.png`）。另如实记录：18:53 起 Human 本人登录桌面亲测 Writer 中文输入成功（候选图中的「xian'zai'shu'ru'fa'jiu'hao」为 Human 键入），与自动化键入互为印证——对照 WPS 时代的「新建文档卡死」（§15.4），LibreOffice 全流程无障碍。
+- **保存 → 重开 ✅（2026-12-02 10:2x–11:2x）**：Ctrl+S 保存对话框正常弹出（`52-writer-save-dialog.png`，Documents 路径面包屑中的用户名已按 #42 惯例用底色融合框遮盖）；**保存动作由 Human 亲自点击生效**（11:13:06，原因见下「已知坑」），文件落盘 `~/Documents/lo52.odt`（stat mtime 实测）；关闭 Writer 后重开 `lo52.odt` 成功、内容完整（`52-writer-reopened.png`，content.xml 文本核验「你好保存中楷」在档）。
+- **微信/QQ/Telegram/DSH 启动回归 ✅（Human 亲用确认）**：QA 第④项由 Human 本人落账「微信/QQ/Telegram/DSH不用截图了，我已经正常使用了」（主对话 11:2x）。此前我在桌面稳定窗口已实测四款均可拉起并取证窗口标题（hyprctl clients：QQ 4s 出窗口、dsh-desktop 14s 出「DeepSeek Harness」Firefox 应用窗、Telegram/微信已在运行）——Telegram/微信的聚焦截图因含聊天内容，按 Human 要求未入库并已删除。
+
+**已知坑（如实记录）**：GTK4 portal 保存对话框对全部合成激活方式无效——wtype 的 Return/Alt+S/Alt+N/Tab+Space、ydotool 的单击/双击逐一实测均不触发（对话框不关闭、文件不产生），但文本键入（wtype 打字进名称框）完全正常；按钮坐标经 numpy 蓝按钮定位精确命中（1876,395）、显示器 scale=1 排除缩放错位。初步判断为合成输入的 pointer focus/activate 时序问题，绕行方案 = 请用户亲自点击（本次即此）或改用 LibreOffice 内部对话框。另如实记录：收尾时一次 `focuswindow` 语法失败导致 Ctrl+Q 误送 Firefox（弹出「退出 Firefox」确认框，已用 Escape 撤销、未退出），教训——合成输入每一步都要截图回读焦点目标。
+
+### 16.5 与 §15 的关系
+
+WPS 已随 Gen 8 移除：§15.4 的「WPS 中文上屏截图待 #47 修复后补」随之作废（WPS 不在系统，无从补验；#47 已取消）。fcitx5 通路在 LibreOffice（gtk3 VCL）内已复证（§16.4），输入法覆盖面不劣于 WPS 时代。
+
+### 16.6 遗留
+
+- ~~保存→重开、四款应用启动两组截图~~ **已全部完成（2026-12-02 上午）**，见 §16.4。
+- `wps-office-loongarch64` 包仍可从 packages 输出单独构建；如 Human 确认彻底不再需要，可在后续卡清理包目录与 liblol 注释中的 WPS 背景描述（不影响系统）。
+
+## 17. fcitx5 主题在微信未套用修复（#60，2026-12-01 22:5x–23:0x）
+
+### 17.1 根因（配置与实装不一致）
+
+- Human 配置 `classicui.conf`：Theme=catppuccin-mocha-blue（暗色）+ DarkTheme 同 + UseDarkTheme=True；
+- **实装主题只有 catppuccin-latte-sky（亮色）**——HM 配置声明了 latte-sky、conf 却指向 mocha-blue：配置与实装不一致 → fcitx5 回退默认主题 → 候选窗「无主题」；
+- KDE 应用「看似有主题」= fcitx5 classic UI 的 KDE 色彩跟随（plasma 集成）让默认主题在 KDE 应用里观感接近系统色——掩盖了主题缺失；微信（非 KDE）拿到素默认 → 差异暴露。
+
+### 17.2 修复（两层）
+
+1. **即时层**：catppuccin/fcitx5 官方仓库的 catppuccin-mocha-blue（theme.conf + panel.svg + arrow.png + radio.png + highlight.svg）安装至 `~/.local/share/fcitx5/themes/`（chown 为桌面用户）+ fcitx5 重启——候选窗即刻可用 mocha-blue 渲染。
+2. **声明式持久层（HM）**：`modules/home.nix` 主题声明补 mocha-blue（与 latte-sky 对称，源 `pkgs.catppuccin-fcitx5` 包内实测含 mocha 全系列）→ 经 nixos-rebuild test 切换，HM 产物实测含 mocha-blue → 跨 HM 切换/重启持久。
+
+### 17.3 事故与纪律（如实记录）
+
+- test 切换激活时发生 status 4 切换失败：Hyprland/fcitx5 被打断 → **Human 正在使用的微信窗口中断**（需重新扫码登录，聊天记录在服务端不丢）——已致歉并入档。
+- 意外正收益：**#41 的 144Hz 高刷随本次切换落地**（hyprctl 实测 2560x1440@143.981，重启后持续）。
+- **调度纪律（全员）**：GUI 自动操作（ydotool/截图/应用启动）前必须查 Human 会话活跃状态（loginctl IdleHint/State）——Human 实名使用微信期间零 GUI 干涉（本次事件后全员执行）。
+
+### 17.4 验证状态
+
+- fcitx5 重启 ✓（WowType 模型载入：整句增强 6998 字/输入习惯 8 条/词典 107ms——WowType 输入增强正常）
+- 双主题对 fcitx5 可见 ✓（latte-sky + mocha-blue）
+- 候选窗 mocha-blue 外观：待 Human 下次键入自然验证（Human 活跃使用中，不做注入式测试——纪律）
+- 微信内候选窗：同上（Human 的微信已登录使用中）
+
+## 18. Hyprland 崩溃进入安全模式：根因是 amdgpu 挂起，不是配置（#61，2026-12-01 夜）
+
+### 18.1 现象与取证
+
+Human 重启（23:02 关机、23:03 开机，Gen 8）后桌面不可用：Hyprland 弹"安全模式"对话框（"上次会话崩溃了，安全模式会阻止加载你的配置"）。
+
+- `coredumpctl`：Hyprland 0.57.2 `.Hyprland-wrapped` **SIGABRT ×3**（23:07:07 / 23:20:18 / 23:34:04），`hyprland-dialog` SIGSEGV ×1；
+  同一瞬间 Firefox 的 Web Content / WebExtensions 进程 SIGSEGV（`do_page_fault … invalid write access to 0`）。
+- 每次崩溃**之前**内核都有（`journalctl -k`）：
+  `amdgpu 0000:07:00.0: ring gfx timeout, signaled seq=…, emitted seq=…` → `Process .Hyprland-wrapp pid … thread Hyprland:cs0`
+  → `Starting gfx_v8_0 IP block soft reset` → `Successful … soft reset` → `[drm] device wedged, but no recovery needed` → devcoredump 已生成。
+  本次启动共 4 次（23:07:06 / 23:20:17 / 23:27:28 / 23:34:03）。
+- Hyprland 回溯（journal 崩溃报告）：`handleUnrecoverableSignal` ← `assertImpl` ← `Render2GL::CHyprOpenGLImpl::begin()` ←
+  `CHyprGLRenderer::beginRenderInternal` ← `IHyprRenderer::beginRender` ← `renderMonitor` ← `CMonitorFrameScheduler::onFrame`。
+  即：GPU 软复位后 GL 上下文丢失，Hyprland 在 `begin()` 里对 `glGetGraphicsResetStatus()` 做硬断言（设计如此，上游同款分析见
+  [omarchy #12799](https://github.com/omacom/omarchy/issues/12799)），进程 abort；`start-hyprland` 的 watchdog 发现非干净退出，以
+  `--watchdog-fd 4 --safe-mode` 拉起（[机制同述](https://github.com/omacom/omarchy/issues/12799)）——这就是"安全模式"的进入路径（`pgrep` 可见该命令行）。
+- **对照**：上一次启动（12:45–23:02，**同一 Gen 8 闭包**）10 小时 `ring gfx timeout` = 0；再上一次（20:32–12:45）也是 0。
+  → 不是系统/软件包/配置变更引起，而是本次（热）重启后 GPU 进入的状态。
+
+### 18.2 近期变更栈排查（代码审核）
+
+| 嫌疑 | 实际改动 | 结论 |
+|---|---|---|
+| #60 HM catppuccin-mocha-blue 主题持久化 | 只新增 `xdg.dataFile."fcitx5/themes/catppuccin-mocha-blue"` 链接 + 颜色方案 `scheme/current.lua`；`hyprland.lua` 未动（mtime 11-28） | 与 GPU 无关，排除。但审核发现它留下一个**真 bug**（16.4） |
+| Gen 8 heavy（LibreOffice 接入 / WPS 移除 / specialArgs） | 只换软件包集合；同一闭包已稳定运行 10 小时 | 排除 |
+| fcitx5 修复系列（#40/#60） | 输入法环境变量与主题 | 排除 |
+| #51 LibreOffice 构建闭包 | 应用包 | 排除 |
+
+GPU：AMD **Polaris11**（`1002:67EF`，RX 5xx 系列），驱动 amdgpu；同款"ring gfx timeout … thread Hyprland:cs0"签名见
+[omarchy #12607](https://github.com/omacom/omarchy/issues/12607)（重启后 GPU 复位失败），经典绕法见
+[freedesktop bug 201957](https://lists.freedesktop.org/archives/dri-devel/2022-June/360170.html)（`amdgpu.dpm=0`）。
+
+### 18.3 修复：DPM 固定 high（最小、可逆）
+
+- 运行时缓解（23:40）：`echo high > /sys/class/drm/card1/device/power_dpm_force_performance_level`（之前 `auto`，sclk 在 214 MHz 起
+  动态调频）。随后在安全模式里加载完整配置（显示器切到 2560x1440@143.98，模糊开启）+ 全屏 glxgears 压 GPU：
+  **缓解后零超时**（此前 30 分钟 4 次）。
+- 持久化：`nixos/modules/gpu-amd.nix`——`amdgpu-dpm-high.service`（oneshot，开机后对 vendor 0x1002 的 DRM 设备写 high），
+  已 import 进 `configuration.nix`；`nixos-rebuild test` 与 `boot` 均 EXIT=0，启动默认已更新（闭包 `s3hs1imz…`）。
+- 第二档（备注，未启用）：`boot.kernelParams = [ "amdgpu.dpm=0" ]`，若仍复发再上。
+- 代价：空闲功耗略高（GPU 不降频）。
+
+### 18.4 代码审核发现并修复：#60 的手工副本让 Home Manager 激活失败
+
+`home-manager-<真实用户名>.service` 自 22:58（#60 的 test 切换）起一直失败：
+`Existing file '/home/<真实用户名>/.local/share/fcitx5/themes/catppuccin-mocha-blue' would be clobbered`——测试时手工 `cp -r` 了一份主题到
+HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同），HM 拒绝覆盖真实目录，**整次 HM 激活失败**（意味着 #60 之后 HM 管理的
+其它文件也没有更新）。修复：删掉手工副本（HM 已重建为符号链接）、`systemctl restart home-manager-<真实用户名>` → active；
+加固：`home-manager.backupFileExtension = ".hm-backup"`（以后冲突文件改名备份而不是拒绝激活）。教训：测 HM 托管的文件不要往目标路径 `cp`。
+
+### 18.5 上游决策：暂不发帖
+
+- 根因在 amdgpu/Polaris 的 GPU 挂起（内核驱动/硬件层），Hyprland 的 abort 与安全模式是设计行为，我们的配置无错。
+- **没有稳定复现手段**（同一闭包 10 小时不复现，热重启后 4 分钟复现一次，缓解后 25 分钟不复现）：向上游（drm/amd 或 Hyprland）
+  发帖缺乏可复现步骤，只会是低质量报告（tuigreet 的教训，docs/09 §9）。
+- 若 DPM 固定后仍复发：届时带对照数据（auto 复现 / high 不复现、devcoredump、内核日志）报 drm/amd，并考虑第二档 `amdgpu.dpm=0`。
+
+### 18.6 验证状态（2026-12-02 07:30–07:40，Human 重新登录后）
+
+- **重启进入正常 Hyprland** ✓：Human 重启（07:29:52 开机，启动默认已是 #61 闭包）并在 greetd 登录（07:30:10）→ Hyprland 以正常模式启动
+  （进程行 `Hyprland --watchdog-fd 4`，**无 `--safe-mode``），caelestia-shell（quickshell）与 fcitx5 随会话拉起，显示器 2560x1440@143.98；
+  截图 `docs/images/61-fresh-login-normal-hyprland.png`（Human 的 Firefox / DSH 窗口与 dock）。
+- 开机后 `ring gfx timeout` 0、Hyprland abort 0（Human 同时在用 Firefox 浏览 GitHub；缓解前的复现是开机 4 分钟内必挂）。
+- 应用回归（进程/窗口级，07:36）：Telegram、微信、QQ、LibreOffice Writer、DSH 在新会话里都能启动（`hyprctl clients` 可见
+  `org.telegram.desktop` / `wechat` / `QQ` 类窗口，`soffice.bin` 运行，`dsh web` 原生运行）。fcitx5 守护进程随会话运行；
+  中文上屏的键入复测因 Human 正在使用桌面而中止（上一轮 #40/#52/#60 已在同类会话验证），请 Human 日常使用时顺带确认。
+- 测试后已关闭我拉起的全部测试窗口，桌面恢复为 Human 自己的 Firefox + DSH。
+- **修复过程中抓到并修掉的问题**：第一版 `amdgpu-dpm-high.service` 在开机时被 skipped（条件在 amdgpu 绑定前求值），DPM 回到 auto——
+  改为 udev 规则 `ACTION=="add", SUBSYSTEM=="drm", KERNEL=="card*", ATTR{device/vendor}=="0x1002"` 在设备出现时写入（受控测试：
+  置 auto → `udevadm trigger` → 变 high），服务保留为开机后兜底。drm_minor 设备没有 `DRIVER` 环境变量，第一版规则匹配不到，已改按 PCI vendor 匹配。
+
+## 19. 二进制包更新/安装实测与双机定时 GC（#63，2026-12-02）
+
+### 19.1 多路径安装实测（台式机，全部通过）
+
+| 路径 | 测试 | 结果 |
+|---|---|---|
+| nix profile install | `nix profile install nixpkgs#hello` | ✓ 缓存替换成功（cache.nix4loong.cn，75.8KiB）、profile 列表正确 |
+| profile remove/rollback | remove hello（v2）→ rollback（v1） | ✓ 「switching profile from version 2 to 1」→ hello 恢复并可运行（世界你好！） |
+| nix shell 临时安装 | `nix shell nixpkgs#cowsay -c cowsay …` | ✓ 临时环境运行（不落 profile） |
+| 签名校验 | `nix path-info --sigs` + `nix store verify` | ✓ hello 路径含双签名（cache.nix4loong.cn-1/-2）、verify 通过 |
+
+异常与记录：① nix profile（新版）安装到 per-user profile（/nix/var/nix/profiles/per-user/root/profile），与旧式全局 profile 路径不同——运行路径以 `nix profile list` 的 Store paths 为准；② rollback 需 ≥2 个 profile 版本（首装后无旧版可回滚——先 remove 创造第二版本即可测）；③ 签名校验全程静默通过（无签名告警）。
+
+### 19.2 台式机定时 GC（配置升级 + 实测）
+
+- 配置变更（modules/nix.nix）：nix.gc dates weekly→**daily**、options --delete-older-than 30d→**7d**（防硬盘装满的节奏收紧）；boot 固化（新配置 j42p8qrz…，**Human 会话零扰动**——避开 test 切换的 status 4 风险）。
+- 现行服务触发实测：`systemctl start nix-gc.service` → 21 秒运行、正常完成（mechanics ✓；30d 口径下无代次删除——全部代次在 7 天内）。
+- **深度 GC 空间对照**：160G → **142G（18G 回收）**——首轮 GC 清理了 thunderbird/krita 遗留构建树（heavy-apps 移除后的不可达路径）。lo51 LibreOffice 构建零影响（nix 保护活动构建闭包）。
+- 新配置（daily/7d）下次重启生效；本机磁盘 232G/142G used（61G free）健康。
+
+### 19.3 笔记本定时 GC（已内置，零改动）
+
+- **cache-node 模块已内建完整基础设施**（z067lk32 闭包含）：loongarch64nix-gc（周日 05:00，Persistent=true，enabled ✓）/ loongarch64nix-publish（日 00:06，二进制缓存发布）/ loongarch64nix-update（更新服务）——Human 的缓存/发布机定位的配套服务全部就位。
+- 磁盘 938G 仅用 25G（3%）——GC 紧迫性为零；周日 05:00 周期合理；构建产物保留逻辑内建于 cache-node GC 设计（发布产物为 GC root）。
+- 结论：**无需改动**（「笔记本同款 GC」由 cache-node 模块以更完整的形态满足）。
+
+### 19.4 附：lo51 LibreOffice 构建完成（#52 前置达成）
+
+- /nix/store/0ap6wqrpafw4hnzsrkprl5ypfzrny631-libreoffice-26.8.3.1-wrapped 构建完成（04:32 DONE）；bin/libreoffice → soffice 在位；`libreoffice --version` → **LibreOffice 26.8.3.1 680(Build:1)** 实测可运行（headless 验证）。
+- #52（LibreOffice 部署）解锁待 #51 卡务收口（Human UI accept）。
+
+### 18.7 结局：第二档试过并撤回，最终落点 = DPM=high + 144Hz（2026-12-02 09:08 重启固化）
+
+完整的排除性实验链（每一次都有 journal/截图级证据）：
+
+| 步骤 | 配置 | 结果 |
+|---|---|---|
+| 第一档 | udev 规则 + 服务把 DPM 置 high（07:32 生效，journal 实证） | 08:02:05 仍 1 次 `ring gfx timeout`（Hyprland 未 abort，GPU 自恢复）：30 分钟 4 次 → 32 分钟 1 次，没归零 |
+| 第二档 | 内核参数 `amdgpu.dpm=0`（08:18 重启） | ring timeout 0，但 **144Hz 撕裂/闪屏**：DPM 关闭后 `power_dpm_*`/`pp_dpm_*` 消失，GPU 固定在 vBIOS 开机时钟 |
+| 对照 | dpm=0 + 99.95Hz（EDID 无 90Hz；`dots/hypr-user.lua` 改 @100，08:55 重启） | 撕裂消失、ring timeout 0，但 Human 实测 **桌面卡顿完全不可用**（低时钟撑不动真实合成器负载）；期间 hyprlock 一次被 watchdog 判死 |
+| **最终** | 撤回第二档：去掉内核参数，`hypr-user.lua` 回 `@144`，第一档保留（09:08:09 重启） | 显示正常 144Hz；**开机时机验证**：重启后 DPM=high、`amdgpu-dpm-high.service` active、失败单元 0、ring timeout 0 |
+
+- 取舍（Human 拍板：可用性绝对优先）：接受约 1 次/32 分钟的 GPU 挂起（当前表现为 GPU 自恢复、不一定进安全模式），换取显示与性能正常。
+- 进一步优化（中间档：固定而非最高时钟；关 Firefox 硬件加速对照）另行安排，前提是不影响 Human 使用；复发时按 18.5 带 auto/high 对照数据报 drm/amd。
+- 回退/再试方法：`nixos/modules/gpu-amd.nix` 里保留了 `amdgpu.dpm=0` 的注释行与撤回原因；`hypr-user.lua` 注释写明 @144 与 @100 的取舍。
+- 教训：修复必须在它起作用的时机验证（第一版服务在开机时被 skipped；这次重启后专门核对了 udev/服务生效），而且"消除挂起"不等于"可用"——撕裂、卡顿都是 Human 一眼就能看出来、而我从 journal 看不出来的东西，GPU 类实验必须 Human 在场目测。
+
+### 18.8 真根因（Human 发现）：Telegram 的 OpenGL 加速；双修复 = 关 OpenGL + 内核 7.3.7（#64，2026-12-02）
+
+- **Human 的发现**：「是 telegram 在高级选项中关闭 OpenGL 加速就不会崩溃了」——比我们驱动层的 DPM 系列实验更准：那些实验处理的是症状。
+  崩溃链：Telegram OpenGL 加速 → Polaris11 `amdgpu ring gfx timeout` → GPU 复位 → Hyprland GL 上下文丢失硬断言 / Firefox 连带崩。
+- **journal 对照（验证根因）**：09:22:27 那次启动里 ring gfx timeout 3 次，全在 09:24:33 / 09:30:30 / 09:33:33；`tdata/settingss`
+  修改时间落在 09:30–09:50（Human 关闭 OpenGL 的时点）；**之后到 15:11 重启共 5 小时 40 分 0 次**。
+- **修复 ①（Telegram，持久化）**：设置项本身存在 tdata（随用户数据保留，升级不重置）。声明式保险：`modules/home.nix` 用
+  `xdg.dataFile."applications/org.telegram.desktop.desktop"` 写用户级 desktop 条目覆盖系统条目（同 id），
+  `Exec=env LIBGL_ALWAYS_SOFTWARE=1 Telegram -- %U`——Mesa 强制软件 GL，即便有人重新打开 OpenGL 也不会再碰 amdgpu。
+  不改 telegram 包装层：改它会触发 3 小时重编译，而且 unwrapped 输出已被 GC、缓存里也没有（#58 发布集只含自包含的 wrapper）。
+  坑：这版 HM 的 `xdg.desktopEntries` 不产出文件，改用 `xdg.dataFile`。
+- **修复 ②（内核 7.3.7，Human 拍板）**：`modules/kernel.nix` 改为 `boot.kernelPackages = pkgs.linuxPackagesFor linux-kernel-org`
+  （#62 的产物，out/modules 直接命中我们的二进制缓存），`la-ow-syscall` 改随同一内核构建（vermagic 必须一致，flake.nix）。
+  build 37 秒（缓存命中 27，本地 30 个小派生）→ test/boot EXIT=0 → 代执行重启（授权先例）→ `uname -r` = 7.3.7，la_ow_syscall 已加载，
+  greetd/HM active，失败单元 0，ring timeout 0。
+  坑：`linux-kernel-org` 用 callPackage 时，NixOS 对 kernel 调 `.override`（features/randstructSeed）会报 "unexpected argument"——改 `import`。
+- **回滚预案**：systemd-boot 菜单 timeout 5，保留 10 个代次（9 个是 7.3.6），开机选上一代即可；7.3.7 只是 stable 补丁版，补丁集与 7.3.6 完全相同。
+- **纵深防御**：DPM=high 的 udev 规则与服务保留（第一档），120Hz 保留（Human 指定）。
+

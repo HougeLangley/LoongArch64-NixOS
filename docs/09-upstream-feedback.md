@@ -123,3 +123,21 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 3. 对外每个动作（回复/改标题/关单）后，把动作与上游反馈（含负面）如实入档，不美化。
 
 **下次跟进时点**：**2026-12-02 之后**，或任一 issue/PR 出现新评论时立即处理；dsh-tauri#1653 的跟进以 Human 对 ①/② 方向拍板为前提。
+
+## 10. #56：LoongArch64 补丁交上游（2026-12-01，玄策）
+
+**结论：上游 `dsh-node-addon-require-builtin` 关闭了 Pull Request 与 Issues（REST `/pulls` 返回 404，网页无 PR 标签页；DeepSeek 组织里 DSH 相关仓库只有主仓库 `deepseek-harness` 开着 Discussions）。
+按 Human 指令"补丁和独立构建成功要向上游提交 PR"，PR 渠道被上游设置封死，改走唯一开着的渠道：在 `deepseek-harness` 开 Discussion。**
+
+| 项目 | 内容 |
+|---|---|
+| 上游帖子 | https://github.com/deepseek-ai/deepseek-harness/discussions/14682（分类 General；正文 = 移植说明 + fail-closed 设计 + 验证 + fork 链接，短话人话） |
+| fork / 分支 | https://github.com/HougeLangley/dsh-node-addon-require-builtin/tree/loongarch64-runtime-probe（commit 2357e22，基于 a58d359 "release: 0.1.9"） |
+| 补丁 | `nixos/patches/dsh-node-addon-loongarch/0001-native-add-LoongArch64-loong64-runtime-probing.patch`（13 文件 +233/−2；仓库里 `install.sh` 用 `git apply` 打的就是这一份） |
+| 上游要求核对 | AGENTS.md：fail closed（解码器拒绝一切未识别形状，含自测用例）、不含 Node 私有头、API 层无改动、**不扩大可选平台包矩阵**（运行时路径未经 loong64 CI 前不加，正文已说明）；命名跟随 `process.arch`（`loong64`） |
+| 上游要求的检查 | `pnpm typecheck` ✓、`pnpm test` ✓、`pnpm test:optional` ✓、`pnpm test:backends` ✓（官方 Node 24.18.0 运行时；宿主自带 Node 26 会 ABI 不匹配，属环境限制）；解码器自测全过（新增 loong64 fixture stage 2 / offset 0x200 + 3 条 fail-closed 用例） |
+| 龙芯实测 | 两变体 rc=0；`dsh web` 原生启动（docs/07 §14、docs/08 §14） |
+| 过程修正 | 早期 Thread 记录写"issues 关闭、PR 是渠道"——**实测 PR 同样关闭**，本节为准 |
+
+**沟通纪律**：沿用 §9（短、人话、只讲事实；维护者有异议只回一次）。**下次跟进时点**：2026-12-03 之后看 #14682 有无回复；若有维护者要求改风格/换位置，按意见迭代。
+

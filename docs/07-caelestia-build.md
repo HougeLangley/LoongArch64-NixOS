@@ -810,6 +810,39 @@ ret                         ; jirl $zero, $ra, 0
    [Linux Mint 论坛：wpscloudsvr 导致崩溃的社区处理](https://forums.linuxmint.com/viewtopic.php?p=2459182)（删除/改名 wpscloudsvr，
    在我们这里不可取：首页会重新拉起它，且它会失去云功能）。
 
+## 16. LibreOffice 26.8.3.1 龙芯构建（无 Java、关 Skia）（#51，2026-12-01）
+
+背景：Human 拍板弃用 WPS 365（§15），办公套件改用 LibreOffice，要求"参照 AOSC 配方与补丁集，无 Java"。
+
+### 16.1 调研结论：不需要移植 AOSC 整套配方
+
+- AOSC abbs `app-productivity/libreoffice`（26.8.1.1）在龙芯上的要点：`NOLTO__LOONGSON3`（只针对 MIPS loongson3，
+  loongarch64 照常 LTO）、`-fPIC`、非 clang 时 `LO_CLANG_CC=gcc` 绕过 Skia 对 clang 的强制、Firebird la64 补丁（只影响 Base
+  的 Firebird 驱动）。前三项都是围绕 Skia/clang 的绕行。
+- nixpkgs loong-master 自带 LibreOffice **26.8.3.1**，表达式已有 `withJava ? true`；默认求值在龙芯上直接失败
+  （`openjdk-minimal-jre` 没有 loongarch64）。`override { withJava = false }` 即为无 Java；再加 `--enable-skia=no`
+  关掉假定 clang 的 Skia 后端（观澜 docs/11 §8.4），AOSC 的其余补丁都用不上。
+- 配方：`nixos/packages/libreoffice-loongarch64/default.nix`，flake 输出 `libreoffice-loongarch64`
+  （第一次漏了把输出加进 `packages` 的 inherit 列表，青岚补上一行）。
+
+### 16.2 两次失败与对策（都记下来，龙芯 GCC 的脾气）
+
+1. 依赖 `libmwaw 0.3.23` 在 `Canvas5Image.cxx:1985` 触发 **GCC 16.2 internal compiler error（段错误）**（05:07）。
+   对策：只给 libmwaw 换 `clangStdenv`（clang 21.1.8，libstdc++ ABI 兼容），其余依赖仍用 GCC。
+2. 本体在 8 核满载下编译约 2 小时后，`sd/source/ui/func/fuarea.cxx` 再次 **GCC 内部错误**（07:47 结束）。
+   对策：`nix build --cores 4` 降并行度（telegram 的经验：负载越高越容易崩）。重试 #2 通过。
+
+### 16.3 结果
+
+- 重试 #2（4 核）：07:47 → 12:32 本地，BUILD_EXIT=0。编译本体约 4.5 小时，之后 nixpkgs 的 `doCheck = true` 跑完整套
+  C++ 单元测试（`unitcheck`，607 个模块，最大的 `sd_export_tests` 跑了半小时以上）——这一段以小时计，是正常现象不是卡死。
+- store path：`/nix/store/0ap6wqrpafw4hnzsrkprl5ypfzrny631-libreoffice-26.8.3.1-wrapped`（362 个路径，3.0 GB；闭包内 **0 个 JDK/JRE**）。
+- 冒烟（目标机，headless）：`soffice --version` → `LibreOffice 26.8.3.1 680(Build:1)`；txt → odt / pdf / docx（Writer）、
+  csv → xlsx（Calc）全部成功；中文渲染正确（截图 `docs/images/51-libreoffice-headless-zh-render.png`，闭包自带 CJK 字体）。
+- 已知边界：Java 相关组件（Base 的部分向导、BeanShell/JavaScript 脚本、NPAPI 等）不可用；Skia 关闭走 Cairo/Gen 后端。
+- 桌面集成（WPS 从 heavy 变体移除 / LibreOffice 进入 heavy 变体 / `writer.desktop` 等入口 / Writer 内 fcitx5 中文输入、
+  Ctrl+S 保存与重开回读 / 微信、QQ、Telegram、DSH 回归 / Gen 8 固化为启动默认）由 #52（青岚）验证，证据见 #52 Thread 与 docs/08。
+
 ## 构建结果
 
 ```

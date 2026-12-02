@@ -17,6 +17,8 @@
 | **wps WPS Office** | **需 AOSC 旧世界兼容层**（同上） | 官方 WPS 365 LoongArch .deb（12.1.2.25882）重打包 + liblol | 重打包原型已写并接入 flake；构建结果见 §3.4 |
 | **deepseek-harness-desktop** | **短期不可行**（WebView 运行时是 Electron；龙芯无 Electron） | 社区仓库 dsh-tauri/deepseek-harness-desktop：Tauri 2 API，但运行时走 `tauri-runtime-electron`（Electron 44.7.0），官方资产无 loongarch64 | 一手核实见 §3.5（#35 认领后修正 #30 的初判）；替代方案：DSH 本体 Node 原生可跑 + Firefox 应用模式做桌面窗口 |
 
+> **2026-12-01 追加（#53）**：Human 决定弃用 WPS，改攻 LibreOffice（「AOSC OS 那边 libreoffice 可以安装和使用，看看配方和补丁集，是否可以照抄实现；缺少的 Java 不用即可」）。调研结论：**nixpkgs loong-master 的 libreoffice 表达式在 loongarch64 上可直接求值（无需移植 AOSC 补丁），唯一必需改动是关闭 Java**——详见 §8。WPS 相关小节（§3.4）保留为历史记录。
+
 一句话：**telegram 源码可直接编（GCC 16.2.0 在龙芯上不稳定，改 clang 21.1.8 stdenv 后构建通过）；微信 / QQ / WPS 三款国产闭源软件的官方龙芯包全是"旧世界 ABI"，在新世界系统上运行必须带 AOSC 的 liblol（内核模块 + 用户空间），已实测跑起来；DSH 桌面版短期不可行——它虽用 Tauri 2 API，WebView 运行时却是 Electron，而龙芯没有 Electron。**
 
 > **路径与产物时效说明（2026-11-30，#34 之后）**：这些原型已从 `nixos/prototypes/` 移入 `nixos/packages/` 并接入系统配置——内核模块 `la_ow_syscall` 进主系统（`nixos/modules/kernel.nix`），微信/QQ/WPS 三款进 heavy 变体（`nixos/modules/desktop/heavy-apps.nix`）。本文 §4 表里的 store path 是 #30 当时的原型构建产物；#34 重建后的最终产物与接入细节见 [`docs/07 §12`](07-caelestia-build.md)。
@@ -147,3 +149,86 @@ readelf -V /nix/store/*-glibc-2.44-57/lib/libc.so.6 | grep -oE 'Name: GLIBC_[0-9
 - 在 tmux 里跑的长任务会被机器重启杀掉（#32 切代重启两次），进度作废；另外 **不要用能匹配到 tmux 服务器参数的模式去 `pkill -f`**（会把整个 tmux 服务器连同所有会话一起杀掉——本卡踩过一次）。
 - 官方下载 URL 会轮换 / 过期：WPS 365 的 deb 地址在验收时一度 404、稍后又 200（CDN 不稳定）。原型用 flat sha256 + 已下载对象（目标机 `/root/debs30/` 里有 926,480,474 字节的原件与 store 内副本）；若要长期可复现，应把 .deb 存进仓库 LFS 或换稳定来源（Human 拍板项 ②）。
 - telegram 的 GCC 16.2.0 ICE：日志 `/root/tg-build.out` 1132–1160 行有完整栈（`pass_rtl_cprop::execute`），预处理后的源文件在失败的构建目录里——报 GCC 上游 bug 的现成素材。
+
+## 8. LibreOffice（#51/#53）：AOSC 配方拆解、nixpkgs 对照与照抄实现清单
+
+- 执行：观澜（业务，#53 调研）；实现归 #51（玄策）；部署验证归 #52（青岚）
+- 调研对象：AOSC `AOSC-Dev/aosc-os-abbs`（stable 分支）`app-productivity/libreoffice/`；nixpkgs `loongson-community/nixpkgs` loong-master `pkgs/applications/office/libreoffice/`
+- 结论先行：**可以照抄，但"照抄"的对象不是 AOSC 的补丁集，而是 nixpkgs 自带的表达式**——AOSC 的 5 个补丁在 nixpkgs 场景下全部不需要（逐条见 §8.4），nixpkgs 只差 `withJava=false`（Java 在龙芯不可用，且 Human 明确不需要），可选再加 `--enable-skia=no`。
+
+### 8.1 AOSC abbs 配方逐文件拆解（实取，2026-12-01）
+
+| 文件 | 关键内容 |
+|---|---|
+| `spec` | `VER=26.8.1.1`；源码 = LibreOffice/core 的 `tags/libreoffice-$VER` git 仓库；`ENVREQ="total_mem=60 total_mem_per_core=2"`（**官方构建要求 ≈60 GB 内存**，目标机 64 GB 恰好够）；`REL=1` |
+| `autobuild/defines` | PKGDEP 一大串（boost、bsh、clucene、coinmp、cups、gpgmepp、graphite、gstreamer 全家、hunspell/hyphen/mythes、icu、lcms2、libcdr/libetonyek/libvisio/libwps 等 LibreOffice 生态库、mariadb、openjdk、poppler、postgresql-runtime、python-3、redland、vulkan、abseil-cpp、zxing-cpp、md4c、fast-float…）；BUILDDEP 含 apache-ant、cppunit、doxygen、gtk-3、kio、llvm、postgresql；`NOLTO__LOONGSON3=1`（**只针对 MIPS 老龙芯**，loongarch64 不在其中） |
+| `autobuild/prepare` | 全局加 `-fPIC`；从 CXXFLAGS 剔除 `-fira-loop-pressure`、`-fira-hoist-pressure`、`-mfix-loongson3-llsc`、`-mlsx`、`gs464` 等 **MIPS 专用选项**（loongarch 上无意义）；用系统 `config.guess`/`config.sub` 覆盖源码里的（autoconf 三元组识别） |
+| `autobuild/build` | `./autogen.sh` 配置（完整选项见下）+ `make build` + `make distro-pack-install`；**loongarch64/riscv64 时额外 `make UnpackedTarball_firebird` 并应用 firebird 的 arch 补丁**；再次替换 config.guess/sub |
+| `autobuild/beyond` | 把 `bootstraprc`/`sofficerc`/`psprint.conf` 装到 `/etc/libreoffice` 并软链回；`uno.py`/`unohelper.py` 装进 python site-packages；AppData；LibreOfficeKit 头文件与 `liblibreofficekitgtk.so` 软链；删 startcenter 桌面项、调整 draw/math 的 Categories |
+| `autobuild/patches/` | 0001 pyuno 系统级安装；0002 内置 Firebird 允许 LTO；1001/1003 Firebird loongarch64（常/无 SIMD 版）补丁（`*.firebird-deferred.loongarch64*`，仅在启用 firebird 时应用）；1002 Firebird riscv64 |
+| `autobuild/overrides/` | `/etc/profile.d/libreoffice.sh`（SAL_USE_VCLPLUGIN 注释示例）、hicolor symbolic 图标 |
+| `topics/libreoffice-26.2.4.1.toml` | 旧安全通告（CVE-2026-4430，`< 26.2.4.1` 受影响）——与当前 26.8.1.1 无关，作为历史记录 |
+
+**AOSC 的关键 configure 选项**（loongarch 可用，节选）：`--enable-gtk3 --enable-kf6 --disable-avahi --enable-dbus --enable-evolution2 --enable-gio --enable-introspection --enable-openssl --enable-python=system --disable-dconf --disable-report-builder --without-fonts --enable-skia=no --enable-pch=full --with-lang="ALL" --disable-firebird-sdbc`（仅 powerpc/ppc64/loongson3 时额外禁用 firebird）；Java 三件套 `--with-jdk-home=/usr/lib/java --with-ant-home=/usr/share/apache-ant --with-sac-jar=…`（AOSC 有 Java，我们不需要）。
+
+### 8.2 nixpkgs loong-master 的 LibreOffice 现状（实测）
+
+- 表达式：`pkgs/applications/office/libreoffice/default.nix`（921 行，`finalAttrs` 模式）+ `wrapper.nix`；`pkgs.libreoffice = hiPrio libreoffice-stable`（wrapper，`kdeIntegration` 默认 false），另有 `libreoffice-unwrapped`、`libreoffice-qt` 等。
+- 版本：**26.8.3.1**（比 AOSC 的 26.8.1.1 还新）；`meta.platforms = lib.platforms.linux`（含 loongarch64-linux）。
+- 实测（目标机，nixpkgs loong-master）：
+  1. `libreoffice.version` → `26.8.3.1`（求值通过）；
+  2. `libreoffice` 默认（withJava=true）**求值失败**：`Refusing to evaluate package 'openjdk-minimal-jre-21.0.13.1+2'`——`meta.platforms` 只有 x86_64-linux/aarch64-linux/powerpc64le-linux，**没有 loongarch64**；
+  3. `(libreoffice-unwrapped.override { withJava = false; })` → drvPath 生成成功：`/nix/store/x1jcbif8…-libreoffice-26.8.3.1-wrapped.drv`；
+  4. 追加 skia 关闭：`(libreoffice-unwrapped.override { withJava = false; }).overrideAttrs (o: { configureFlags = o.configureFlags ++ [ "--enable-skia=no" ]; })` → drvPath 成功：`/nix/store/cq2y78iv…-libreoffice-26.8.3.1.drv`；
+  5. `nix build --dry-run`：依赖全部可实例化，只有 3 个 fetch（约 137 MiB），其余本地构建。
+
+### 8.3 与 AOSC 的差异对照
+
+| 项 | AOSC | nixpkgs loong-master | 我们要做的 |
+|---|---|---|---|
+| Java | 启用（openjdk + ant） | withJava 默认 true，但 jre21 无 loongarch → 求值失败 | **必需 `withJava=false`**（Human 也不要 Java） |
+| Firebird | loongarch 启用 + 3 个 arch 补丁 | **固定 `--disable-firebird-sdbc`** | 不用管，AOSC 的 firebird 补丁全部不需要 |
+| skia | 显式 `--enable-skia=no` | 未显式设置（默认 auto） | 建议补 `--enable-skia=no`（防构建失败/耗时） |
+| config.guess/sub | 手工覆盖 | `updateAutotoolsGnuConfigScriptsHook` 自动替换 | 无需手工 |
+| -fPIC | 全局加 | 默认不显式加（x86/arm 不需要） | 先不加以免干扰；若链接报错再加 `NIX_CFLAGS_COMPILE="-fPIC"` |
+| pyuno | 0001 补丁（其发行版布局） | `--enable-python=system` + 自身 python 包装 | 先不加；构建后实测 pyuno（可选） |
+| 版本 | 26.8.1.1（git tag） | 26.8.3.1（发行 tarball） | 直接用 nixpkgs 版本 |
+| 语言/帮助 | --with-lang=ALL + distro-pack | langs 列表 + 独立 help/translations tarball | nixpkgs 默认即可（含 zh-CN/zh-TW） |
+
+### 8.4 照抄实现清单（玄策可直接照做）
+
+1. **不移植 AOSC 源码补丁**（8.3 逐条理由）；AOSC 的 prepare/beyond 逻辑是发行版布局所需，nixpkgs 已用自身机制覆盖。
+2. 在 `nixos/` 增加覆盖（或直接 heavy 变体里引用）：
+   ```nix
+   libreoffice = pkgs.libreoffice.override {
+     unwrapped = (pkgs.libreoffice-unwrapped.override { withJava = false; })
+       .overrideAttrs (o: {
+         configureFlags = o.configureFlags ++ [ "--enable-skia=no" ];
+       });
+   };
+   ```
+3. 构建：目标机 tmux 内 `nix build .#libreoffice`（或 heavy 变体引用后 `nix build`）；**时长：LibreOffice 为主机级大构建，3A6000 8 核预计 2–6 小时**（参考：AOSC 要求 60 GB 内存；nixpkgs 表达式带 `requiredSystemFeatures = [ "big-parallel" ]`，本机 64 GB 满足）；构建期间可并行其他卡。
+4. 预期坑：
+   - skia/boost/poppler/KF6 版本问题：nixpkgs 已钉 boost_1_88、带 poppler/KF6 backport 补丁，别动；
+   - `withJava=false` 后：Base 的 Java 组件、Java 向导不可用（Human 已接受；Base 的 hsqldb 在 nixpkgs 本就禁用）；
+   - 构建中断风险：内存/时长；建议 `--keep-going` 语义由 nix 自身处理，失败后按日志修；
+   - 首次构建会拉/编大量依赖（libcdr、libabw、lp_solve、redland、xmlsec、frozen 等），dry-run 已确认可实例化。
+5. 部署与验证归 #52（青岚）：Writer 新建/编辑/保存/重开 + fcitx5 中文输入截图；WPS 移除（liblol 保留给微信/QQ）。
+
+### 8.5 证据（可复跑）
+
+```bash
+# AOSC 配方（实取）
+for f in spec autobuild/defines autobuild/build autobuild/prepare autobuild/beyond; do
+  curl -s https://raw.githubusercontent.com/AOSC-Dev/aosc-os-abbs/stable/app-productivity/libreoffice/$f
+done
+# patches 列表
+curl -s "https://api.github.com/repos/AOSC-Dev/aosc-os-abbs/contents/app-productivity/libreoffice/autobuild/patches?ref=stable"
+
+# nixpkgs 对照（目标机，/root/nixos 的 flake 输入即 loong-master）
+nix eval --impure --expr 'let f = builtins.getFlake "/root/nixos"; p = f.inputs.nixpkgs.legacyPackages.loongarch64-linux; in p.libreoffice.version'          # 26.8.3.1
+nix eval --impure --expr 'let p = (builtins.getFlake "/root/nixos").inputs.nixpkgs.legacyPackages.loongarch64-linux; u = p.libreoffice-unwrapped.override { withJava = false; }; in u.drvPath'   # OK
+nix build --dry-run --impure --expr 'let p = (builtins.getFlake "/root/nixos").inputs.nixpkgs.legacyPackages.loongarch64-linux; in p.libreoffice.override { unwrapped = (p.libreoffice-unwrapped.override { withJava = false; }); }'
+```
+
+**分级：可照抄实现（nixpkgs 现成 + 关闭 Java）；AOSC 补丁集在本场景不需要。**
