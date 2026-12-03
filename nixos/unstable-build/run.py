@@ -195,6 +195,8 @@ def main():
     ap.add_argument("--retry", action="store_true", help="失败项允许再试（默认已失败的跳过）")
     ap.add_argument("--max-attempts", type=int, default=2)
     ap.add_argument("--retry-permanent", action="store_true", help="永久失败项也重试")
+    ap.add_argument("--only", default="", help="只处理逗号分隔的包名（按队列内名字）")
+    ap.add_argument("--force", action="store_true", help="即使已有 ok 记录也重新构建（配合 --only 做定向更新）")
     args = ap.parse_args()
     rev = args.rev
 
@@ -209,14 +211,24 @@ def main():
 
     queue = load_queue()
     state = load_state()
+    only = {x.strip() for x in args.only.split(",") if x.strip()}
+    if only:
+        unknown = only - {item["pkg"] for item in queue}
+        if unknown:
+            print(f"未知包名：{', '.join(sorted(unknown))}")
+            return 2
     processed = 0
     for item in queue:
         pkg = item["pkg"]
+        if only and pkg not in only:
+            continue
         if args.max and processed >= args.max:
             break
         if done_ok(pkg, rev, state):
-            print(f"[skip] {pkg} 已完成（rev={rev}）")
-            continue
+            if not args.force:
+                print(f"[skip] {pkg} 已完成（rev={rev}）")
+                continue
+            print(f"[force] {pkg} 已有 ok 记录，按要求重建")
         n = attempts(pkg, rev, state)
         has_perm = any(r.get("pkg") == pkg and r.get("rev") == rev and r.get("permanent")
                        for r in state)

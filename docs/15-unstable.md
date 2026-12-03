@@ -464,6 +464,12 @@ meta = {
 `tlottie.overrideAttrs (_: { doCheck = false; })`）、mpv（stock 在龙芯不可求值，需 `mpv.override { youtubeSupport = false; }`）。
 记录模板见 §15.15.6。
 
+**telegram-desktop 7.4.7（#79，本地 uplift）**：stock 路径 `9pf36s7l…`（7.4.4）与 nixpkgs 7.4.4 变体 `6iq1y8kn…`；
+我们发布的 7.4.7 变体为 **`y64ji56v…`**（`sha256-TCDRuWtLHaFHu6GfRvymU0kwI8JDrrQ+E7tVpZVHHVQ=` 的 tdesktop 源码
++ twidget cargo vendor + wallet-engine `b6ab1d68…` 补丁 + tlottie `doCheck=false`）。**客户端命中配置** = 整段
+`queue.jsonl` 里 telegram 的 `expr`（作为 nixpkgs overlay 应用）；**原因** = 上游 nixpkgs 仍是 7.4.4，等其跟上后删除
+该 expr 退回 stock。
+
 ### 15.7.5 提交规范
 
 - 一次提交一个包（或一个明确的小类）：`pkg(<name>): <动作> (<上游版本号或 rev>)`；
@@ -1076,3 +1082,112 @@ build next 01:03）。
 
 - `switch` 后 `list-timers`：rev-check next **2026-12-04 00:30:21**、build next **2026-12-04 01:03:53**；
 - rev 文件当前 `0ff1aae797fc469769d26895ac2a393ba5a01e17`（0600）；`rev.json` 最后一条为 bump 记录。
+
+## 15.18 首个更新周期：巡检检出 → 构建 → 分发 → 桌面拉取（#79，2026-12-03）
+
+**结论**：按「巡检 → 构建 → 分发 → 客户端命中」的完整周期走通一次。nvchecker 巡检（2026-12-02T18:39Z）
+唯一检出的更新是 **telegram-desktop v7.4.7**（上游 2026-11-26 发布；其余 caelestia-dots / libreoffice-stable /
+kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpkgs 的 telegram 都还停在 7.4.4，
+所以这次是**本地版本提升（uplift）**而非 rev 跟随：在 loong-master `0ff1aae` 上覆盖 `telegram-desktop-unwrapped`
+到 7.4.7，并补上 7.4.7 新增的 Rust 组件（TelegramWidgetHelper）与 wallet-engine 新 API，构建成功
+（8675.2 s（2h24m35s））→ 签名入 unstable 源 → VPS 同步 → 台式机按路径拉取命中（COPY_EXIT=0（见 §15.18.4 客户端验证））。
+
+### 15.18.1 巡检数据（nvchecker，2026-12-02T18:39:39Z）
+
+| 项目 | 巡检值 | 与现状 |
+|---|---|---|
+| telegram-desktop | v7.4.7（2026-11-26T21:51Z） | **新，需构建** |
+| caelestia-dots | v2.5.0 | 相同 |
+| libreoffice-stable | 26.8.3 | 相同 |
+| kernel-stable | 7.3.7 | 相同 |
+| nixpkgs-loong | 0ff1aae797fc469769d26895ac2a393ba5a01e17 | 相同 |
+| liblol / la_ow_syscall | debian/v0.1.11-1 / debian/0.1.0 | 相同 |
+
+结论：本周期只需处理 telegram；其余「巡检检出更新项」当前无新版本可发布。
+
+### 15.18.2 7.4.7 的移植难点与解法
+
+只把版本号与源码 hash 换掉（第一次尝试）会在 CMake 配置阶段失败，因为 7.4.7 相比 7.4.4 多了两个
+**外部组件的新要求**：
+
+1. **TelegramWidgetHelper（Rust）**：7.4.7 新增 `twidget`（+ `nova-safe`）子模块，CMake 要求 `cargo`：
+   ```
+   CMake Error at Telegram/cmake/lib_widget_helper_rust.cmake:28:
+     cargo was not found: TelegramWidgetHelper needs the Rust toolchain … or set TDESKTOP_CARGO.
+   ```
+   解法（写进队列表达式）：
+   - `fetchCargoVendor` 预取 `Telegram/ThirdParty/twidget/rust/Cargo.lock` 的 crates（hash
+     `sha256-NAjFvRuwebJ3sWVNhnEfyzBa3i8MTFG3lHJ7f3Keqb4=`）；
+   - `nativeBuildInputs` 加 `cargo`/`rustc`，`TDESKTOP_CARGO` 指向 nixpkgs 的 cargo；
+   - **关键坑**：仅设 `CARGO_HOME=<vendor>` 不够（cargo 离线仍查 index 报 `no matching package named xsum`）；
+     需把 vendor 的 `.cargo/config.toml`（含 `vendored-sources` 替换）复制到源码 `.cargo/` 并替换 vendor 占位符
+     （在 `preBuild` 做），同时把 cmake 里的 `-DHELPER_CARGO_HOME=` 改名（`-DHELPER_CARGO_HOME_DISABLED=`）
+     避免 cmake 用空 CARGO_HOME 覆盖我们的环境。
+2. **wallet-engine 新 API**：7.4.7 的 `wallet_session.cpp` 使用了 `UnsupportedSendMode`、`NftTransferUnavailable`、
+   `gasless` 等新接口；nixpkgs 现有的 wallet-engine 用的是旧 `desktop-app/patches` 补丁（commit `aec47495…`），
+   在 2458/2542 处编译失败。tdesktop 7.4.7 的 `prepare.py` 把 patches 仓钉在 **`b6ab1d68…`**——用该 commit 的
+   `wallet-engine.patch`（`sha256-R9zeNHfgVt6GuhPIz1Xq30sTCdDpBLvgarBZLw++LP4=`）覆盖 wallet-engine 的 `patches`
+   即可（该 patch 不涉及 Cargo.toml，cargoHash 不变）。
+3. tlottie 的 `doCheck=false` 移植 override 继续保留（7.4.4 起就有的时序测试问题）；tg_owt 仍用 nixpkgs 的
+   `0-unstable-2026-11-11`（7.4.7 未改）。
+
+### 15.18.3 管线扩展与队列
+
+- `run.py` 新增 **`--only <pkgs>`**（定向处理队列里指定包）与 **`--force`**（已有 ok 记录也重建，配合 `--only`
+  做「某个包的上游更新」）；`--retry` 与 `--max-attempts` 语义不变。
+- `queue.jsonl` 里 `telegram-desktop` 的 `expr` 切到 7.4.7 组合表达式（版本/源码 hash + Rust 组件 + wallet-engine
+  补丁 + tlottie override），batch 记为 `update-cycle1`。
+- 本周期构建命令：
+  `python3 run.py --rev 0ff1aae… --only telegram-desktop --force --retry --max-attempts 10`
+  （预评估：wallet-engine 相关 4 个派生 + telegram 2 个派生需本地构建）。
+
+### 15.18.4 构建、签名与分发
+
+| 项 | 值 |
+|---|---|
+| 构建 | 8675.2 s（2h24m35s），`/nix/store/y64ji56v9l1xpqxpz7a0fvf2gxpamc9f-telegram-desktop-7.4.7` |
+| 签名 | 自动 `nix copy` 入 `/srv/loongarch64nix-cache-unstable`（`loongarch64nix-unstable-cache-1`） |
+| 缓存 | 2,245,163,357 字节（约 2.1 GB） / 735 narinfo（构建前 2,139,618,105 B / 732；+105,545,252 B / +3 narinfo） |
+| VPS | `/srv/http/cache-unstable` 与本地逐字节一致（2,245,163,357 B） |
+| 客户端 | **台式机**从 unstable 源按路径拉取 **telegram-desktop 7.4.7** → COPY_EXIT=0（07:16 补测）；笔记本隔离 store 同命令等价验证 COPY_EXIT=0 |
+
+### 15.18.5 客户端验证（台式机补测成功 + 笔记本备用）
+
+- **台式机（192.168.50.14）**：07:13 恢复（R13 现场回退完成、NixOS 27.05 正常启动），07:16 执行
+  `nix copy --from https://…/cache-unstable --to 'local?root=/tmp/tg747-client-test' --option trusted-public-keys <unstable 公钥> /nix/store/y64ji56v9…-telegram-desktop-7.4.7`
+  → **COPY_EXIT=0**（`CLIENT_OK`），telegram 7.4.7 与 qtwayland/kcoreaddons 等依赖均从 unstable 源拉取并过签名校验。
+- 备用：笔记本隔离 store 用同一命令 → **COPY_EXIT=0**（`FALLBACK_OK`）。
+- 说明：台式机在 02:20–07:13 期间离线（R13 现场回退），期间按卡面前置未提前提交；恢复后按 Thread 约定的一键命令补测通过。
+
+### 15.18.6 更新周期的标准流程（沉淀）
+
+1. **巡检**：`check-updates.timer`（nvchecker，每日 02:30）→ `/srv/loongarch64nix-cache-state/updates.json`；
+2. **判定**：新版本且上游 nixpkgs 未跟上 → 本地 uplift（版本/源码 hash + 外部组件适配）；
+3. **排队（必须部署）**：改仓库 `nixos/unstable-build/queue.jsonl` 里该包的 `expr` → **`nixos-rebuild switch`**
+   （队列由模块 `builtins.readFile` 嵌进 store，**不 switch 则 nightly 仍用旧表达式**，rev bump 后会把 uplift 重建回旧版本）；
+   或 rev bump 后由 nightly 全量跟上（此时 queue 必须已是新表达式）；
+4. **构建**：`run.py --only <pkg> --force`（定向）或 nightly timer（全队列）；`--only/--force` 需随 switch 部署到 store 的 run.py；
+5. **发布**：自动签名 + `publish.sh`（配额闸门）+ VPS 同步；
+6. **验证**：VPS 逐字节 + 客户端按路径拉取命中；
+7. **记录**：本节 + `state.jsonl`（batch 字段）+ `rev.json`/`progress`。
+
+**踩过的坑（#79 白砚验收）**：只改仓库不 switch，store 队列仍是旧表达式；nightly 覆盖 `/srv/unstable-build/queue.jsonl` 后，
+7.4.7 的 uplift 只活在 state 记录里——下一次 rev-check bump 到新 rev 时 `done_ok(telegram-desktop, 新 rev)` 无记录，
+会用旧表达式重建 7.4.4。**改 expr 后必须 switch + 手动同步一次运行时队列**。
+
+### 15.18.7 部署状态（#79 收尾 switch）
+
+- **问题**：本卡 ad-hoc 构建 7.4.7 时只改了仓库，未 `nixos-rebuild switch`——store 里的 queue/run.py 仍是 #78 版本
+  （queue 无 v7.4.7、run.py 无 `--only/--force`），12-04 01:09 nightly 已用旧 store 队列覆盖运行时。
+- **修复（#79 返工）**：从仓库当前状态 `nixos-rebuild switch`；随后 `systemctl cat` 指向新 store 单元、
+  store 队列含 v7.4.7、store run.py 含 `--only/--force`；再手动 `install` store 队列到 `/srv/unstable-build/queue.jsonl`，
+  对运行时 queue 的 telegram expr 求值应为 **7.4.7**。
+- **风险提醒**：未 switch 时下一次 rev bump 会把 telegram 重建回 7.4.4（uplift 被静默撤销）；本节即该风险的处置记录。
+
+### 15.18.8 边界与下一步
+
+- 7.4.7 是我们自己维护的 uplift（nixpkgs 上游尚未更新）；当 nixpkgs/loong-master 跟上后，应把队列 expr
+  退回默认 `pkgs.telegram-desktop` 并删除本节的 override，避免长期维护两份补丁。
+- 本轮只有 telegram 一项有更新；「其余巡检项」的构建发布要等它们真正出新版本。
+- 构建耗时约 8675.2 s（2h24m35s）（含 wallet-engine 重建与全量 unwrapped 编译；3A6000 上 Rust/C++ 混合工程的正常成本）。
+- **台式机离线**：02:20–07:13 因 R13 现场回退离线，恢复后 07:16 补测 COPY_EXIT=0；期间以笔记本隔离 store 的等价命令先行验证源与签名正确性。

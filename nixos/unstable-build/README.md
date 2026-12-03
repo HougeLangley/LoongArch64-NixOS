@@ -96,6 +96,10 @@ location /cache-unstable/ {
   发布纪律四项落地（`run.py` 的 permanent/batch + `publish.sh` 20G 配额闸门 + `rollback.sh` 回退预案 + retention 7 天），
   配额闸门/回退 dry-run（引用保护 1：less 被 bat 引用）/保留均已实测；`--retry-permanent` 单独即可强试（三种组合夹具实测）；
   rclone 客户端命中 COPY_EXIT=0。详见 `docs/15-unstable.md` §15.16。
+- **首个更新周期（#79，2026-12-03/04）**：巡检（nvchecker）唯一新版本 telegram-desktop **v7.4.7** → 本地 uplift 构建
+  （2h24m，需 Rust widget helper 的 cargo vendor + 7.4.7 版 wallet-engine 补丁）→ 签名 → VPS 同步
+  （2,245,163,357 B / 735 narinfo）→ **台式机**按路径拉取 COPY_EXIT=0（07:16 补测；笔记本等价验证亦成功）。
+  管线新增 `run.py --only <pkg>` / `--force` 做定向更新。详见 `docs/15-unstable.md` §15.18。
 
 ## rev 自动跟随（R10，重要）
 
