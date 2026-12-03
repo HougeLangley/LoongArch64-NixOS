@@ -117,7 +117,7 @@ for user <用户名>`），网络随之恢复（NM 接管 `enp2s0`，地址 192.
 | `is-system-running` / 失败单元 | ✅ | `running`；`systemctl --failed` 为空 |
 | 双桌面并存（可回切） | ✅（能力验证） | flake 保留 `loongarch64-heavy`（Caelestia）变体与本地闭包；回退命令 `nixos-rebuild switch --flake /root/nixos-git/nixos#loongarch64-heavy`，在机器断网期间曾作为恢复预案 |
 
-**R13 处置说明**：首次切换（`yzhfr7x0…`）时 NM 与 dhcpcd 抢设备导致断网；本次恢复后 NM 成功接管
+**R13 处置说明**：首次切换（`yzhfr7x0…`）时 NM 没有持久有线 profile（运行时 profile 在 `/var/run`，重启即丢）导致断网；修复后由 `ensureProfiles` 每次启动重建 profile，NM 正常接管
 （`dhcpcd inactive`）。仓库另备 **NM 唯一接管**的加固闭包 `pxqs00bv…`（`networking.useDHCP = lib.mkForce false`），
 已签名入缓存，后续可在低风险窗口切上去进一步消除该隐患。
 
