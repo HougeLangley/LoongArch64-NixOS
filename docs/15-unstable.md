@@ -639,3 +639,70 @@ nix.settings.trusted-public-keys = [
 - 本卡只做 M1：W1/W2、全量分级（§15.3.4 的 nix-eval-jobs 方法）、系统级 substituter 切换均未做；
 - 下一步：把 W1 六包（`python3`/`nodejs`/`go`/`rustc`/`cmake`/`neovim`）加入 `queue.jsonl` 用同一管线构建；
   失败项按 `state.jsonl` 分类统计，为 P3 的批量分级提供数据。
+
+## 15.13 W1 执行记录与 P3 三项收尾（#74，2026-12-03）
+
+**结论**：W1 六包全部构建成功并逐包签名入独立源；P3 三项收尾落地——① **增量化发布**（run.py 每包 ok 即签名、
+publish.sh 只做 rsync 增量 + 状态页）；② **定时器**（`loongarch64nix-unstable-build.timer` 已通过
+`nixos-rebuild switch` 在笔记本生效，下次触发 2026-12-04 01:08:24 CST）；③ **7 天保留清理**
+（`retention.py`，保留被新包引用的旧依赖，删除无引用旧路径，VPS 同步带安全门槛）。
+
+### 15.13.1 W1 六包结果（6/6 `status=ok`，全部 `signed=true`）
+
+| 包 | 构建(s) | 签名(s) | store path |
+|---|---|---|---|
+| python3 | 0.4 | 0.0 | `/nix/store/0mhwkdqxr44288gxphcpyy9hfnxk2vnv-python3-3.14.10` |
+| nodejs | 0.7 | 1.4 | `/nix/store/907dz4bqxwcnszvvk7mnaadl1idvs6i6-nodejs-24.22.3` |
+| go | 0.4 | 4.5 | `/nix/store/ipx77m88cxsr4y035jpmqgshrppabmpv-go-1.27.4` |
+| rustc | 0.7 | 16.2 | `/nix/store/2yiffvv5fvwid5s461lcd5nls4h9lvca-rustc-wrapper-1.99.1`（+ man 输出） |
+| cmake | 0.4 | 1.5 | `/nix/store/4y9f0j4g52knyqjsdi1zybpba2w390sc-cmake-4.5.0` |
+| neovim | 12.3 | 1.2 | `/nix/store/sgdn4s676bsbq405gjjr0s9842ah3ywn-neovim-0.12.6` |
+
+- rev = `0ff1aae797fc469769d26895ac2a393ba5a01e17`（loong-master，显式锁定）；dry-run 预评估：0 个派生需本地构建、
+  17 条路径需下载（12.3 MiB）——六个包在 nix4loong 缓存中已有，构建即缓存命中。
+- 独立缓存从 154 MB / 101 narinfo 增长到 **816 MB / 192 narinfo**（每包构建成功后立刻签名，含完整依赖闭包）。
+
+### 15.13.2 增量化发布（run.py + publish.sh）
+
+- `run.py`：每包 `status=ok` 后立刻 `nix copy --to 'file://<cache>?compression=zstd&compression-level=5&secret-key=<key>'`，
+  state.jsonl 增加 `signed` / `sign_s` / `sign_error` 字段；失败只记录、不否定构建结果；`UNSTABLE_NO_SIGN=1` 可关闭（隔离测试用）。
+- `publish.sh`：不再做 nix copy，只做 **rsync 增量**（`-aW --partial --bwlimit=450`）+ 状态页同步
+  （`/srv/http/status/unstable-build.md` / `unstable-build.json`）。
+- 实测：W1 运行日志逐包 `[ok] <pkg> ... signed=True(x.xs)`；重复运行全部 `[skip]`，不会重复签名。
+
+### 15.13.3 定时器（已生效）
+
+- 新增 `nixos/modules/unstable-build.nix`：`loongarch64nix-unstable-build.service`（串行 构建 → 发布 → 保留清理，
+  `Type=oneshot`、`Nice=10`、`IOSchedulingClass=idle`、`TimeoutStartSec=6h`）+
+  `.timer`（`OnCalendar=*-*-* 01:00:00`、`Persistent=true`、`RandomizedDelaySec=15m`）。
+- 接线：flake 的 `nixosConfigurations.loongarch64-laptop` 加入该模块，`modules/laptop.nix` 中
+  `services.loongarch64nix-unstable.enable = true`；rev/缓存目录/保留天数均为模块选项（默认 7 天）。
+- 验证：`nixos-rebuild build` BUILD_EXIT=0；闭包内单元存在；`nixos-rebuild switch` 成功，新单元启动，
+  `systemctl list-timers` 显示 **next 2026-12-04 01:08:24 CST**；stable 的 publish / check-updates timer 未受影响
+  （次日 00:08 / 02:30 照常）。
+- **服务端到端实测**：`systemctl start loongarch64nix-unstable-build.service` → 14 条 `[skip]` → rsync 192 narinfo
+  （19 s）→ retention（0 条超期、0 删除、保留 192 条）→ `rsync --delete`；服务 26 s 完成，`status=0/SUCCESS`。
+
+### 15.13.4 7 天保留清理（retention.py）
+
+- 规则：state.jsonl 中超过 N 天的 ok 构建输出从独立缓存删除；**只删不被任何保留 narinfo 引用的路径**
+  （被新包引用的旧依赖继续保留，保证依赖完整性）。
+- 实测：生产 cache dry-run → 14 条状态、0 条超期（全部是今天的），保留 192 条 narinfo；
+  /tmp 夹具（旧 a 被新 b 引用、旧 d 无引用）→ dry-run 只列 d，实删后 a/b 保留、仅剩 2 条 narinfo。
+- 安全门槛：`--rsync --delete` 前要求本地 narinfo ≥ 50 条，否则拒绝对 VPS 删除，防止空缓存误删。
+
+### 15.13.5 VPS 同步与客户端验证
+
+- 同步：rsync 增量到 `/srv/http/cache-unstable/`（450 KB/s 限速，全程约 30 分钟）；完成后 VPS 侧
+  **854,077,744 字节 / 192 nar / 192 narinfo**，与本地缓存逐字节一致（`du -sb` 相同、nar 数相同）。
+- 签名：六包 narinfo 在公网均 HTTP 200，且各带 `loongarch64nix-unstable-cache-1` 签名（逐包 curl 验证）。
+- 客户端：台式机从 unstable 独立源拉取 W1 包（隔离 store）：`nix copy --from <cache-unstable> --to
+  'local?root=/tmp/w1-client-test' --option trusted-public-keys <unstable 公钥> …-cmake-4.5.0` →
+  **COPY_EXIT=0（19.7 s）**，cmake 与依赖 curl 均从 unstable 源拉取并过签名校验。
+
+### 15.13.6 边界与下一步
+
+- 本卡只做 P3 第一增量：W2 六包（ffmpeg / mpv / gimp / qemu / firefox / telegram-desktop）与全量分级
+  （§15.3.4 的 nix-eval-jobs 方法）未做；
+- 定时器窗口 01:00 起（随机延迟 ≤15 分钟）、保留 7 天，按 PMO 2026-12-03 决策；
+- 声明式配置已在笔记本 switch 生效；后续每次定时运行会复用同一套 run.py/publish.sh/retention.py。

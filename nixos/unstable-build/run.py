@@ -105,12 +105,17 @@ def first_error(text):
     return ""
 
 
-def build_cmd(pkg, rev, allow_unfree, dry):
+def build_cmd(pkg, rev, allow_unfree, dry, custom_expr=None):
     config = "{ allowUnfree = true; }" if allow_unfree else "{}"
+    if custom_expr:
+        # 队列可给每包自定义表达式（如 mpv 关 youtubeSupport 避开 deno），否则默认 pkgs.<pkg>
+        target = custom_expr
+    else:
+        target = f"pkgs.{pkg}"
     expr = (
         f'let f = builtins.getFlake "{FLAKE.format(rev=rev)}"; '
         f'pkgs = import f.outPath {{ system = "loongarch64-linux"; config = {config}; }}; '
-        f'in pkgs.{pkg}'
+        f"in {target}"
     )
     cmd = [
         "nix", "build", "--impure", "--no-link", "--print-out-paths",
@@ -208,7 +213,7 @@ def main():
         if n >= args.max_attempts:
             print(f"[skip] {pkg} 达到尝试上限 {args.max_attempts}")
             continue
-        cmd = build_cmd(pkg, rev, args.allow_unfree, args.dry_run)
+        cmd = build_cmd(pkg, rev, args.allow_unfree, args.dry_run, item.get("expr"))
         logf = os.path.join(LOGDIR, f"{pkg}-{rev[:8]}.log")
         print(f"[build] {pkg} ...")
         t0 = time.time()

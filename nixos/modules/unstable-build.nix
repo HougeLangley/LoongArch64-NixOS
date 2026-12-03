@@ -70,7 +70,8 @@ in
         Type = "oneshot";
         Nice = 10;
         IOSchedulingClass = "idle";
-        TimeoutStartSec = "6h"; # 01:00 窗口内允许长构建
+        # 构建窗口 01:00–06:00（PMO 决策）：01:00 + ≤15m 随机延迟后起算，5h 上限 ≈ 06:15 前结束
+        TimeoutStartSec = "5h";
       };
       script = ''
         set -euo pipefail

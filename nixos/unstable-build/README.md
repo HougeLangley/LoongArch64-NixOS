@@ -76,7 +76,27 @@ location /cache-unstable/ {
 - **W1（#74，2026-12-03）**：python3 / nodejs / go / rustc / cmake / neovim 六包构建成功并签名入
   独立缓存；publish 改为增量 rsync；retention.py 与定时器模块落地。详见 `docs/15-unstable.md` §15.13。
 
-## 下一步（W2）
+## 队列更新（声明式，重要）
 
-`docs/15-unstable.md` §15.4 的 W2 六包（ffmpeg / mpv / gimp / qemu / firefox / telegram-desktop）
-加入 `queue.jsonl` 复用同一管线；全量分级（28,895 包）另用 nix-eval-jobs 批量实例化（§15.3.4）。
+`queue.jsonl` 由 `nixos/modules/unstable-build.nix` 用 `builtins.readFile` 嵌进 Nix store；服务每次运行会用
+store 里的版本**覆盖**运行时 `/srv/unstable-build/queue.jsonl`。所以「加包 / 改表达式」的正确做法是：
+**改仓库 `nixos/unstable-build/queue.jsonl` → `nixos-rebuild switch`（或等每周 update 定时器）**，
+不要只改运行时文件（会被下次运行覆盖）。
+
+队列项可带可选 `expr` 字段覆盖默认 `pkgs.<pkg>`，例如 mpv 关掉 youtubeSupport 以避开龙芯缺失的 deno：
+
+```json
+{"pkg":"mpv","wave":"W2","order":16,"expr":"(pkgs.mpv.override { youtubeSupport = false; })"}
+```
+
+W0 台账补记签名（白砚观察 2）：
+
+```sh
+python3 backfill_signed.py --dry-run    # 先看会补哪些
+python3 backfill_signed.py              # 核对 narinfo 签名后写回（自动备份 state.jsonl）
+```
+
+## 下一步（W3 / 全量分级）
+
+W2 六包（ffmpeg / mpv / gimp / qemu / firefox / telegram-desktop）已入队；下一步按 docs/15 §15.3.4
+用 nix-eval-jobs 做全量实例化分级（28,895 包）。

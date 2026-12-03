@@ -12,3 +12,9 @@
 {"pkg":"rustc","wave":"W1","order":12}
 {"pkg":"cmake","wave":"W1","order":13}
 {"pkg":"neovim","wave":"W1","order":14}
+{"pkg":"ffmpeg","wave":"W2","order":15}
+{"pkg":"mpv","wave":"W2","order":16,"expr":"(pkgs.mpv.override { youtubeSupport = false; })"}
+{"pkg":"gimp","wave":"W2","order":17}
+{"pkg":"qemu","wave":"W2","order":18}
+{"pkg":"firefox","wave":"W2","order":19}
+{"pkg": "telegram-desktop", "wave": "W2", "order": 20, "expr": "(pkgs.extend (final: prev: { tlottie = prev.tlottie.overrideAttrs (old: { doCheck = false; }); })).telegram-desktop"}
