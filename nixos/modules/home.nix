@@ -158,6 +158,27 @@ in
   };
 
   # GTK 应用读 dconf 而非环境变量；和会话光标一致
+  # GNOME 桌面（#80 Human 需求）：五个扩展 + Flat Remix 主题。
+  # 系统级 gsettings overrides 只是默认值，用户已有 dconf 会覆盖，所以在用户层显式写；
+  # 对 Hyprland/Caelestia 变体无副作用（只是无人读取的 GNOME 偏好）。
+  dconf.enable = true;
+  dconf.settings."org/gnome/shell" = {
+    disable-user-extensions = false;
+    enabled-extensions = [
+      "appindicatorsupport@rgcjonas.gmail.com"
+      "user-theme@gnome-shell-extensions.gcampax.github.com"
+      "dash-to-dock@micxgx.gmail.com"
+      "caffeine@patapon.info"
+      "clipboard-indicator@tudmotu.com"
+    ];
+  };
+  dconf.settings."org/gnome/shell/extensions/user-theme" = { name = "Flat-Remix-Blue-Dark"; };
+  dconf.settings."org/gnome/desktop/interface" = {
+    gtk-theme = lib.mkForce "Flat-Remix-GTK-Blue-Dark";
+    icon-theme = lib.mkForce "Flat-Remix-Blue-Dark";
+  };
+  dconf.settings."org/gnome/desktop/wm/preferences" = { theme = "Flat-Remix-Blue-Dark"; };
+
   dconf.settings = {
     "org/gnome/desktop/interface" = {
       cursor-theme = "Bibata-Modern-Ice";
