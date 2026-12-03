@@ -115,6 +115,18 @@ hyprctl keyword monitor ",preferred,auto,1"              # 恢复为自动
   `hyprctl reload`（HM 托管的 `~/.config/caelestia/hypr-user.lua` 是只读链接，改配方 → `nixos-rebuild test/switch` → reload）。
 - 新配置用 `Hyprland --verify-config -c …/hyprland.lua` 离线校验：`config ok`（exit 0）。
 
+#### 换卡后实测（RX580 / HDMI，2026-12-03，#67 收尾，R9）
+
+- **硬件变化**：GPU 换成 Radeon RX 580 2048SP（Polaris 20）；显示器改接 **HDMI-A-1**（旧卡时期是 DP）。amdgpu 3.64 / DCE 11.2 初始化正常，Hyprland 用 radeonsi（非 llvmpipe）。
+- **症状**：登录后**全黑屏**；但合成器、图层（caelestia-background/drawers）、quickshell 进程都正常，`grim` 截图却挂起——说明问题在显示链路而非渲染/配置。
+- **根因**：配方 `mode = "2560x1440@120"`（#41 时代 DP 下的高刷值）。换到 HDMI 后该模式超出链路能力 → 物理黑屏（`hyprctl monitors` 显示 119.998Hz 但屏无信号）。
+- **当时处置**：改成 `mode = "2560x1440@59.95"` → 重启后 `hyprctl monitors` = 59.951Hz、`grim` 截图正常（caelestia 壁纸+dock+通知）；同时为台式机加了 greetd 自动登录（`modules/desktop/autologin.nix`，只在 `nixosConfigurations.loongarch64` 启用）。
+- **2026-12-03 晚（Human 决定自测高刷）**：配方改回 `@120`（commit `b053d16`），`nixos-rebuild switch` 已生效（home-manager 激活的 `~/.config/caelestia/hypr-user.lua` 指向 store 里含 `@120` 的版本）；**重启或注销重登后生效**。
+- **回退（一条命令）**：把 `nixos/dots/hypr-user.lua` 的 `@120` 改回 `@59.95`，执行
+  `nixos-rebuild switch --flake /root/nixos#loongarch64`，然后重启/重登；桌面上的 59.95 备份文件是 `/root/hypr-user.59.95.bak`。
+  也可 `git revert b053d16` 后 rebuild。
+- **判断标准**：若重启后黑屏 = HDMI 链路吃不住 120Hz（这台的实测结论），保持 59.95 或改用 DP；若正常显示，`hyprctl monitors` 应为 119.998Hz、`grim` 能出图。
+
 ## 1. 配方结构
 
 在基础系统（`02-build.md` 的 8 个文件）之上，`nixos/` 扩展为：
