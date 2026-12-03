@@ -75,6 +75,12 @@ location /cache-unstable/ {
   台式机客户端 COPY_EXIT=0。详见 `docs/15-unstable.md` §15.12。
 - **W1（#74，2026-12-03）**：python3 / nodejs / go / rustc / cmake / neovim 六包构建成功并签名入
   独立缓存；publish 改为增量 rsync；retention.py 与定时器模块落地。详见 `docs/15-unstable.md` §15.13。
+- **W2（#75，2026-12-03）**：ffmpeg / mpv（关 youtubeSupport）/ gimp（27 派生真编）/ qemu / firefox /
+  telegram-desktop 六包构建成功并签名；telegram 首跑因 tlottie 时序敏感测试失败，用队列 `expr`
+  局部关 `doCheck` 后重试通过（整包约 2h38m）；独立缓存 1.93GB / 628 narinfo，VPS 同步完成；
+  firefox 客户端命中 COPY_EXIT=0。**注意：telegram/mpv 缓存里是 override 变体，stock 客户端会 cache miss——**
+  命中所需的同款 override（tlottie 关 doCheck / mpv 关 youtubeSupport）见 `docs/15-unstable.md` §15.14.1
+  末段「对客户端的含义」。
 
 ## 队列更新（声明式，重要）
 

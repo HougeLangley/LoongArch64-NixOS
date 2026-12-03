@@ -706,3 +706,83 @@ publish.sh 只做 rsync 增量 + 状态页）；② **定时器**（`loongarch64
   （§15.3.4 的 nix-eval-jobs 方法）未做；
 - 定时器窗口 01:00 起（随机延迟 ≤15 分钟）、保留 7 天，按 PMO 2026-12-03 决策；
 - 声明式配置已在笔记本 switch 生效；后续每次定时运行会复用同一套 run.py/publish.sh/retention.py。
+
+## 15.14 W2 执行记录与白砚三项观察处理（#75，2026-12-03）
+
+**结论**：W2 六包全部构建成功并逐包签名入独立源（ffmpeg/mpv/gimp/qemu/firefox/telegram-desktop，
+其中 gimp 真编 27 个派生、telegram 先遇 tlottie 测试失败后以「仅该包禁测试」的表达式修复并通过）；
+白砚 #74 的三项非阻塞观察全部处理并实测。
+
+### 15.14.1 W2 六包结果
+
+| 包 | 构建(s) | 签名(s) | store path / 说明 |
+|---|---|---|---|
+| ffmpeg | 5.3 | 4.2 | `/nix/store/w8xzij8fnqj1jp8maagicjnww2k2v16b-ffmpeg-9.0.2-bin` |
+| mpv | 2.0 | 0.5 | `/nix/store/srjg1lqx49pmzrbax5sy9shdgi267q5z-mpv-with-scripts-0.42.0`（**override 变体**：队列 `expr` 关 `youtubeSupport`，绕开龙芯缺失的 deno；stock `pkgs.mpv` 在龙芯不可求值） |
+| gimp | 875.0 | 3.6 | `/nix/store/kbri7f1fnb2pchmkiz37wi6dgxfppgl7-gimp-3.2.8-man`（含主输出；27 个派生真编，负载 9.4/8 线程） |
+| qemu | 29.5 | 12.7 | `/nix/store/gav5xdd7f6719hk5bp05dpdbaiyb716h-qemu-11.1.2` |
+| firefox | 15.9 | 5.9 | `/nix/store/nfygn8qam3kh7rb8sx265di81s38q6yk-firefox-161.0` |
+| telegram-desktop | 9514.9（2h38m35s） | 8.7 | `/nix/store/6iq1y8knjjix75662bq525swnhazndhf-telegram-desktop-7.4.4`（**override 路径**：stock 路径为 `/nix/store/9pf36s7lsjgvrw5sq6jx65808xj6wcgw-telegram-desktop-7.4.4`；见下方测试问题与修复） |
+
+**telegram-desktop 的第一次失败与修复**：第一次构建（647.2 s）在依赖 `tlottie-1.0.6` 的测试阶段失败——
+5 个 `dos::*` 用例报 `rendering did not finish within the frame budget`（时序敏感测试在龙芯上超帧预算），
+属**测试环境问题而非代码不兼容**。修复方式：不改 nixpkgs 全局，只在本包的队列表达式里用
+`pkgs.extend` 把 `tlottie` 的 `doCheck` 关掉：
+
+```json
+{"pkg":"telegram-desktop","wave":"W2","order":20,
+ "expr":"(pkgs.extend (final: prev: { tlottie = prev.tlottie.overrideAttrs (old: { doCheck = false; }); })).telegram-desktop"}
+```
+
+改后 `nix build --dry-run` 由 8 个派生降到 4 个（tlottie 复用已构建版本），重试通过。
+
+**对客户端的含义（重要）**：telegram-desktop 与 mpv 缓存里存的是**带 override 的变体**，不是 stock 路径——
+- `doCheck` 会进派生环境：`tlottie.overrideAttrs (_: { doCheck = false; })` 改变 tlottie 的 drv 哈希
+  （`w7p4ip31…-tlottie-1.0.6.drv` vs stock `n9g898kn…`），进而 telegram-desktop 整条路径都变
+  （`6iq1y8kn…` vs stock `9pf36s7l…`）。**stock 客户端在同样 rev 下 `nix build nixpkgs#telegram-desktop`
+  会 cache miss，仍需自己编 2h38m。**
+- mpv 同理：stock `pkgs.mpv` 在龙芯上因 deno 依赖直接求值失败，缓存里的是 `youtubeSupport = false` 的移植变体。
+
+要命中缓存，客户端必须在 nixpkgs 侧应用同样的 override（示例，按自己配置选 `nixpkgs.overlays` 或
+`nixpkgs.config.packageOverrides` 之一）：
+
+```nix
+nixpkgs.overlays = [
+  # telegram-desktop 需要：关掉 tlottie 的时序敏感测试（改变其 drv 后 telegram 路径才对上）
+  (final: prev: { tlottie = prev.tlottie.overrideAttrs (_: { doCheck = false; }); })
+  # mpv 需要：关 youtubeSupport（stock 在龙芯不可求值）
+  # (final: prev: { mpv = prev.mpv.override { youtubeSupport = false; }; })
+];
+```
+
+这是「缓存里存的是这个变体」而非「上游包已修好」；tlottie 的测试问题只在本管线里规避，未改 nixpkgs 全局。
+
+### 15.14.2 队列的 `expr` 扩展（管线能力）
+
+`queue.jsonl` 每项新增可选 `expr` 字段，覆盖默认 `pkgs.<pkg>`。用于两类场景：① 需要 override 的包
+（mpv 关 youtubeSupport）；② 需要局部修正依赖的包（telegram 关 tlottie 测试）。表达式在
+`run.py` 的 `let pkgs = import …; in <expr>` 上下文里求值，可引用 `pkgs` 与 `pkgs.extend`。
+
+### 15.14.3 白砚 #74 三项观察的处理
+
+1. **TimeoutStartSec 与窗口口径**：模块 `TimeoutStartSec` 从 6h 改为 **5h**（01:00 + ≤15m 随机延迟后起算，
+   上限 ≈06:15，落在 01:00–06:00 窗口内）；已 `nixos-rebuild switch`（新系统 `33dqv6zh…`），
+   `list-timers` next 2026-12-04 **01:0x**（随机延迟每次加载重掷；实测两次分别观测到 01:00:37 与 01:02:04，均在 01:00–01:15 内）。
+2. **W0 signed 字段补记**：新增 `nixos/unstable-build/backfill_signed.py`——核对缓存 narinfo 的
+   `Sig: loongarch64nix-unstable-cache-1` 后写回 `signed=true / sign_s=0.0 / sign_backfill`；先备份再原地更新。
+   实测 8 条 W0 记录补记成功；补记后台账为 **21 条记录 / 20 条 ok / 20 条 ok 全部 signed**（含这 8 条补记；备份 `state.jsonl.bak-20261203-102452`）。
+3. **声明式队列说明**：`README.md` 新增「队列更新（声明式）」——queue 由模块 `readFile` 嵌进 store、服务每次
+   用 store 版本覆盖运行时文件，所以加包/改表达式 = 改仓库 + rebuild（或等每周 update），不要只改运行时文件。
+
+### 15.14.4 发布与客户端验证
+
+- 独立缓存：W1 结束 816 MB/192 narinfo → W2 结束 1,928,751,434 字节（约 1.8 GB）/628。
+- VPS 同步：628 narinfo / 约 1.93 GB；W1→W2 之间分三次增量发布（pub2/pub3/pub4），每次 rsync 只传增量，限速 450KB/s；六包 narinfo 公网 200 且带 unstable 签名。
+- 客户端命中：台式机隔离 store 拉取 firefox-161.0 → COPY_EXIT=0（311 条路径，含 firefox-unwrapped 与 pipewire 等完整依赖闭包）。
+- 补充（白砚验收时补做）：telegram-desktop 按路径命中 `6iq1y8kn…` → COPY_EXIT=0（331 条路径、183 s），证明 2h38m 的产物在 unstable 源上完整可校验（**前提是客户端应用了上面的 override**）。
+
+### 15.14.5 边界与下一步
+
+- 本卡只做 P3 第二增量：W3（全量分级，§15.3.4 的 nix-eval-jobs 方法）未做；
+- tlottie 的测试问题只在本包表达式里规避，未改 nixpkgs 全局；若上游修复（或龙芯性能变化）可去掉 `doCheck=false`；
+- 定时器/保留/增量化沿用 #74 已生效的同一服务。
