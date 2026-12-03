@@ -41,7 +41,7 @@ nix build --impure .#nixosConfigurations.loongarch64-gnome.config.system.build.t
   （见 17.5 的事故说明：必须让 NM 唯一接管网络）
 - 少量常用组件：gnome-tweaks、appindicator 扩展、file-roller、evince、eog、计算器、系统监视器
 
-fl`nixos/flake.nix` 新增两个变体：
+`nixos/flake.nix` 新增两个变体：
 
 | 变体 | 内容 |
 |---|---|
