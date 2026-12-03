@@ -14,6 +14,9 @@
 | `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」 |
 | `classify_eval.py` | 全量评估分类（#76）：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |
 | `rollback.sh` | 回退预案（#77）：`--batch <name> [--dry-run] [--yes] [--sync]`，按 batch 撤销发布；引用保护（References 归一为裸哈希）+ VPS 删除安全门槛。注意：回退后 `run.py` 仍视为已完成（看 store 路径），需 `--retry`（或 `--retry-permanent`）重新构建签名 |
+| `rev-check.sh` | rev 自动跟随（#78）：查 GitHub loong-master head → 校验 40 hex → 原子写 `/etc/nix/loongarch64nix-unstable-rev`（0600）+ `rev.json`；失败保持旧值 |
+| `rev-resolve.sh` | 打印生效 rev（合法文件值，否则钉死 `0ff1aae…` 回退） |
+| `test-rev.sh` | rev 单测（7 情形 / 10 断言，纯本地夹具） |
 | `README.md` | 本文件 |
 
 运行时目录在笔记本 `/srv/unstable-build/`（脚本从仓库同步过去执行），台账与日志也在那里：
@@ -93,6 +96,15 @@ location /cache-unstable/ {
   发布纪律四项落地（`run.py` 的 permanent/batch + `publish.sh` 20G 配额闸门 + `rollback.sh` 回退预案 + retention 7 天），
   配额闸门/回退 dry-run（引用保护 1：less 被 bat 引用）/保留均已实测；`--retry-permanent` 单独即可强试（三种组合夹具实测）；
   rclone 客户端命中 COPY_EXIT=0。详见 `docs/15-unstable.md` §15.16。
+
+## rev 自动跟随（R10，重要）
+
+构建服务不再硬编码 `--rev`：它调用 `rev-resolve.sh` 读 `/etc/nix/loongarch64nix-unstable-rev`
+（合法 40 位 hex 才用，缺失/非法回退钉死 `0ff1aae…`），并用 `nix flake metadata` 校验 rev 存在。
+`loongarch64nix-unstable-rev-check.timer`（默认每日 00:30）会查 loong-master head 并更新该文件；
+`/srv/unstable-build/rev.json` 记录**最新一次** bump/same/warn（历史在 journal；如需长期历史可改为追加写）。
+GitHub API 用匿名调用（60 次/小时）每天 1 次足够，**不需要 token**。想临时钉住某 rev：直接改该文件
+（rev-check 次日会再按 head 更新，属设计行为）。测试：`./test-rev.sh`（7 情形/10 断言）。
 
 ## 队列更新（声明式，重要）
 

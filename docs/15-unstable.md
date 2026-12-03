@@ -1011,3 +1011,68 @@ Go/Rust 中等 **120–380 s**（sd 123.1、restic 143.0、rclone 181.5、hyperf
 - 50 包是小中型 curated 样本，不代表 A 类全量可构建率（§15.15.3 的 C 类比例仍未测）；
 - 下一步（P5）：① 按 §15.16.3 的纪律把批次扩大（100–200 包/批，分多个 batch 记录）；② C 类普查（eval-OK 的桌面/大包）；
   ③ 逐步把高频包从「按需」转为「常驻发布」。
+
+## 15.17 P4 收尾项 R10：unstable 管线 rev 自动跟随（#78，2026-12-03）
+
+**结论**：按观澜方案 A 落地 rev 自动跟随——rev 从 `/etc/nix/loongarch64nix-unstable-rev` 读取，文件缺失/非法时
+回退钉死值 `0ff1aae…`（保留可复现性）；新增 `rev-check` 服务每日 00:30 查 loong-master head，合法 40 位 sha 才
+**原子写入 0600** 并记 `rev.json`，相同不动、API 失败保持旧值绝不写空；构建前用 `nix flake metadata` 校验 rev 存在，
+失败则跳过并告警。单测 8 项与端到端 5 个场景全部通过，已 `nixos-rebuild switch` 部署（rev-check next 00:30、
+build next 01:03）。
+
+### 15.17.1 设计（观澜方案 A）
+
+- **可配置 + 可复现**：构建服务不再硬编码 `--rev`，而是调用 `rev-resolve.sh`：
+  文件内容合法（40 位小写 hex）→ 用它；否则回退模块选项 `services.loongarch64nix-unstable.rev`（默认钉死 `0ff1aae…`）。
+- **自动跟随**：新增 `rev-check` oneshot + timer（默认 `*-*-* 00:30:00`，构建 01:00 之前），查
+  `https://api.github.com/repos/loongson-community/nixpkgs/commits/loong-master` 的 `sha`。
+- **状态可追溯**：`/srv/unstable-build/rev.json` 记录 `{"result":"bump|same|warn","old","new","ts"}`。
+
+### 15.17.2 实现（仓库文件）
+
+| 文件 | 职责 |
+|---|---|
+| `nixos/unstable-build/rev-check.sh` | 拉 head → 校验 40 hex → 与文件比对 → 原子写入 0600 + rev.json；API 失败/非法 sha 保持旧值 + 告警 |
+| `nixos/unstable-build/rev-resolve.sh` | 打印生效 rev：合法文件值，否则钉死回退（非法时 stderr 告警） |
+| `nixos/unstable-build/test-rev.sh` | 纯本地夹具单测（7 情形 / 10 断言） |
+| `nixos/modules/unstable-build.nix` | `revFile`/`revFollow`/`revCheckCalendar` 选项；构建服务「解析 → 校验 40 hex → `nix flake metadata` → `run.py --rev`」；`rev-check` service+timer |
+
+### 15.17.3 防呆与失败语义
+
+| 情况 | 行为 | 证据 |
+|---|---|---|
+| rev 文件不存在 | 回退钉死 `0ff1aae…`，正常构建 | 单测「无文件回退钉死值」 |
+| rev 文件合法 | 原样使用 | 单测「合法文件值传入」 |
+| rev 文件非法（非 40 hex） | 回退钉死 + WARN，正常构建 | 单测 + e2e 日志 `WARN rev 文件非法 'not-a-valid-sha'` |
+| GitHub API 不可达/限流 | 保持旧值 + WARN + `rev.json` warn，不写空 | 单测「API 失败保持旧值」 |
+| API 返回非法 sha | 拒绝覆盖，保持旧值 + WARN | 单测「API 非法 sha 拒绝」 |
+| 合法但**不存在**的 rev | `nix flake metadata` 失败 → WARN 并跳过本轮构建 | e2e 日志 `WARN：rev deadbeef… 无法通过 nix flake metadata 校验（不存在/网络问题），跳过本轮构建` |
+| 正常 head 变化 | 原子写入 0600 + `rev.json` bump | e2e：旧 rev `6aa9dfb5…` → `rev bump：6aa9dfb5… -> 0ff1aae…` |
+
+### 15.17.4 单测与端到端
+
+- 单测：`nixos/unstable-build/test-rev.sh` → **10 项断言全过**（本机与笔记本各跑一次）：
+  无文件回退、合法值、非法值回退+告警、API 失败保持、API 非法 sha 拒绝、正常 bump、写入权限 0600、相同 rev 不覆盖文件且记 same。
+- 端到端（笔记本，已部署 systemd 单元）：
+  1. 文件设旧 rev `6aa9dfb5…` → `systemctl start rev-check` → 日志 `rev bump`、文件变 `0ff1aae…`、权限 600、`rev.json` 记 bump；
+  2. 再跑一次 → `rev 未变：0ff1aae…`；
+  3. 构建服务 → 日志 `使用 rev：0ff1aae…（rev 文件：/etc/nix/loongarch64nix-unstable-rev，钉死回退：…）`，70 包全部 `[skip]`，服务成功；
+  4. 文件写非法值 → 构建服务 `WARN rev 文件非法 … 回退钉死值`，仍正常完成；
+  5. 文件写合法但不存在 `deadbeef…` → 构建服务 `WARN：rev … 无法通过 nix flake metadata 校验，跳过本轮构建`（0 个包）。
+- 当前 head 正好等于钉死 rev（`0ff1aae…`），所以这次 bump 是真实 API 结果，不是夹具。
+
+### 15.17.5 限制与运维
+
+- **只认完整 sha**：上游若 rebase/强推导致「同 sha 不同内容」，本机制无法检测（GitHub API 也给不出内容校验）；
+  缓解是记录首次见到时间（`rev.json` ts），需要时人工比对 narHash。
+- **bump 首夜成本**：新 rev 第一次构建会重跑整个队列（当前 70 包，含 Rust 大件约 2–3 小时），仍在 01:00 起 5h 窗口内；
+  若想暂缓，把 rev 文件写回期望值即可（rev-check 次日会再按 head 更新，属设计行为）。
+- **网络**：依赖 GitHub API 匿名调用（60 次/小时，每天 1 次足够，不需要 token）；失败保持旧值，不阻塞构建（不会写空）。
+- **rev.json 语义**：只保留最新一次结果（bump/same/warn），历史在 journal；需要长期历史可改为追加写。
+- **运维命令**：`systemctl start loongarch64nix-unstable-rev-check`（立即检查）；`cat /etc/nix/loongarch64nix-unstable-rev`；
+  `cat /srv/unstable-build/rev.json`；`systemctl list-timers | grep unstable`（rev-check 00:30 / build 01:00）。
+
+### 15.17.6 部署状态
+
+- `switch` 后 `list-timers`：rev-check next **2026-12-04 00:30:21**、build next **2026-12-04 01:03:53**；
+- rev 文件当前 `0ff1aae797fc469769d26895ac2a393ba5a01e17`（0600）；`rev.json` 最后一条为 bump 记录。

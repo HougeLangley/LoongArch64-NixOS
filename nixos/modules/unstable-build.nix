@@ -24,6 +24,19 @@ let
     set -euo pipefail
     ${builtins.readFile ../unstable-build/publish.sh}
   '';
+  revResolve = pkgs.writeShellScript "loongarch64nix-unstable-rev-resolve" ''
+    export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
+    export UNSTABLE_REV_FILE=${cfg.revFile}
+    export UNSTABLE_PINNED=${cfg.rev}
+    ${builtins.readFile ../unstable-build/rev-resolve.sh}
+  '';
+  revCheck = pkgs.writeShellScript "loongarch64nix-unstable-rev-check" ''
+    export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
+    export UNSTABLE_REV_FILE=${cfg.revFile}
+    export UNSTABLE_BASE=${cfg.base}
+    set -uo pipefail
+    ${builtins.readFile ../unstable-build/rev-check.sh}
+  '';
 in
 {
   options.services.loongarch64nix-unstable = {
@@ -31,7 +44,22 @@ in
     rev = lib.mkOption {
       type = lib.types.str;
       default = "0ff1aae797fc469769d26895ac2a393ba5a01e17";
-      description = "loong-master 的显式 rev（不跟分支；升 rev 是仓库维护动作）";
+      description = "钉死的 loong-master rev：rev 文件缺失/非法时的回退值（保证可复现）";
+    };
+    revFile = lib.mkOption {
+      type = lib.types.str;
+      default = "/etc/nix/loongarch64nix-unstable-rev";
+      description = "由 rev-check 服务维护的当前 rev 文件（0600；内容为 40 位 hex）";
+    };
+    revFollow = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "是否启用每日 rev-check 服务（查 loong-master head 并更新 rev 文件）";
+    };
+    revCheckCalendar = lib.mkOption {
+      type = lib.types.str;
+      default = "*-*-* 00:30:00";
+      description = "rev-check 定时器时间（应在 01:00 构建之前）";
     };
     base = lib.mkOption {
       type = lib.types.str;
@@ -77,10 +105,20 @@ in
         set -euo pipefail
         install -d -m755 ${cfg.base} ${cfg.base}/logs ${cfg.cacheDir}
         install -m644 ${queue} ${cfg.base}/queue.jsonl
+        REV="$(${revResolve})"
+        if ! printf '%s' "$REV" | grep -qE '^[0-9a-f]{40}$'; then
+          echo "WARN：解析出的 rev 非法（'$REV'），跳过本轮构建" >&2
+          exit 0
+        fi
+        if ! nix flake metadata "github:loongson-community/nixpkgs/$REV" --json >/dev/null 2>&1; then
+          echo "WARN：rev $REV 无法通过 nix flake metadata 校验（不存在/网络问题），跳过本轮构建" >&2
+          exit 0
+        fi
+        echo "使用 rev：$REV（rev 文件：${cfg.revFile}，钉死回退：${cfg.rev}）"
         UNSTABLE_BASE=${cfg.base} \
         UNSTABLE_CACHE=${cfg.cacheDir} \
         UNSTABLE_KEY=${cfg.keyFile} \
-          python3 ${runPy} --rev ${cfg.rev}
+          python3 ${runPy} --rev "$REV"
         ${publish}
         python3 ${retentionPy} \
           --state ${cfg.base}/state.jsonl \
@@ -97,6 +135,32 @@ in
         OnCalendar = "*-*-* 01:00:00";
         Persistent = true;
         RandomizedDelaySec = "15m";
+      };
+    };
+
+    systemd.services.loongarch64nix-unstable-rev-check = lib.mkIf cfg.revFollow {
+      description = "查 loong-master head 并更新 unstable rev 文件（失败保持旧值）";
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      path = tools;
+      serviceConfig = {
+        Type = "oneshot";
+        Nice = 10;
+      };
+      script = ''
+        set -euo pipefail
+        install -d -m755 ${cfg.base}
+        ${revCheck}
+      '';
+    };
+
+    systemd.timers.loongarch64nix-unstable-rev-check = lib.mkIf cfg.revFollow {
+      description = "每日 00:30 更新 unstable rev（01:00 构建前）";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "${cfg.revCheckCalendar}";
+        Persistent = true;
+        RandomizedDelaySec = "5m";
       };
     };
   };
