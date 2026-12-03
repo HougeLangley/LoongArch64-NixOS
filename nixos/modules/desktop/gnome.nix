@@ -64,13 +64,13 @@
     disable-user-extensions=false
     enabled-extensions=['appindicatorsupport@rgcjonas.gmail.com','user-theme@gnome-shell-extensions.gcampax.github.com','dash-to-dock@micxgx.gmail.com','caffeine@patapon.info','clipboard-indicator@tudmotu.com']
     [org/gnome/shell/extensions/user-theme]
-    name='Flat-Remix-Blue-Dark'
+    name='Flat-Remix-Dark'
     [org/gnome/desktop/interface]
     gtk-theme='Flat-Remix-GTK-Blue-Dark'
     icon-theme='Flat-Remix-Blue-Dark'
     color-scheme='prefer-dark'
     [org/gnome/desktop/wm/preferences]
-    theme='Flat-Remix-Blue-Dark'
+    theme='Flat-Remix-Dark'
   '';
 
   # GDM 登录界面（greeter）的 GTK/图标主题：用 dconf 的 gdm 配置档设置（nixpkgs 没有 GDM shell 主题选项，

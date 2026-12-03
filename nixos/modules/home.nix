@@ -172,12 +172,12 @@ in
       "clipboard-indicator@tudmotu.com"
     ];
   };
-  dconf.settings."org/gnome/shell/extensions/user-theme" = { name = "Flat-Remix-Blue-Dark"; };
+  dconf.settings."org/gnome/shell/extensions/user-theme" = { name = "Flat-Remix-Dark"; };
   dconf.settings."org/gnome/desktop/interface" = {
     gtk-theme = lib.mkForce "Flat-Remix-GTK-Blue-Dark";
     icon-theme = lib.mkForce "Flat-Remix-Blue-Dark";
   };
-  dconf.settings."org/gnome/desktop/wm/preferences" = { theme = "Flat-Remix-Blue-Dark"; };
+  dconf.settings."org/gnome/desktop/wm/preferences" = { theme = "Flat-Remix-Dark"; };
 
   dconf.settings = {
     "org/gnome/desktop/interface" = {
