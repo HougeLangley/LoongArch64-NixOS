@@ -37,14 +37,48 @@
   # 桌面会话：完整 GNOME（gnome-shell + mutter + 核心应用）
   services.desktopManager.gnome.enable = true;
 
-  # 常用组件（GNOME 默认之外、日常需要的少量补充；国产软件由 heavy-apps 变体叠加保留）
+  # 常用组件 + GNOME 扩展（Human 2026-12-04 需求：托盘/主题/停靠栏/防休眠/剪贴板）
   environment.systemPackages = with pkgs; [
     gnome-tweaks
-    gnomeExtensions.appindicator
     file-roller
     evince
     eog
     gnome-calculator
     gnome-system-monitor
+    # 五个扩展（声明式随系统安装；启用由下方 gsettings overrides 完成）
+    gnomeExtensions.appindicator        # 托盘图标（QQ/微信需要）
+    gnomeExtensions.user-themes         # 允许使用第三方 shell 主题
+    gnomeExtensions.dash-to-dock        # 可配置停靠栏
+    gnomeExtensions.caffeine            # 防休眠
+    gnomeExtensions.clipboard-indicator # 剪贴板历史
+    # Flat Remix 主题（Human 指定：全套 GNOME 主题 + 图标）
+    flat-remix-gnome
+    flat-remix-icon-theme
+    flat-remix-gtk
   ];
+
+  # 系统级 GSettings 默认值（dconf override）：启用扩展 + Flat Remix 主题。
+  # 用户在 GNOME 设置里改过的项会覆盖这里的默认值。
+  services.desktopManager.gnome.extraGSettingsOverrides = ''
+    [org/gnome/shell]
+    disable-user-extensions=false
+    enabled-extensions=['appindicatorsupport@rgcjonas.gmail.com','user-theme@gnome-shell-extensions.gcampax.github.com','dash-to-dock@micxgx.gmail.com','caffeine@patapon.info','clipboard-indicator@tudmotu.com']
+    [org/gnome/shell/extensions/user-theme]
+    name='Flat-Remix-Blue-Dark'
+    [org/gnome/desktop/interface]
+    gtk-theme='Flat-Remix-GTK-Blue-Dark'
+    icon-theme='Flat-Remix-Blue-Dark'
+    color-scheme='prefer-dark'
+    [org/gnome/desktop/wm/preferences]
+    theme='Flat-Remix-Blue-Dark'
+  '';
+
+  # GDM 登录界面（greeter）的 GTK/图标主题：用 dconf 的 gdm 配置档设置（nixpkgs 没有 GDM shell 主题选项，
+  # 登录界面的 gnome-shell 背景/主题替换不具备声明式入口，见 docs/17 §17.10 已知限制）。
+  programs.dconf.profiles.gdm.databases = [{
+    settings."org/gnome/desktop/interface" = {
+      gtk-theme = "Flat-Remix-GTK-Blue-Dark";
+      icon-theme = "Flat-Remix-Blue-Dark";
+    };
+  }];
 }
