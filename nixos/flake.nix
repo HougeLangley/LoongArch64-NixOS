@@ -204,7 +204,7 @@
           ] ++ extraModules;
         };
 
-      nixosSystem = mkSystem [ ];
+      nixosSystem = mkSystem [ ./modules/desktop/autologin.nix ];  # 台式机自动登录（#67 换卡后启用）
     in
     {
       # 整机配置（默认，不含重型应用）
