@@ -14,6 +14,25 @@
   # 这里让 NM 唯一接管，显式关掉 dhcpcd，并在 NM 里为有线口开 autoconnect（默认行为）。
   networking.networkmanager.enable = true;
   networking.useDHCP = lib.mkForce false; # 交给 NM 做 DHCP，避免 dhcpcd 并发管理
+  # 声明式有线连接（白砚 #80 验收退回：NM 运行时自建的 profile 只存在 /var/run，重启即丢）。
+  # ensureProfiles 会写到 /etc/NetworkManager/system-connections/，重启后自动激活。
+  networking.networkmanager.ensureProfiles.profiles."wired-enp2s0" = {
+    connection = {
+      id = "wired-enp2s0";
+      type = "ethernet";
+      "interface-name" = "enp2s0";
+      autoconnect = true;
+    };
+    ipv4.method = "auto";
+    ipv6.method = "auto";
+  };
+
+  # 恢复「开机即桌面」（原 Caelestia 变体有 autologin；GDM 同样支持）。
+  # user 用占位 "user"，部署时由 scripts/apply-local-identity.sh 替换为真实用户名。
+  services.displayManager.autoLogin = {
+    enable = true;
+    user = "user";
+  };
 
   # 桌面会话：完整 GNOME（gnome-shell + mutter + 核心应用）
   services.desktopManager.gnome.enable = true;

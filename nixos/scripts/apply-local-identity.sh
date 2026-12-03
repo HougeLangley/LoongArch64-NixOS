@@ -17,7 +17,7 @@ IDENT="${2:?缺少 identity.json}"
 command -v python3 >/dev/null || { echo "需要 python3（NixOS 最小系统可先 nix shell nixpkgs#python3 -c bash scripts/apply-local-identity.sh ...）" >&2; exit 1; }
 # 除 users.nix 外还有三处硬编码身份：configuration.nix 的 home-manager 用户、home.nix 的 username/homeDirectory
 # （#44 青岚实测发现：只改 users.nix 会让 check 通过但 home-manager 挂在 user 上，桌面配置丢失）
-python3 - "$DEST/modules/users.nix" "$DEST/configuration.nix" "$DEST/modules/home.nix" "$IDENT" <<'PY'
+python3 - "$DEST/modules/users.nix" "$DEST/configuration.nix" "$DEST/modules/home.nix" "$IDENT" "$DEST/modules/desktop/gnome.nix" <<'PY'
 import json, pathlib, re, sys
 users = pathlib.Path(sys.argv[1]); ident = json.loads(pathlib.Path(sys.argv[4]).read_text(encoding="utf-8"))
 s = users.read_text(encoding="utf-8")
@@ -49,5 +49,16 @@ fix(sys.argv[3], [
     (r'^(\s*home\.username\s*=\s*)"[^"]*";', lambda m: f'{m.group(1)}"{name}";'),
     (r'^(\s*home\.homeDirectory\s*=\s*)"[^"]*";', lambda m: f'{m.group(1)}"/home/{name}";'),
 ])
+
+# GNOME 变体的自动登录用户名（可选：模块不存在时跳过；存在但没写 autoLogin 也跳过）
+gnome = pathlib.Path(sys.argv[5])
+if gnome.exists():
+    t = gnome.read_text(encoding="utf-8")
+    t2, n = re.subn(r'^(\s*user\s*=\s*)"[^"]*";', lambda m: f'{m.group(1)}"{name}";', t, count=1, flags=re.M)
+    if n:
+        gnome.write_text(t2, encoding="utf-8")
+        print(f"已套用本地身份到 gnome.nix autoLogin.user={name}")
+    else:
+        print("gnome.nix 未包含 autoLogin.user（跳过）")
 print(f"已套用本地身份: userName={name}, authorizedKeys={len(keys)} 条, passwordHash={'已替换' if h else '沿用'}; 同步修正 configuration.nix(home-manager.users) 与 home.nix(username/homeDirectory)")
 PY
