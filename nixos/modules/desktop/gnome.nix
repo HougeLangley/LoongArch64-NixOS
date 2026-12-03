@@ -9,6 +9,12 @@
   services.displayManager.gdm.enable = lib.mkForce true;
   services.greetd.enable = lib.mkForce false;
 
+  # 网络（R13 修复）：GNOME 依赖 NetworkManager。原配置用 dhcpcd 管有线口，切 GNOME 后
+  # 两个守护进程抢设备、NM 没接管 → 台式机切完即断网失联（2026-12-03 实测事故）。
+  # 这里让 NM 唯一接管，显式关掉 dhcpcd，并在 NM 里为有线口开 autoconnect（默认行为）。
+  networking.networkmanager.enable = true;
+  networking.useDHCP = lib.mkForce false; # 交给 NM 做 DHCP，避免 dhcpcd 并发管理
+
   # 桌面会话：完整 GNOME（gnome-shell + mutter + 核心应用）
   services.desktopManager.gnome.enable = true;
 
