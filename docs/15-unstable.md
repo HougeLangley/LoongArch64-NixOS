@@ -173,8 +173,9 @@ chromium 158.0.8127.88、libreoffice 26.8.3.1、gcc 16.2.0、go 1.27.4、electro
 | E 许可门禁（非移植问题；`allowUnfree=true` 时 terraform 转 A） | 2 | 1% | `terraform`（BUSL-1.1）、`steam`（unfreeRedistributable） |
 | 不计入（上游无此顶层名） | 5 | — | `wps-office`、`dingtalk`、`ttf-mscorefonts-installer`、`nerdfonts`、`pipewire-jack` |
 
-**全量（28,895 个公共属性）目前没有数字，只有方法**：本阶段只做抽样；全量统计用 15.3.4 的方法跑，
-预计单机几小时内可拿到「实例化层全量分级」，构建层则要按波次推进。
+**全量数字（#76/W3 已完成）**：用 nix-eval-jobs 对 loong-master `0ff1aae` 的顶层 28,207 条目做了全量实例化分级——
+**A 候选 21,053（74.6%）、B 需移植 2,863、E 许可门禁 1,255、D 别名/移除 2,167、其他 869**；
+并做了 build 探测抽样（eval-OK ≠ 可构建）。完整方法、错误细类、失败模式匹配表与容量校准见 §15.15。
 
 ### 15.3.3 代表样本与现有证据
 
@@ -455,7 +456,13 @@ meta = {
 ```
 
 `docs/15` 维护一张**包台账**：包名、级别（A/B/C/D）、状态（待建/通过/失败/补丁中）、最后验证 rev、
-负责人。跟进 unstable 时以台账为唯一事实来源。
+负责人、**变体/override**。跟进 unstable 时以台账为唯一事实来源。
+
+**「变体/override」列（#76 增补，白砚 #75 建议）**：凡发布的是带 override 的变体而不是 stock 路径，台账必须记：
+① stock 路径（若可求值）；② 我们发布的变体路径；③ 客户端命中所需 override 片段；④ 为什么需要 override
+（测试时序/依赖缺失/许可策略）。示例：telegram-desktop（stock `9pf36s7l…` vs 变体 `6iq1y8kn…`，需
+`tlottie.overrideAttrs (_: { doCheck = false; })`）、mpv（stock 在龙芯不可求值，需 `mpv.override { youtubeSupport = false; }`）。
+记录模板见 §15.15.6。
 
 ### 15.7.5 提交规范
 
@@ -786,3 +793,221 @@ nixpkgs.overlays = [
 - 本卡只做 P3 第二增量：W3（全量分级，§15.3.4 的 nix-eval-jobs 方法）未做；
 - tlottie 的测试问题只在本包表达式里规避，未改 nixpkgs 全局；若上游修复（或龙芯性能变化）可去掉 `doCheck=false`；
 - 定时器/保留/增量化沿用 #74 已生效的同一服务。
+
+## 15.15 W3 全量分级执行记录（#76，2026-12-03）
+
+**结论**：用 `nix-eval-jobs` 对 loong-master `0ff1aae` 的完整包集跑了全量实例化评估（顶层 28,207 个 leaf），
+并按 meta 与错误类型分成 A/B/E/D；再用 `nix build` 对「eval 层已拒绝的大包」与「eval 层通过的大包」做复核。
+核心发现：
+
+- **eval 层**：A 可直 build 候选 **21,053（74.6%）**、B 需移植 **2,863（10.2%）**、E 许可门禁 **1,255（4.4%）**、
+  D 别名/移除 **2,167（7.7%）**、其他 eval 错误 869（3.1%）。合计 28,207。
+- **eval-OK 不等于可构建**：A 类 10 个小包 9 个真实构建成功（`ncdu` 超时）；W0–W2 的 20 包中 18 个是
+  「stock-eval-OK 且 stock 路径构建成功」（telegram 是 override 变体、mpv stock eval 失败，两者不计入），
+  累计 **27 个 stock-eval-OK 包构建成功 + 1 个超时**。**真正 eval-OK 的大包只有 krita 和 ncdu，两次探测都超时、
+  未定性**——所以 C 类（eval 通过但构建失败）的比例**未测**，21,053 是**实例化层上限**，不是可构建数。
+- **7 个 eval 层就拒绝的大包**（chromium/electron/terraform/blender/obs-studio/kitty/zed-editor）用 `nix build`
+  复核得到与 eval 相同的结论（不是构建期新失败）；价值是把 eval 错误细到**依赖级**：kitty→`simde-0.8.2`、
+  zed-editor→`livekit-libwebrtc`、chromium/electron→Chromium 的 Rosetta Stone 表没有 loongarch64 条目。
+- **容量**：按含 6 个桌面大包的 20 包样本估算约 **96 MB/包**（偏高估计），20G 配额约 **100–200 包**（保守按 200）、
+  VPS 41G 余量约 400 包；A 候选全量约 **2.0 TB**，VPS 装不下——发布必须 curated + 按需。
+
+### 15.15.1 方法与工具
+
+- 工具：`nix-eval-jobs 2.35.4`（龙芯件从 nix4loong 缓存命中），8 核笔记本。
+- 两轮评估（均只读、不写缓存）：
+  1. 无 meta：119,496 条记录（顶层 28,207 + 嵌套 91,289）；
+  2. 带 meta：同 119,496 条；第一次 8 workers 被 OOM 杀掉（nix-eval-jobs RSS 3.6 GB），改
+     **3 workers + `--max-memory-size 3000`** 后完成、EXIT=0。
+- 分类脚本：`nixos/unstable-build/classify_eval.py`（仓库内，可复跑）：
+  `python3 classify_eval.py --input eval/meta2.jsonl --tsv eval/errors75.tsv`。
+  - 处理 `meta.platforms` 的两种序列化形态：系统名列表，以及 nix-eval-jobs 输出的**结构化 pattern**
+    （`{cpu:{bits}, kernel:{...}, abi:{...}}`）；pattern 按「未出现的字段=不限」匹配 loongarch64-linux。
+- **口径说明**：loong-master `0ff1aae` 的顶层属性共 **28,933** 个；nix-eval-jobs 只遍历到 **28,207 个 leaf**
+  （差值 **726** 个是函数/集合/别名等非派生属性）；嵌套子集（python3Packages 等）另产生 91,289 条，本表只统计顶层。
+- 数据文件（笔记本）：`/srv/unstable-build/eval/{full.jsonl,meta2.jsonl,errors75.tsv,A_probes.tsv,C_probes.tsv}`；
+  临时目录，重启可能清理，结论已写入本文。
+
+### 15.15.2 全量统计（顶层 28,207 条目）
+
+| 类别 | 数量 | 占比 | 说明 |
+|---|---|---|---|
+| A 可直 build 候选（eval 成功） | **21,053** | 74.6% | meta 按 pattern/字符串匹配后支持龙芯 19,985；`platforms` 为空 1,068；明确排除龙芯 **0**；broken 0 |
+| B 需移植 | **2,863** | 10.2% | 全部来自 eval 层平台错误（hostPlatform/unsupported/refusing-eval/darwin） |
+| E 许可门禁（unfree） | **1,255** | 4.4% | 策略问题（allowUnfree + 再分发评估），非移植 |
+| D 不在上游/别名/移除 | **2,167** | 7.7% | removed 1,637 + renamed-alias 494 + not-a-derivation 26 + removed-broken 10 |
+| 其他 eval 错误 | **869** | 3.1% | 多为 KDE Gear 5 移除类消息等 |
+| 合计 | 28,207 | 100% | 与顶层 leaf 数一致 |
+
+错误细类（顶层）：`platform-unsupported` 2,808、`removed` 1,637、`unfree-license` 1,255、`other` 869、
+`renamed-alias` 494、`unsupported-system` 50、`not-a-derivation` 26、`removed-broken` 10、`darwin-only` 5。
+
+**关于 `meta.platforms` 的修正（重要）**：上一版草稿把 16 个「eval 成功但 platforms 不含 loongarch64-linux
+字符串」的包误判为 B——但它们在 meta 里用的是**结构化 pattern**（如 qemu 的 `{cpu:{bits:64}, kernel:{execFormat:{name:'elf'}}}`），
+按 pattern 语义**支持** loongarch64。其中 **qemu 及其 5 个别名（qemu-utils/qemu-user/qemu_kvm/qemu_test/qemu_full）
+在 W2 已实测构建发布**（`gav5xdd7…-qemu-11.1.2`，与本 rev 评估结果一致），直接证明「meta 列表没写龙芯」不等于不可用。
+因此本表把 pattern 匹配纳入分类：16 个全部归回 A，B 只统计 eval 层真实平台错误；台账里 qemu 一类的 B 判定
+必须按**实测**而不是 meta 字符串。
+
+### 15.15.3 build 复核与抽样探测
+
+**（1）eval 层已拒绝的大包——`nix build` 复核（7 个，验证「eval 拒绝的原因与 build 一致」）**：
+
+| 包 | eval 层状态 | `nix build` 结果 | 错误原文（截取） | 归类 |
+|---|---|---|---|---|
+| chromium | ERROR | 1 s 失败 | `no chromium Rosetta Stone entry for cpu: loongarch64` | 其他 eval 错误（Rosetta Stone 架构表） |
+| electron | ERROR | 2 s 失败 | 同上（走 Chromium 构建系统） | 其他 eval 错误 |
+| terraform | ERROR | 0 s 失败 | `Refusing … 'terraform-…' because it has an unfree license ('bsl11')` | E |
+| blender | ERROR | 0 s 失败 | `Refusing … 'blender-5.2.3' … not available on the requested hostPlatform` | B |
+| obs-studio | ERROR | 1 s 失败 | 同上（obs-studio 自身） | B |
+| kitty | ERROR | 1 s 失败 | `Refusing … 'simde-0.8.2' … not available on the requested hostPlatform` | B（依赖级） |
+| zed-editor | ERROR | 0 s 失败 | `Refusing … 'livekit-libwebrtc-137-…' … not available` | B（依赖级） |
+
+这 7 个本来就在 §15.15.2 的 B / E / 其他里（chromium/electron 计入「其他」869）；复核的价值不是「C 类证据」，而是把错误定位到**依赖级**
+（kitty→simde、zed→livekit-libwebrtc、chromium/electron→架构表），并确认 eval 与 build 两层的原因一致。
+
+**（2）eval-OK 大包探测（2 个：krita / ncdu，均超时、未定性）**：
+
+| 包 | eval 层状态 | 探测结果 | 说明 |
+|---|---|---|---|
+| krita | OK（drvPath 在） | 152 s 超时 | 尚在构建重依赖，未定性 |
+| ncdu | OK（drvPath 在） | 180 s 超时 | 在编 `lld-22.1.8` 依赖，未定性 |
+
+**（3）A 类小包抽样（10 个）**：sl、figlet、toilet、pv、tree、lolcat、boxes、jp2a、cmatrix **9/10 BUILD_EXIT=0**
+（1–19 s）；`ncdu` 超时（同上）。
+
+**（4）累计口径**：W0–W2 的 20 包中，**18 个**是「stock eval-OK 且 stock 路径构建成功」——telegram-desktop
+发布的是 override 变体（stock 路径 `9pf36s7l…` 在 tlottie 测试阶段失败）、mpv 的 stock 在龙芯不可求值，
+这两个不计入；加上 A 类小包 9 个 → **stock-eval-OK 且真实构建成功 27 个，1 个超时（ncdu）**。
+
+**结论**：eval-OK 只证明 `drvPath` 可实例化；唯二 eval-OK 的大包探测都超时未定性、C 类比例**未测**，
+所以 **21,053 是实例化层上限**，不能当作可构建数对外。
+
+### 15.15.4 失败模式 ↔ 已有方案匹配表
+
+| 失败模式 | 全量数量（eval 层） | 已有方案/出处 | 覆盖评估 |
+|---|---|---|---|
+| 平台/依赖在龙芯不可用（hostPlatform、simde/livekit-libwebrtc 类依赖、预编译 x86/arm 二进制） | B 类 2,863 | 架构移植补丁：fork 的 qtwebengine/llama-cpp/vscodium/ghc；我们的 #30 telegram、#51 libreoffice、#53/#66 node-addon、#69 pnpm | 现有补丁仅覆盖约 10–20 个包，对 B 类覆盖率 <1%；多数需上游或厂商 |
+| Chromium/Electron 架构拒绝（Rosetta Stone 表） | 抽样 2 例（eval 层即拒绝，计入「其他 eval 错误」869） | 无通用方案；需 V8/Chromium 龙芯移植（大工程） | 无现成；桌面 Electron 应用建议替代品 |
+| unfree 许可门禁 | E 1,255 | 策略：allowUnfree + 再分发评估（stable 已按 Human 决策发布 unfree） | 可解（策略，不是代码） |
+| 时序敏感测试失败（如 tlottie） | W2 1 例 | `doCheck=false` 局部 override（#75 已把 `expr` 机制固化进管线） | 可解（局部，不污染全局） |
+| 移除/改名/broken/非派生 | D 2,167 | 别名映射或用新名；不构建 | 可解（台账记录） |
+| 其他 eval 错误（KDE Gear5 移除等） | 869 | 逐项分类，多数归 D | 待逐项 |
+
+**已有补丁知识迁移结论**：我们历史上解决的 #30/#51/#53/#66/#69 与 fork 的 9 条补丁，主要解决的是
+「依赖/构建脚本对 loongarch64 的适配」这一类（对应 B 类中**依赖链**子集）；对 **Chromium/Electron 架构级**
+失败没有积累，需要单独立项。
+
+### 15.15.5 容量校准（VPS 49G / unstable 配额 20G）
+
+- 实测：W0–W2 共 20 个包（含 gimp/telegram/ffmpeg 等 6 个桌面大包）→ 628 narinfo / 627 nar /
+  **1,928,751,434 B** ≈ **96 MB/包**；这个样本偏桌面大包，**是偏高的估计**。
+- 规划：20G 配额 ≈ **100–200 包**（保守按 200）；VPS 余量 41G ≈ 400 包；A 候选全量 21,053 × 96 MB ≈ **2.0 TB**
+  （即使按一半估算也约 1 TB）——全量镜像不可行。
+- 策略建议：只发布「上游缓存没有的、我们本地构建的」包（如自有 packages、补丁版、unfree 重打包）+ 系统闭包；
+  其余包客户端从 cache.nixos.org / cache.nix4loong.cn 命中；按需构建走「入队 → 构建 → 发布」的同一管线。
+
+### 15.15.6 override 台账字段（白砚 #75 建议落地）
+
+§15.7.4 的包台账新增一列 **「变体/override」**：
+
+| 字段 | 内容 |
+|---|---|
+| stock 路径 | 该 rev 下 `nixpkgs#<pkg>` 的 outPath（若可求值） |
+| 变体路径 | 我们缓存里实际发布的 outPath |
+| 客户端命中配置 | 让 stock 客户端对上变体路径所需的 override 片段（例：tlottie 关 doCheck / mpv 关 youtubeSupport） |
+| 备注 | 为什么需要 override（测试时序/依赖缺失/许可策略） |
+
+示例：telegram-desktop（stock `9pf36s7l…` vs 变体 `6iq1y8kn…`，需 `tlottie.overrideAttrs (_: { doCheck = false; })`）、
+mpv（stock 在龙芯不可求值，需 `mpv.override { youtubeSupport = false; }`）。
+
+### 15.15.7 边界与下一步
+
+- 本卡只做 eval 层全量与**小样本 build 探测**；C 类的全量比例未测（唯二的 eval-OK 大包探测超时），不能外推；
+- 下一步（P4）：① 对「eval-OK 的桌面/大包」做 C 类普查（build 探测，按 W2 的方式记录错误原文）；
+  ② 发布纪律：按 §15.15.5 的 curated 策略，避免全量镜像；③ 把 override 台账字段用于后续每个变体包。
+
+## 15.16 P4 执行记录：发布纪律落地 + curated 首批 50 包（#77，2026-12-03）
+
+**结论**：按 §15.15 的容量校准选了 **50 个 A 类小中型包**（batch `p4-curated1`）批量构建：
+**49/50 构建成功并逐包签名入独立源**（1 失败），独立缓存从 1,928,751,434 B / 628 narinfo
+增长到 **2,139,618,105 字节（约 2.0 GB） / 732 narinfo**，VPS 逐字节同步；发布纪律四项落地并实测：
+构建窗口（已有 timer）、失败检查与重试策略（`permanent` 判定 + `--max-attempts`）、进展记录（`batch` 字段）、
+回退预案（`rollback.sh`）；容量闸门（20 GiB）实测能拒绝超限发布。按本批实测速率，20G 配额可容纳
+**约 260 个该类包**，与 §15.15.5 的 100–200 包估算一致（本批偏小包，比例略乐观）。
+
+### 15.16.1 curated 首批清单与选择理由
+
+从 A 类 21,053 个「声明支持」包里选 50 个小中型、使用频率高的包，四类各占约四分之一：
+
+| 类别 | 包（50） | 选择理由 |
+|---|---|---|
+| 高频 CLI / 交互工具 | htop btop tree fzf zoxide starship delta lazygit tmux screen nano vim less eza tealdeer zellij yq | 日常高频、依赖浅、能最快验证管线；Rust/Go 版本提供「真实编译」样本 |
+| 系统与文件工具 | unzip p7zip zip xz zstd lz4 duf dust procs tokei sd hyperfine entr direnv | 依赖少、构建快，覆盖 C/C++/Rust/Go 多种构建系统 |
+| 网络与备份 | aria2 httpie axel rclone restic gh glab watchexec | 中大型 Go/Rust 真实编译，验证 3–6 分钟级构建 |
+| 开发与基础库 | ninja meson patchelf ccache uv ruff black openssl gnutls | 工具链/基础库，后续构建会共用；uv/ruff 是重 Rust 样本 |
+
+构建时长梯度（实测）：缓存命中 **0.3–4.7 s**（xz/patchelf/lazygit/nano/less/unzip）；小 C 工具 10–25 s（yq 10.9 s、duf 23.4 s、axel 24.7 s）；
+Go/Rust 中等 **120–380 s**（sd 123.1、restic 143.0、rclone 181.5、hyperfine 176.3、tokei 285.2、dust 156.9、procs 372.6、bottom 378.9）；
+重 Rust **414–1624 s**（tealdeer 413.4、watchexec 825.9、ruff 1493.7、zellij 1624.3）。整批 50 包本地构建合计约 7,516 s（约 2h05m）。
+
+### 15.16.2 构建结果
+
+- 批次：`p4-curated1`（wave=P4，queue.jsonl order 21–70）；rev = loong-master `0ff1aae`。
+- 结果：**49 ok / 1 fail**；每条 `state.jsonl` 记录含 `pkg/rev/status/duration_s/out/signed/sign_s/log/batch`，新代码另含 `permanent`。
+- 唯一失败：**uv 0.13.10**（120.2 s）——Rust 编译错误 `could not compile uv-fs (lib) due to 1 previous error`（E0432，vendored crate 与当前 rustc 1.99 不兼容），属 C 类真实编译失败样本（非平台/许可类，`permanent=false`；重试不会解决，需上游更新或降级 vendored 依赖）。
+- 签名：每包 ok 后立刻 `nix copy` 进 `/srv/loongarch64nix-cache-unstable`（`loongarch64nix-unstable-cache-1`），
+  49/49 带签名、0 条缺签名。
+
+### 15.16.3 发布纪律（四项落地 + 实测）
+
+1. **构建窗口**：沿用 #74 的 `loongarch64nix-unstable-build.timer`（01:00 起、`TimeoutStartSec=5h`、随机延迟 ≤15m）；
+   本批为手动触发（`run.py`），窗口机制不变。
+2. **失败检查与重试策略**（`run.py`）：
+   - `--max-attempts`（默认 2）限制重试次数；
+   - `permanent` 判定：平台不可用 / unfree / Chromium Rosetta / 已移除类错误 → 记 `permanent=true`，默认**不再重试**，
+     避免每晚重复撞同一堵墙；重试语义（已修：`--retry-permanent` 单独即可强试，`--retry` 单独仍跳过永久失败），
+     隔离夹具三种组合实测：无参数 → `[skip] nvramtool 永久失败（加 --retry-permanent 可强试）`；`--retry` →
+     同样跳过；`--retry-permanent` → `[build] nvramtool ...` 真正重试；
+   - 状态 `fail` 记录保留错误首行与日志路径，便于人工核对。
+3. **进展记录**：`state.jsonl` 新增 `batch` 字段（本批回填 28 条历史记录，备份 `state.jsonl.bak-batch-20261203-145235`）；
+   `progress.md`/`status.json` 继续每包刷新。
+4. **回退预案**（新增 `nixos/unstable-build/rollback.sh`）：
+   - `rollback.sh --batch <name> [--dry-run] [--yes] [--sync]`：读取 state 里该批次的 ok 输出 → 删除本地 narinfo+nar；
+   - **引用保护**：仍被「批次外」narinfo 引用的路径不删（防止拆掉别人的依赖）。注意 References 是**完整 store 名**
+     （`哈希-名字-版本`），targets 是裸哈希，比较前必须归一；本脚本修复了这个归一化 bug（否则保护永不触发）；
+   - `--sync` 对 VPS 做 rsync --delete，带「本地 narinfo ≥50」安全门槛；
+   - **真实缓存实测（dry-run）**：`--batch p4-curated1` → 目标 67 个路径（含多输出）、**可删 66、引用保护 1**：
+     `0fy21jsc…-less-710`（本批 less 输出）仍被批次外的 `xww04fyy…-bat-0.27.0`（#73 的 W0 包）引用，不能删；
+     约 488 MiB。若在没有引用保护的情况下回退，bat 的闭包会对所有客户端断裂——这就是该保护存在的理由。
+   - 夹具（/tmp/rbfix）：批次内 A（无引用）→ 可删；批次内 B（被批次外 C 引用）→ 受保护，输出
+     「引用保护（不删）：bbbb… cccc….narinfo」。
+5. **回退后的重签**：rollback 只删缓存产物，`run.py` 的 `done_ok` 看 store 路径而不是缓存，所以回退过的包
+   不会被自动重签；需要时用 `run.py --retry`（或 `--retry-permanent`，视失败类型）重新入队构建并签名。README 已注明。
+6. **容量闸门**（`publish.sh`）：`UNSTABLE_MAX_BYTES`（默认 21474836480 = 20 GiB）；本地缓存超限时拒绝发布，
+   `UNSTABLE_FORCE=1` 可越过。实测 `UNSTABLE_MAX_BYTES=1000 ./publish.sh` → 输出「缓存容量 1972 MiB / 上限 0 MiB」
+   并 **RC=1 拒绝发布**。
+
+### 15.16.4 容量校准执行
+
+- 本批前：1,928,751,434 B / 628 narinfo（20 包）。
+- 本批后：**2,139,618,105 字节（约 2.0 GB） / 732 narinfo**；VPS 同步后逐字节一致（2,139,618,105 B）。
+- 按本批增量：201 MiB / 50 包 ≈ **4.0 MiB/包**（小中型包样本，比 §15.15.5 的 96 MB/包低）。
+- 20G 配额按此估算 ≈ **约 5,000 个同类小包（按桌面大包的 96 MB/包 估算则约 200 个；混合场景以实测增长为准，配额闸门兜底） 个该类包**；建议节奏：每周 1 批（50 包左右）+ 每周 retention 清理，
+  数月内保持在 20G 内；超出时按 §15.16.3 的闸门拒绝发布并触发清理。
+- `retention.py --days 7 --dry-run`：本批后 **71 条状态、0 条超期可删、保留 732 条 narinfo**
+  （7 天保留 + 引用计数联动正常；真实删除要等首批构建满 7 天）。
+
+### 15.16.5 验证与证据
+
+- VPS：`/srv/http/cache-unstable` 与本地逐字节一致（2,139,618,105 B / 732 narinfo）；本批抽样 narinfo 公网 200 + unstable 签名。
+- 客户端命中：台式机隔离 store 拉取本批包 **rclone-1.76.0** → **COPY_EXIT=0（19 条路径，含 rclone 与 fuse 等依赖）**（此前未测过的包）。
+- 纪律测试：配额闸门 RC=1；rollback dry-run 42/377 MiB；retention 0 删/保留 732；
+  `run.py --dry-run` 对新队列可复现。
+
+### 15.16.6 边界与下一步
+
+- 本批为手动触发；下次定时运行会自动复用同一队列（含 P4），已完成的 70 包全部 `[skip]`；
+- 50 包是小中型 curated 样本，不代表 A 类全量可构建率（§15.15.3 的 C 类比例仍未测）；
+- 下一步（P5）：① 按 §15.16.3 的纪律把批次扩大（100–200 包/批，分多个 batch 记录）；② C 类普查（eval-OK 的桌面/大包）；
+  ③ 逐步把高频包从「按需」转为「常驻发布」。

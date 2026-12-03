@@ -12,6 +12,8 @@
 | `publish.sh` | **只做 rsync 增量 + 状态页**（#74；签名由 run.py 负责）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` |
 | `retention.py` | 7 天保留清理（#74）：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛） |
 | `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」 |
+| `classify_eval.py` | 全量评估分类（#76）：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |
+| `rollback.sh` | 回退预案（#77）：`--batch <name> [--dry-run] [--yes] [--sync]`，按 batch 撤销发布；引用保护（References 归一为裸哈希）+ VPS 删除安全门槛。注意：回退后 `run.py` 仍视为已完成（看 store 路径），需 `--retry`（或 `--retry-permanent`）重新构建签名 |
 | `README.md` | 本文件 |
 
 运行时目录在笔记本 `/srv/unstable-build/`（脚本从仓库同步过去执行），台账与日志也在那里：
@@ -81,6 +83,16 @@ location /cache-unstable/ {
   firefox 客户端命中 COPY_EXIT=0。**注意：telegram/mpv 缓存里是 override 变体，stock 客户端会 cache miss——**
   命中所需的同款 override（tlottie 关 doCheck / mpv 关 youtubeSupport）见 `docs/15-unstable.md` §15.14.1
   末段「对客户端的含义」。
+- **W3（#76，2026-12-03）**：`nix-eval-jobs` 全量实例化分级（loong-master 0ff1aae）：顶层 28,207 条目 →
+  A 候选 21,053（74.6%）/ B 2,863 / E 1,255 / D 2,167 / 其他 869；build 抽样说明 eval-OK 不保证可构建
+  （A 小包 9/10；7 个 eval 层拒绝的大包 nix build 复核原因一致；唯二 eval-OK 大包探测超时未定性）；
+  容量按 ~96 MB/包（偏高估计）⇒ 20G 约 100–200 包、全量约 2.0 TB 不可行。
+  详见 `docs/15-unstable.md` §15.15。
+- **P4（#77，2026-12-03）**：curated 首批 50 包（batch `p4-curated1`）批量构建 → **49/50 成功签名**（仅 uv 0.13.10
+  因 Rust 编译错误失败，C 类样本）；独立缓存 1.93GB/628 narinfo → **2,139,618,105 B/732 narinfo**，VPS 逐字节一致；
+  发布纪律四项落地（`run.py` 的 permanent/batch + `publish.sh` 20G 配额闸门 + `rollback.sh` 回退预案 + retention 7 天），
+  配额闸门/回退 dry-run（引用保护 1：less 被 bat 引用）/保留均已实测；`--retry-permanent` 单独即可强试（三种组合夹具实测）；
+  rclone 客户端命中 COPY_EXIT=0。详见 `docs/15-unstable.md` §15.16。
 
 ## 队列更新（声明式，重要）
 

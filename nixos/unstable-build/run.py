@@ -38,6 +38,16 @@ CACHE = os.environ.get("UNSTABLE_CACHE", "/srv/loongarch64nix-cache-unstable")
 KEY = os.environ.get("UNSTABLE_KEY", "/etc/nix/loongarch64nix-unstable.secret")
 NO_SIGN = os.environ.get("UNSTABLE_NO_SIGN", "0") == "1"
 
+# 发布纪律（#77）：这些错误重试也不会好，记为 permanent，默认不再重试
+PERMANENT_PATTERNS = [
+    "not available on the requested hostPlatform",
+    "has been removed",
+    "no chromium Rosetta Stone entry",
+    "unfree license",
+    "Refusing to evaluate package",
+]
+
+
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -184,6 +194,7 @@ def main():
     ap.add_argument("--allow-unfree", action="store_true")
     ap.add_argument("--retry", action="store_true", help="失败项允许再试（默认已失败的跳过）")
     ap.add_argument("--max-attempts", type=int, default=2)
+    ap.add_argument("--retry-permanent", action="store_true", help="永久失败项也重试")
     args = ap.parse_args()
     rev = args.rev
 
@@ -207,12 +218,19 @@ def main():
             print(f"[skip] {pkg} 已完成（rev={rev}）")
             continue
         n = attempts(pkg, rev, state)
-        if n > 0 and not args.retry:
-            print(f"[skip] {pkg} 已有 {n} 次失败记录（加 --retry 可重试）")
-            continue
+        has_perm = any(r.get("pkg") == pkg and r.get("rev") == rev and r.get("permanent")
+                       for r in state)
+        if n > 0:
+            if has_perm and not args.retry_permanent:
+                print(f"[skip] {pkg} 永久失败（加 --retry-permanent 可强试）")
+                continue
+            if not (args.retry or args.retry_permanent):
+                print(f"[skip] {pkg} 已有 {n} 次失败记录（加 --retry 可重试）")
+                continue
         if n >= args.max_attempts:
             print(f"[skip] {pkg} 达到尝试上限 {args.max_attempts}")
             continue
+        permanent = False
         cmd = build_cmd(pkg, rev, args.allow_unfree, args.dry_run, item.get("expr"))
         logf = os.path.join(LOGDIR, f"{pkg}-{rev[:8]}.log")
         print(f"[build] {pkg} ...")
@@ -232,6 +250,7 @@ def main():
         else:
             status = "fail"
             err = first_error(logtext) or f"exit {proc.returncode}"
+            permanent = any(pat in logtext for pat in PERMANENT_PATTERNS)
         # 增量化发布：成功的包立刻签名写入独立文件缓存（签名失败只记录，不否定构建结果）
         signed = False
         sign_s = 0.0
@@ -250,6 +269,8 @@ def main():
             "ts": now(), "pkg": pkg, "rev": rev, "status": status,
             "exit": proc.returncode, "duration_s": dur, "out": out,
             "log": logf, "error": err,
+            "permanent": bool(permanent),
+            "batch": item.get("batch", item.get("wave", "")),
             "signed": signed, "sign_s": sign_s, "sign_error": sign_err,
         }
         append_state(rec)

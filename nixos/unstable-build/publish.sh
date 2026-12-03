@@ -13,6 +13,18 @@ BW=${UNSTABLE_BW:-450}
 n=$(ls "$CACHE"/*.narinfo 2>/dev/null | wc -l)
 [ "$n" -gt 0 ] || { echo "缓存为空（0 narinfo），不发布"; exit 1; }
 
+# 容量纪律（#77）：默认 20 GiB 配额上限，超限拒绝发布（UNSTABLE_FORCE=1 可越过）
+MAX_BYTES=${UNSTABLE_MAX_BYTES:-21474836480}
+BYTES=$(du -sb "$CACHE" | cut -f1)
+echo "== 缓存容量：$((BYTES/1024/1024)) MiB / 上限 $((MAX_BYTES/1024/1024)) MiB =="
+if [ "$BYTES" -gt "$MAX_BYTES" ]; then
+  if [ "${UNSTABLE_FORCE:-0}" != "1" ]; then
+    echo "超出 20G 配额（$((BYTES/1024/1024)) MiB > $((MAX_BYTES/1024/1024)) MiB），拒绝发布；先跑 retention.py 或设 UNSTABLE_FORCE=1"
+    exit 1
+  fi
+  echo "警告：超配额但 UNSTABLE_FORCE=1，继续发布"
+fi
+
 echo "== rsync 增量：$n narinfo → $VPS:$VPS_CACHE（bwlimit ${BW}KB/s）=="
 rsync -aW --partial --bwlimit="$BW" "$CACHE/" "$VPS:$VPS_CACHE"
 
