@@ -102,3 +102,26 @@ sudo systemctl stop gnome-rollback.timer
 - [ ] `gnome-control-center`、`nautilus` 正常
 - [ ] `systemctl is-system-running` = running、无 failed 单元
 - [ ] 卸载/回退路径验证：Caelestia 变体仍可 switch 回到（双桌面并存）
+
+## 17.9 验收结果（2026-12-04 07:1x，实机实测）
+
+台式机在 12-04 07:12 恢复上线：Human 通过 **GDM 密码登录**进入 GNOME 会话（`gdm-password: session opened
+for user <用户名>`），网络随之恢复（NM 接管 `enp2s0`，地址 192.168.50.14/24）。逐项核对 §17.8：
+
+| 验收项 | 结果 | 证据 |
+|---|---|---|
+| GDM 登录 + GNOME 51 桌面 | ✅ | `gdm-password: session opened for user … 07:12:56`；`gnome-shell --mode=user`（PID 2379）；`loginctl show-session 2` → Type=wayland、Active=yes；`gnome-shell --version` = **GNOME Shell 51.1** |
+| 网络正常 | ✅ | `ip -4 addr` → `enp2s0 192.168.50.14/24`；`NetworkManager active`、`dhcpcd inactive` |
+| 微信 / QQ / LibreOffice / Telegram / Firefox | ✅ | `/run/current-system/sw/bin` 下均可执行（`command -v` 全部命中） |
+| gnome-control-center / nautilus / gnome-tweaks | ✅ | 同上，均在位 |
+| `is-system-running` / 失败单元 | ✅ | `running`；`systemctl --failed` 为空 |
+| 双桌面并存（可回切） | ✅（能力验证） | flake 保留 `loongarch64-heavy`（Caelestia）变体与本地闭包；回退命令 `nixos-rebuild switch --flake /root/nixos-git/nixos#loongarch64-heavy`，在机器断网期间曾作为恢复预案 |
+
+**R13 处置说明**：首次切换（`yzhfr7x0…`）时 NM 与 dhcpcd 抢设备导致断网；本次恢复后 NM 成功接管
+（`dhcpcd inactive`）。仓库另备 **NM 唯一接管**的加固闭包 `pxqs00bv…`（`networking.useDHCP = lib.mkForce false`），
+已签名入缓存，后续可在低风险窗口切上去进一步消除该隐患。
+
+**已知遗留**：
+- GDM 自动登录未开启（Human 手动登录；如需「开机即桌面」可加 `services.displayManager.autoLogin`）。
+- 文档/截图证据以终端输出与 journal 为主；GNOME 桌面截图待 Human 方便时补拍（`gnome-screenshot` 未预装，可用
+  GDM 会话内截图工具）。
