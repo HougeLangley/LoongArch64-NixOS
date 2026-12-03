@@ -1,0 +1,82 @@
+# unstable 批构管线（#73 M1 / #74 P3）
+
+`docs/15-unstable.md` §15.6 设计的落地实现：在龙芯笔记本上批量构建、签名、发布 NixOS-Unstable 包的
+独立源。与 stable 源完全隔离（独立目录 / 独立签名键 / 独立 URL），不混用。
+
+## 文件
+
+| 文件 | 作用 |
+|---|---|
+| `queue.jsonl` | 待构建队列，一行一个 JSON：`{"pkg":"hello","wave":"W0","order":1}`（W0 八包 + W1 六包） |
+| `run.py` | 构建驱动：断点续跑（同 pkg+rev 已有 ok 且输出仍在 store 就跳过）、**每包构建成功后立刻签名写入独立缓存（#74 增量化）**、state.jsonl 台账、progress.md/status.json、flock 单实例、失败计数与 `--retry` |
+| `publish.sh` | **只做 rsync 增量 + 状态页**（#74；签名由 run.py 负责）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` |
+| `retention.py` | 7 天保留清理（#74）：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛） |
+| `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」 |
+| `README.md` | 本文件 |
+
+运行时目录在笔记本 `/srv/unstable-build/`（脚本从仓库同步过去执行），台账与日志也在那里：
+`state.jsonl`、`logs/<pkg>-<rev8>.log`、`progress.md`、`status.json`、`lock`。
+
+## 用法
+
+```sh
+# 构建（rev 用 loong-master 的显式提交，不跟分支；每包成功后自动签名）
+python3 run.py --rev 0ff1aae797fc469769d26895ac2a393ba5a01e17
+
+# 只预览不构建（记录 status=dry，不影响断点续跑判断；测试时加 UNSTABLE_NO_SIGN=1 避免写生产缓存）
+python3 run.py --rev <rev> --dry-run
+
+# 失败重试
+python3 run.py --rev <rev> --retry
+
+# 增量发布（rsync + 状态页）
+./publish.sh
+
+# 7 天保留（先 dry-run 看会删什么）
+python3 retention.py --days 7 --dry-run
+python3 retention.py --days 7 --rsync     # 删除旧路径并同步 VPS（带安全门槛）
+```
+
+单实例：`flock /srv/unstable-build/lock`；重复启动会直接退出。
+`UNSTABLE_NO_SIGN=1` 关闭签名（隔离测试用）；`UNSTABLE_BASE` / `UNSTABLE_CACHE` / `UNSTABLE_KEY` /
+`UNSTABLE_VPS` 可覆盖路径。
+
+## 配置
+
+- 构建平台：`loongarch64-linux`；nixpkgs：`github:loongson-community/nixpkgs/<rev>`
+  （上游 unstable 在龙芯没有二进制缓存，用 loong-master 可复用 Nix4Loong 缓存）。
+- substituters：cache.nixos.org / cache.nix4loong.cn / nju 镜像 / 我们的 stable 源；
+  unstable 源自身不作为构建输入（避免循环）。
+- 签名键：`loongarch64nix-unstable-cache-1`
+  - 私钥 `/etc/nix/loongarch64nix-unstable.secret`（0600，只在笔记本）
+  - 公钥 `loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U=`
+- 缓存目录：笔记本 `/srv/loongarch64nix-cache-unstable` → VPS `/srv/http/cache-unstable/`
+  → `https://loongarch64nix.homebrewloongarch64.site/cache-unstable`
+- 调度：每日 01:00（随机延迟 ≤15 分钟，与 stable 每日发布错开）；保留最近 7 天（PMO 2026-12-03 决策）。
+
+## VPS（nginx）
+
+在 `/etc/nginx/sites-available/loongarch64nix.conf` 的 stable `location /cache/` 之后加：
+
+```nginx
+location /cache-unstable/ {
+    alias /srv/http/cache-unstable/;
+    autoindex off;
+    add_header Cache-Control "public, max-age=3600" always;
+}
+```
+
+改动流程：备份原配置 → 插入 → `nginx -t` → `systemctl reload nginx` → 验证 stable `/cache/` 仍 200。
+回滚：恢复备份并 reload。
+
+## 执行记录
+
+- **M1（#73，2026-12-03）**：W0 八包 8/8（合计 3m11s），101 narinfo / 154 MB，VPS 独立通道 200，
+  台式机客户端 COPY_EXIT=0。详见 `docs/15-unstable.md` §15.12。
+- **W1（#74，2026-12-03）**：python3 / nodejs / go / rustc / cmake / neovim 六包构建成功并签名入
+  独立缓存；publish 改为增量 rsync；retention.py 与定时器模块落地。详见 `docs/15-unstable.md` §15.13。
+
+## 下一步（W2）
+
+`docs/15-unstable.md` §15.4 的 W2 六包（ffmpeg / mpv / gimp / qemu / firefox / telegram-desktop）
+加入 `queue.jsonl` 复用同一管线；全量分级（28,895 包）另用 nix-eval-jobs 批量实例化（§15.3.4）。

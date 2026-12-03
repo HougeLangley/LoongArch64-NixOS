@@ -223,6 +223,7 @@
       nixosConfigurations."loongarch64-laptop" = mkSystem [
         ./modules/laptop.nix
         ./modules/cache-node.nix
+        ./modules/unstable-build.nix
       ];
 
       packages.${system} = {

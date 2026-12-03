@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+# LoongArch64 NixOS unstable 批构管线（#73 M1；设计见 docs/15-unstable.md §15.6）
+#
+# 职责：读 queue.jsonl → 逐包构建（断点续跑）→ 每包追加 state.jsonl → 刷新 progress.md/status.json
+# 用法：
+#   ./run.py --rev <nixpkgs-rev> [--dry-run] [--max N] [--allow-unfree] [--retry]
+# 断点续跑：同一 (pkg, rev) 已有 status=ok 记录且输出路径仍在 store 时跳过；失败项记录退出码与错误首行。
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import time
+
+BASE = os.environ.get("UNSTABLE_BASE", "/srv/unstable-build")
+QUEUE = os.path.join(BASE, "queue.jsonl")
+STATE = os.path.join(BASE, "state.jsonl")
+LOGDIR = os.path.join(BASE, "logs")
+PROGRESS = os.path.join(BASE, "progress.md")
+STATUS = os.path.join(BASE, "status.json")
+LOCK = os.path.join(BASE, "lock")
+FLAKE = "github:loongson-community/nixpkgs/{rev}"
+SUBS = " ".join([
+    "https://cache.nixos.org/",
+    "https://cache.nix4loong.cn",
+    "https://mirrors.nju.edu.cn/nix4loong/store",
+    "https://loongarch64nix.homebrewloongarch64.site/cache",
+])
+KEYS = " ".join([
+    "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=",
+    "cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=",
+    "loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I=",
+])
+# 增量化发布（#74）：每包构建成功后立刻签名写入独立缓存；UNSTABLE_NO_SIGN=1 可关闭（测试用）
+CACHE = os.environ.get("UNSTABLE_CACHE", "/srv/loongarch64nix-cache-unstable")
+KEY = os.environ.get("UNSTABLE_KEY", "/etc/nix/loongarch64nix-unstable.secret")
+NO_SIGN = os.environ.get("UNSTABLE_NO_SIGN", "0") == "1"
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def load_queue():
+    items = []
+    with open(QUEUE) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            items.append(json.loads(line))
+    return items
+
+
+def load_state():
+    recs = []
+    if os.path.exists(STATE):
+        with open(STATE) as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        recs.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        pass
+    return recs
+
+
+def append_state(rec):
+    with open(STATE, "a") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def store_paths_alive(paths):
+    if not paths:
+        return False
+    for p in paths:
+        if not os.path.exists(p):
+            return False
+    return True
+
+
+def done_ok(pkg, rev, state):
+    # 只看非 dry 的 ok 记录：同 (pkg, rev) 任一 ok 且输出路径仍在 store 即视为完成
+    for r in state:
+        if (r.get("pkg") == pkg and r.get("rev") == rev
+                and r.get("status") == "ok" and store_paths_alive(r.get("out") or [])):
+            return True
+    return False
+
+
+def attempts(pkg, rev, state):
+    # 只统计真实失败（dry 记录不算尝试次数）
+    return sum(1 for r in state
+               if r.get("pkg") == pkg and r.get("rev") == rev and r.get("status") == "fail")
+
+
+def first_error(text):
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("error:"):
+            return s[:300]
+    return ""
+
+
+def build_cmd(pkg, rev, allow_unfree, dry):
+    config = "{ allowUnfree = true; }" if allow_unfree else "{}"
+    expr = (
+        f'let f = builtins.getFlake "{FLAKE.format(rev=rev)}"; '
+        f'pkgs = import f.outPath {{ system = "loongarch64-linux"; config = {config}; }}; '
+        f'in pkgs.{pkg}'
+    )
+    cmd = [
+        "nix", "build", "--impure", "--no-link", "--print-out-paths",
+        "--option", "substituters", SUBS,
+        "--option", "trusted-public-keys", KEYS,
+    ]
+    if dry:
+        cmd.append("--dry-run")
+    cmd += ["--expr", expr]
+    return cmd
+
+
+def refresh_reports(rev, state, queue):
+    total = len(queue)
+    per = {}
+    for item in queue:
+        pkg = item["pkg"]
+        recs = [r for r in state if r.get("pkg") == pkg and r.get("rev") == rev]
+        last = recs[-1] if recs else None
+        per[pkg] = last.get("status") if last else "pending"
+    ok = sum(1 for v in per.values() if v == "ok")
+    fail = sum(1 for v in per.values() if v == "fail")
+    skip = sum(1 for v in per.values() if v == "skip")
+    lines = [
+        "# unstable 批构进度（M1）",
+        "",
+        f"- 更新时间：{now()}",
+        f"- nixpkgs rev：`{rev}`",
+        f"- 队列：{total} 个包；ok={ok} fail={fail} skip={skip} pending={total-ok-fail-skip}",
+        "",
+        "| 包 | 状态 | 耗时(s) | 输出 | 备注 |",
+        "|---|---|---|---|---|",
+    ]
+    for item in queue:
+        pkg = item["pkg"]
+        recs = [r for r in state if r.get("pkg") == pkg and r.get("rev") == rev]
+        last = recs[-1] if recs else None
+        if not last:
+            lines.append(f"| {pkg} | pending | - | - | - |")
+            continue
+        out = ", ".join(last.get("out") or []) or "-"
+        note = last.get("error", "") or ""
+        lines.append(f"| {pkg} | {last.get('status')} | {last.get('duration_s','-')} | {out} | {note} |")
+    with open(PROGRESS, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    status = {
+        "updated_at": now(),
+        "rev": rev,
+        "queue_total": total,
+        "ok": ok,
+        "fail": fail,
+        "skip": skip,
+        "pending": total - ok - fail - skip,
+        "packages": per,
+    }
+    with open(STATUS, "w") as f:
+        json.dump(status, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--rev", required=True)
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--max", type=int, default=0)
+    ap.add_argument("--allow-unfree", action="store_true")
+    ap.add_argument("--retry", action="store_true", help="失败项允许再试（默认已失败的跳过）")
+    ap.add_argument("--max-attempts", type=int, default=2)
+    args = ap.parse_args()
+    rev = args.rev
+
+    os.makedirs(LOGDIR, exist_ok=True)
+    os.makedirs(BASE, exist_ok=True)
+    lockf = open(LOCK, "w")
+    try:
+        fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("another run active；退出")
+        return 0
+
+    queue = load_queue()
+    state = load_state()
+    processed = 0
+    for item in queue:
+        pkg = item["pkg"]
+        if args.max and processed >= args.max:
+            break
+        if done_ok(pkg, rev, state):
+            print(f"[skip] {pkg} 已完成（rev={rev}）")
+            continue
+        n = attempts(pkg, rev, state)
+        if n > 0 and not args.retry:
+            print(f"[skip] {pkg} 已有 {n} 次失败记录（加 --retry 可重试）")
+            continue
+        if n >= args.max_attempts:
+            print(f"[skip] {pkg} 达到尝试上限 {args.max_attempts}")
+            continue
+        cmd = build_cmd(pkg, rev, args.allow_unfree, args.dry_run)
+        logf = os.path.join(LOGDIR, f"{pkg}-{rev[:8]}.log")
+        print(f"[build] {pkg} ...")
+        t0 = time.time()
+        with open(logf, "w") as lf:
+            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=lf, text=True)
+        dur = round(time.time() - t0, 1)
+        out = [p for p in proc.stdout.splitlines() if p.startswith("/nix/store/")]
+        with open(logf) as lf:
+            logtext = lf.read()
+        if args.dry_run:
+            status = "dry"
+            err = ""
+        elif proc.returncode == 0:
+            status = "ok"
+            err = ""
+        else:
+            status = "fail"
+            err = first_error(logtext) or f"exit {proc.returncode}"
+        # 增量化发布：成功的包立刻签名写入独立文件缓存（签名失败只记录，不否定构建结果）
+        signed = False
+        sign_s = 0.0
+        sign_err = ""
+        if status == "ok" and not NO_SIGN:
+            os.makedirs(CACHE, exist_ok=True)
+            target = f"file://{CACHE}?compression=zstd&compression-level=5&secret-key={KEY}"
+            t1 = time.time()
+            sp = subprocess.run(["nix", "copy", "--to", target, *out],
+                                capture_output=True, text=True)
+            sign_s = round(time.time() - t1, 1)
+            signed = sp.returncode == 0
+            if not signed:
+                sign_err = first_error(sp.stderr) or f"sign exit {sp.returncode}"
+        rec = {
+            "ts": now(), "pkg": pkg, "rev": rev, "status": status,
+            "exit": proc.returncode, "duration_s": dur, "out": out,
+            "log": logf, "error": err,
+            "signed": signed, "sign_s": sign_s, "sign_error": sign_err,
+        }
+        append_state(rec)
+        state.append(rec)
+        print(f"[{status}] {pkg} exit={proc.returncode} {dur}s {err}"
+              + (f" signed={signed}({sign_s}s){' ' + sign_err if sign_err else ''}" if status == "ok" else ""))
+        processed += 1
+        refresh_reports(rev, state, queue)
+
+    refresh_reports(rev, state, queue)
+    print(f"完成：处理 {processed} 个；报告 {PROGRESS} / {STATUS}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

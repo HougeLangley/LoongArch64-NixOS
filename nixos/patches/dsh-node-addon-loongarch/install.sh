@@ -19,6 +19,8 @@
 #   └── prebuilt/linux-loong64-gnu-napi-v9.node
 # DSH 的 node-addon-native-custom-loader 按"可选平台包名"require 到它，不需要改 DSH 本体。
 # 已知边界：`npm update -g @deepseek-ai/dsh` 会重建 node_modules，把平台包冲掉——升级 DSH 后重跑本脚本。
+# 同目录 install-system-addon.sh 补的是另一个平台包 @deepseek-ai/node-addon-system-linux-loong64（会话写租约的 flock 插件 +
+# 沙箱 Landlock 启动器，#66），缺它 DSH 里新建会话会报 Cannot find module；升级 DSH 后两个脚本都要重跑。
 set -euo pipefail
 
 REV="${REV:-a58d3599a2e551d7d706d1ff796c9fd4bbaff63c}"  # a58d359，2026-11-30 master（GitHub 浅取要用完整 sha）

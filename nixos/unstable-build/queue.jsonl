@@ -1,0 +1,14 @@
+{"pkg":"hello","wave":"W0","order":1}
+{"pkg":"jq","wave":"W0","order":2}
+{"pkg":"ripgrep","wave":"W0","order":3}
+{"pkg":"fd","wave":"W0","order":4}
+{"pkg":"bat","wave":"W0","order":5}
+{"pkg":"curl","wave":"W0","order":6}
+{"pkg":"git","wave":"W0","order":7}
+{"pkg":"sqlite","wave":"W0","order":8}
+{"pkg":"python3","wave":"W1","order":9}
+{"pkg":"nodejs","wave":"W1","order":10}
+{"pkg":"go","wave":"W1","order":11}
+{"pkg":"rustc","wave":"W1","order":12}
+{"pkg":"cmake","wave":"W1","order":13}
+{"pkg":"neovim","wave":"W1","order":14}

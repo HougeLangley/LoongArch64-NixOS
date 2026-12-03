@@ -1,0 +1,3 @@
+# Python 缓存（unstable-build 的 retention.py 运行产物）
+__pycache__/
+*.pyc

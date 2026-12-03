@@ -22,4 +22,8 @@
   # 退回 usb-storage(BOT) 后正常识别为 sda。只影响这个 VID:PID，不影响其它 USB 存储。
   # 只放在笔记本模块里：台式机不接这个盒，不应改内核参数。
   boot.kernelParams = [ "usb-storage.quirks=0bda:9210:u" ];
+
+  # #74：NixOS-Unstable 批构管线（每日 01:00 窗口构建 + 每包签名 + 增量发布 + 7 天保留），
+  # 模块在 modules/unstable-build.nix；与 stable 缓存节点完全隔离（独立目录/密钥/URL）。
+  services.loongarch64nix-unstable.enable = true;
 }
