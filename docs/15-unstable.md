@@ -1,0 +1,641 @@
+# 15. NixOS-Unstable 跟进：第一阶段可行性与规划（#67 / #71，2026-12-02）
+
+> 目标（Human #67 原话要点）：软件包跟进 NixOS-Unstable 上游；配方与补丁按 NixOS 官方打包规范管理到
+> GitHub；VPS 建一个源是 NixOS-Unstable 的独立分发源（不与现有源相混）；发布严格检查依赖完整性；
+> 用 tmux 后台构建 + 定时巡检降低 token 消耗，「整个工程量巨大，步步为营」。
+>
+> 本阶段边界（#71）：只做评估与设计，**不做批量构建**。文中所有数字都标注测量方法、测量机器与时间；
+> 没实测的给方法，不填猜测值。
+
+## 15.1 结论摘要（先看六条）
+
+1. **包集缺口不是主要矛盾**：nixpkgs-unstable 与 loong-master（我们的基线）按同一目标平台
+   `loongarch64-linux` 求值，顶层属性 28,928 vs 28,897，公共 28,895，只差 33 / 2 个。真正要解决的是
+   「能不能在龙芯上构建成功」与「能不能持续跟住上游」，不是补几个包。
+2. **上游节奏很快**：nixos-unstable 分支 head 是 12-01 01:18（UTC），loong-master fork head 是
+   12-01 22:36（UTC），21 小时内上游 master 净增约 316 个提交（另有 9 条龙芯补丁）。我们目前锁定在
+   11-27 的 rev，4 天就落后约 325 个提交。**跟进必须自动化，靠人工同步跟不上。**
+3. **路线是「跟随 loong-master + 自建缓存」**：loong-master 由龙芯社区维护、与上游同步很紧
+   （fork 窗口内只有 9 条逐包小补丁），我们不需要另维护一棵 nixpkgs。我们的增量维护面 = 这些补丁
+   + 我们自己的 `nixos/packages/` 与 `nixos/patches/`。
+4. **构建性抽样**：160 个样本名里 **146 个是上游真实包属性**，在 unstable（loongarch64-linux）上按默认
+   config（`allowUnfree=false`）求值：**115 个可实例化（79%）**。31 个不可实例化分三类：声明支持却失败
+   9（C）、平台/架构/依赖链排除 20（B）、许可门禁 2（E：terraform、steam）；另 5 个样本名上游无此顶层名。
+   `allowUnfree=true` 时 116/146（terraform 转为可实例化）。注意：**可实例化 ≠ 构建成功**（见 15.3.1），
+   构建层数据要等第二阶段批量实测。
+5. **首批试点 20 个包分三波**（轻→重、依赖浅→深、补丁少→多），先打通「构建→签名→发布→客户端命中」
+   全链路，再逐波加码（清单与理由见 15.4）。
+6. **VPS 容量与带宽决定不能全量镜像**：VPS 盘 49G 已用 8.3G（余 41G），入站 0.4–0.5 MB/s。unstable 源
+   先只放试点集与系统闭包（几百个 path、GB 级），与 stable 源用**独立目录、独立签名密钥、独立 URL**
+   完全隔离；全量 28,895 包的闭包是 TB 级，VPS 目前装不下——要扩到全量需 Human 决定换套餐/加 CDN。
+
+## 15.2 基线事实（2026-12-02 23:19–23:40 实测）
+
+测量机器：台式机 192.168.50.14（loongarch64-linux，8 核，63 GiB 内存，Nix 2.35.6）；
+分发服务器与笔记本数据见 15.5.1。除特别说明外，包集都按 **loongarch64-linux** 目标平台求值。
+
+### 15.2.1 版本坐标
+
+| 对象 | rev | 提交时间（UTC） | 说明 |
+|---|---|---|---|
+| `nixos-unstable` 分支 head | `c555305170f8bdcc9d420912c04cdf3d6d61d08c` | 2026-12-01T01:18:00Z | GitHub API `branches/nixos-unstable`，消息 `netgen-vlsi: 1.5.331 -> 1.5.334 (#595892)` |
+| `loong-master` fork head | `0ff1aae797fc469769d26895ac2a393ba5a01e17` | 2026-12-01T22:36:36Z | 同上 API；消息 `haskellPackages.{alex,doctemplates}: disable optimization on loongarch64-linux` |
+| 我们锁定（`nixos/flake.lock`） | `6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792` | 2026-11-27T23:15:42Z | 台式机/笔记本当前系统 `27.05.20261127.6aa9dfb` |
+| home-manager（flake.lock） | `5f5abf5eb8de62d954232f3797b5bf4505656b91` | — | 跟随我们锁定的 nixpkgs |
+
+GitHub compare `NixOS/nixpkgs: nixos-unstable...loongson-community:loong-master`：**ahead_by 325 /
+behind_by 0**。其中 9 条是龙芯补丁（见 15.2.2），其余约 316 条是 master 在约 21 小时内领先
+unstable 分支的提交。**含义**：fork 基于 master 而不是 unstable 分支；unstable 分支本身是「构建验证过的
+master 快照」，每天滚动。
+
+> 参考：同一 rev 的 unstable 在 `x86_64-linux` 下顶层属性数也是 28,928（与 loongarch64-linux 相同；
+> 顶层属性名基本与平台无关）。
+
+### 15.2.2 fork 当前的龙芯补丁（compare 窗口内 9 条，2026-12-01T22:36Z rebase）
+
+| 提交 | 内容 | 上游状态（消息原文） |
+|---|---|---|
+| `ebd51ea1e` | `iso_graphical`: enable on loongarch64-linux | `[hack]`，not upstreamable |
+| `e10612894` | `luajit_loongson`: init at 2.1.1784017455 | 我们仓库也在用（`luajit_loongson` 仅 fork 有） |
+| `2239c5536` | `qt6.qtwebengine`: add loongarch64-linux support | not upstreamed |
+| `5af528130` | `vicinae`: stub out `dprint-node` on unsupported platforms | not upstreamed |
+| `15d87b985` | `prometheus`: fix riscv64-linux & loongarch64 build | 可上游化候选 |
+| `270dac250` | `llama-cpp`: fix loongarch64-linux build | not upstreamed |
+| `791238546` | `vscodium`: fix loongarch64-linux build | upstreaming in #591421 |
+| `c2c59ced9` | `ghc`: use quick flavour on loongarch64-linux | 龙芯专用策略 |
+| `0ff1aae79` | `haskellPackages.{alex,doctemplates}`: disable optimization | 龙芯专用策略 |
+
+**结论**：龙芯兼容是「逐包小补丁」模式，补丁量可控、可审计，适合纳入我们的配方管理台账（15.7）。
+
+### 15.2.3 包集对照（两套都以 `loongarch64-linux` 求值）
+
+| 指标 | nixpkgs-unstable `c5553051` | loong-master `6aa9dfb5` |
+|---|---|---|
+| 顶层属性数 | 28,928 | 28,897 |
+| 公共属性 | — | 28,895 |
+| 仅 unstable 有 | 33 | — |
+| 仅 loong-master 有 | — | 2 |
+
+- **仅 unstable 有的 33 个**（按字母序）：`apacheKafka_4_4`、`asciipat`、`bruno-bin`、`chainctl`、
+  `chessh`、`dirlock`、`droast`、`dungeondraft`、`gophie`、`ida-pro`、`jdk27`、`jdk27_headless`、
+  `jre27_minimal`、`leshade`、`limine-install-ng`、`nomm`、`nvtop`、`opencascade-occt_8`、`openjdk27`、
+  `openjdk27_headless`、`openjfx27`、`plangothic`、`procps-ng`、`realrtcw`、`runs-on-cli`、`secilc`、
+  `solidcraft`、`ssuika`、`thtk`、`toothspin`、`twenty`、`wmiexec-pro`、`wxinspector`。
+  其中 JDK 27 家族 6 个属同一批新增；`procps-ng` 是上游新名字（fork 里同时保留旧名 `procps`）。
+- **仅 loong-master 有的 2 个**：`luajit_loongson`（龙芯版 LuaJIT）、`refind`（引导器，上游已移除）。
+- **注意**：顶层属性数不等于「包数」。里面还有库、集合（如 `llvmPackages`、`qt6`）、别名、非派生属性；
+  可构建包数要看 15.3 的实测分级。
+
+复现命令见 15.11。
+
+### 15.2.4 版本漂移抽样（160 个常用名挑样）
+
+对同一批常用包比较 unstable 与 loong-master 的 `.version`：**6 个不同**，其余一致（含 firefox 161.0、
+chromium 158.0.8127.88、libreoffice 26.8.3.1、gcc 16.2.0、go 1.27.4、electron 45.4.1、jdk 21.0.13.1+2）。
+
+| 包 | loong-master | unstable |
+|---|---|---|
+| `discord` | 1.0.168 | 1.0.171 |
+| `podman` | 6.1.4 | 6.2.1 |
+| `linux` | 6.18.65 | 6.18.66 |
+| `linux_latest` | 7.3.6 | 7.3.7 |
+| `perf` | 7.3.6 | 7.3.7 |
+| `bat` | 0.26.1 | 0.27.0 |
+
+**结论**：4 天窗口内版本漂移主要是补丁级；风险不在「版本号差多少」，而在「被 unstable 验证过的构建组合
+我们没跑过」。所以跟进策略应是**跟随分支 rev + 增量化构建 + 自动失败清单**，而不是追版本号。
+
+### 15.2.5 可构建性抽样（eval 层，146 个上游真实包属性）
+
+方法：对 160 个常用包名，在 unstable（loongarch64-linux）上逐个 `tryEval` 派生项路径（`drvPath`，
+即「实例化」）+ `meta.platforms` + `meta.broken`；整个记录深度求值兜底（避免断言泄漏）。
+**eval 用 nixpkgs 默认 config（`allowUnfree = false`、`allowBroken = false`），另用 `allowUnfree = true` 复跑对照。**
+排除 6 个集合属性（`llvmPackages`/`qt6`/`mysql`/`linuxPackages`/`rocmPackages`/`wineWow64Packages`）、
+3 个嵌套名（`python3Packages.*`，需按路径求值，本阶段不纳入）与 5 个上游无此顶层名的样本
+（`wps-office`、`dingtalk`、`ttf-mscorefonts-installer`、`nerdfonts`、`pipewire-jack`，`hasAttr = false`，
+是我们自维护或已改名的名字）后，**146 个上游真实包属性**。
+
+| 结果 | 数量 | 说明 |
+|---|---|---|
+| 可实例化（drvPath 求值成功） | **115（79%）**；`allowUnfree=true` 时 **116** | 其中 112 个 `meta.platforms` 含 `loongarch64-linux`、2 个 platforms 为空（`helix`、`rime-data`）、1 个 `qemu` 平台列表未含龙芯但可实例化（qemu 11.1.2 两边相同） |
+| 不可实例化（默认 config） | 31（21%） | 分三类，见下（另 5 个上游无此顶层名不计入） |
+
+31 个不可实例化的三类（每类都取过错误原文核对）：
+
+1. **C 声明支持龙芯、但实例化失败（9）**：`chromium`、`electron`、`libreoffice`、
+   `telegram-desktop`、`krita`、`kitty`、`zed-editor`、`bpftrace`、`libreoffice-fresh`。
+   这一类说明**「声明支持」不可信**，需要逐包看真实失败原因（多为包内平台断言、缺失依赖或
+   IFD/构建期求值），是「需移植/需补丁」的重点候选。
+2. **B 平台/架构/依赖链排除（20）**：18 个 meta 明确不含龙芯——`google-chrome`、`brave`、`vivaldi`、
+   `discord`、`slack`、`signal-desktop`、`obs-studio`、`blender`、`vscode`、`openjdk`、`jdk`、`dxvk`、
+   `valgrind`、`onlyoffice-desktopeditors`、`wechat`、`qq`、`feishu`、`wemeet`（多为**预编译二进制**：
+   Electron 桌面应用、闭源办公/IM）；另 2 个是依赖链问题：`wine`（x86 专属，错误原文
+   `i686 Linux package set can only be used with the x86 family`）、`mpv`（依赖 `deno` 无龙芯件，
+   见 15.4 #16）。
+3. **E 许可门禁（2）**：`terraform`（BUSL-1.1，`bsl11`；`allowUnfree=true` 可实例化 → 归 A 类（需
+   allowUnfree），是否发布取决于 §15.10 第 3 条 unfree 政策）、`steam`（`unfreeRedistributable`）。
+   这是许可问题，不是龙芯移植问题。
+
+另：`wps-office`、`dingtalk`、`ttf-mscorefonts-installer`、`nerdfonts`、`pipewire-jack` 这 5 个样本名
+上游无此顶层名（`hasAttr=false`），属我们自维护或已改名的名字，不计入 146。
+
+**边界**：drvPath 可实例化只代表「求值层能生成构建计划」，不代表源码能编译、链接、运行通过。
+真实构建成功率必须等第二阶段的批量构建实测（15.3.4），本阶段的数字只用于排优先级。
+
+另外，33 个「仅 unstable 有」的新包里：20 个可实例化；9 个自身声明不含龙芯（`bruno-bin`、`chainctl`、
+`dungeondraft`、`ida-pro`，与 JDK 27 家族 5 个：`jdk27`/`jdk27_headless`/`jre27_minimal`/`openjdk27`/
+`openjdk27_headless`）；4 个自身声明含龙芯、但依赖不支持——`apacheKafka_4_4`→`openjdk-headless-17`、
+`leshade`→`qtwebengine-6.140.0`、`openjfx27`→`openjdk-headless-27`、`twenty`→`dart-sass-1.108.2`；
+0 个 `meta.broken`。
+
+## 15.3 三级分级清单（可直 build / 需移植 / 需补丁）
+
+### 15.3.1 判据
+
+| 级别 | 判据 | 谁能做 |
+|---|---|---|
+| **A 可直 build** | `drvPath` 可实例化；`meta.platforms` 含 `loongarch64-linux`（或 null）；无 `broken`；依赖闭包能从现有缓存（cache.nixos.org / cache.nix4loong.cn / 我们的 stable 源）补齐 | 打包机直接构建、签名、入缓存 |
+| **B 需移植** | 上游明确不支持龙芯：`meta.platforms` 排除、包内断言、或只有 x86_64/aarch64 的预编译产物 | 需要改包定义/找龙芯替代源/推动上游或厂商 |
+| **C 需补丁** | 声明支持但构建失败或运行异常，需要源码/构建参数补丁（fork 的 9 条与我们的 patches 都属此类） | 需要逐包定位，固化为 `nixos/patches/<pkg>/` |
+| D 不在上游 | nixpkgs 里没有（我们自维护：`wps-office`、`dingtalk`、`liblol`、`la-ow-syscall` 等） | 走我们自己的 `nixos/packages/` 规范 |
+
+> 「可实例化」只是 A 的入口条件；构建成功后才是真正的 A。B/C 的划分看「缺的是平台支持还是代码补丁」。
+
+### 15.3.2 数量统计
+
+**本阶段（抽样，146 个上游真实包属性；另 5 个样本名上游无此顶层名，不计入）**：
+
+| 级别 | 数量 | 占比 | 代表样本 |
+|---|---|---|---|
+| A 可直 build（实例化层，默认 config） | 115（`allowUnfree=true` 时 116） | 79% | `firefox`、`gimp`、`inkscape`、`qemu`、`python3`、`nodejs`、`go`、`rustc`、`gcc`、`clang`、`nginx`、`postgresql`、`redis`、`ffmpeg`（待构建层确认）；`terraform` 在 `allowUnfree=true` 时归此档 |
+| B 需移植（平台/架构/依赖链排除） | 20 | 14% | `google-chrome`、`brave`、`vscode`、`discord`、`obs-studio`、`blender`、`openjdk`、`onlyoffice-desktopeditors`、`dxvk`、`wine`（x86 专属）、`mpv`（依赖 deno） |
+| C 需补丁/待定位（声明支持却实例化失败） | 9 | 6% | `chromium`、`electron`、`libreoffice`、`telegram-desktop`、`krita`、`kitty`、`zed-editor`、`bpftrace`、`libreoffice-fresh` |
+| E 许可门禁（非移植问题；`allowUnfree=true` 时 terraform 转 A） | 2 | 1% | `terraform`（BUSL-1.1）、`steam`（unfreeRedistributable） |
+| 不计入（上游无此顶层名） | 5 | — | `wps-office`、`dingtalk`、`ttf-mscorefonts-installer`、`nerdfonts`、`pipewire-jack` |
+
+**全量（28,895 个公共属性）目前没有数字，只有方法**：本阶段只做抽样；全量统计用 15.3.4 的方法跑，
+预计单机几小时内可拿到「实例化层全量分级」，构建层则要按波次推进。
+
+### 15.3.3 代表样本与现有证据
+
+- **C 类里我们已经有现成成果的**：`telegram-desktop`（#30 起的龙芯补丁与构建，进过 stable 缓存）、
+  `libreoffice`（#51 的 26.8.3.1 无 Java 构建，`nixos/packages/libreoffice-loongarch64`）、
+  `qt6.qtwebengine`（fork 补丁）、`ghc`（fork 补丁）、`vscodium`（fork 补丁，上游 PR #591421）、
+  `llama-cpp`、`prometheus`（fork 补丁）。这些证明「C 类可以靠补丁解决」，也说明 C 类应优先复用
+  fork 与 AOSC 的补丁。
+- **B 类的现实路径**：Electron 系（discord/slack/signal/vscode/obs 等）需要 Electron 的龙芯构建
+  （已有社区尝试）或改用替代品；闭源 IM/办公（wechat/qq/wps/dingtalk/feishu）只能等厂商或维持
+  重打包（我们已有 wechat/qq/wps 配方）；`openjdk`/`jdk` 的龙芯支持在 JDK 21+ 上游已有，需要
+  单独引入新版 JDK 包（不在本阶段范围）。
+- **A 类要小心「假可构建」**：`meta.platforms` 是批量声明（`platforms.linux` 已包含
+  `loongarch64-linux`），不代表真能编译。抽查里 `chromium`/`electron` 就属于「声明了但实例化失败」。
+
+### 15.3.4 第二阶段全量分级的方法（可执行）
+
+1. **实例化层全量**：用 nixpkgs 自带的 `nix-eval-jobs`（并行求值器，输出每个属性的 `drvPath` 或错误）
+   对 `loongarch64-linux` 跑一遍，得到 28,895 条记录：成功 / 求值失败（附错误）。先把「求值失败」的
+   按错误类型聚类（平台断言、缺依赖、IFD、递归），即为 C/B 候选清单。若 `nix-eval-jobs` 在龙芯上
+   不可用（需实测），退回「分批 nix-instantiate --eval」脚本，每批 200 个。
+2. **构建层全量**：对实例化成功的包按依赖拓扑分批 `nix build`（15.6 的队列脚本），记录
+   成功/失败/耗时/日志；失败的按错误聚类（源码不兼容、依赖缺、资源不足、超时）。
+3. **产出**：`/srv/unstable-build/state.jsonl` 作为唯一台账；`docs/15` 增补「包台账」表
+   （包名、级别、状态、最后验证 rev、负责人）。
+
+## 15.4 首批试点包清单（20 个，三波推进）
+
+选择标准：使用频率（日常依赖）、依赖深度（是否牵出工具链/图形栈）、补丁复杂度（无/小/大）三者梯度。
+每波有独立验收标准，前一波过关再开下一波。
+
+| # | 包 | 波次 | 选择理由 | 预判难点 / 已有证据 |
+|---|---|---|---|---|
+| 1 | `hello` | W0 | 最小 C 包，验证「构建→签名→发布→客户端命中」全链路 | 无 |
+| 2 | `jq` | W0 | 轻量 C，常用 | 无 |
+| 3 | `ripgrep` | W0 | Rust 生态，验证 Rust 工具链 | 无 |
+| 4 | `fd` | W0 | Rust，轻 | 无 |
+| 5 | `bat` | W0 | Rust，轻（unstable 0.27.0 比 fork 新） | 无 |
+| 6 | `curl` | W0 | 网络/加密依赖链 | 无 |
+| 7 | `git` | W0 | 日常高频 | 无 |
+| 8 | `sqlite` | W0 | C，依赖浅、被大量包依赖 | 无 |
+| 9 | `python3` | W1 | 大量包的基础运行时 | 解释器本身无难题，难在生态 |
+| 10 | `nodejs` | W1 | DSH/前端生态基础（#69 pnpm 已验证可用） | 无 |
+| 11 | `go` | W1 | 服务端工具基础（terraform 等） | 无 |
+| 12 | `rustc` | W1 | 桌面/工具链基础，Rust 生态入口 | 构建重（--cores 4） |
+| 13 | `cmake` | W1 | 构建系统，依赖浅 | 无 |
+| 14 | `neovim` | W1 | 中等复杂度应用，验证 Lua/tree-sitter 依赖 | 无 |
+| 15 | `ffmpeg` | W2 | 多媒体依赖核心，牵出编解码库 | 依赖深、构建久 |
+| 16 | `mpv` | W2 | 播放器，验证 ffmpeg 下游 | 实例化失败：依赖 `deno` 无龙芯件（UOSC 脚本），需先解决 deno 再评 |
+| 17 | `gimp` | W2 | GTK 应用，验证图形栈 | 依赖深 |
+| 18 | `qemu` | W2 | 虚拟化，平台声明异常却可实例化 | 需核对平台声明与运行验证 |
+| 19 | `firefox` | W2 | 浏览器，日常高频；unstable 161.0 可实例化 | 构建重（Rust + 大量补丁） |
+| 20 | `telegram-desktop` | W2 | 我们已有龙芯补丁与构建经验（#30） | 实例化失败，需把补丁带回 unstable 分支 |
+
+**第二阶段（W3，本阶段只列不排期）**：`libreoffice`（#51 配方）、`qt6.qtwebengine`（fork 补丁）、
+`ghc`（fork 补丁）、`chromium`（最难，v8 端口）、`vscodium`（fork 补丁 + 上游 PR #591421）、
+`llama-cpp`、`prometheus`。
+
+**每波验收标准**：
+- W0：8 个包全部构建成功、签名入 unstable 文件缓存、rsync 到 VPS、客户端 `nix path-info --store`
+  命中、`nix profile install` 能从新源拉取；`state.jsonl` 有完整记录。
+- W1：6 个包构建成功；Web/脚本自动化可断点续跑；全量实例化分级跑出首版统计。
+- W2：6 个包中至少 4 个构建成功（`mpv`/`telegram-desktop` 允许带补丁后成功）；失败项有根因记录。
+
+## 15.5 VPS 上 NixOS-Unstable 独立源设计（与现有 stable 源隔离）
+
+### 15.5.1 现状与约束（2026-12-02 实测）
+
+| 对象 | 实测 |
+|---|---|
+| 分发服务器（VPS 43.132.149.98） | Arch x86_64，2 核，1958 MiB 内存，盘 49G 已用 8.3G（余 41G），nginx 1.30.8 |
+| 现有 stable 源 | `/srv/http/cache` 7.0G、2,005 个 narinfo；状态页 `/srv/http/status` 12K；URL `https://loongarch64nix.homebrewloongarch64.site/cache` |
+| 入站带宽（已知瓶颈） | 0.4–0.5 MB/s（≈4 Mbps），首批 6.5 GB rsync 数小时（docs/13 §13.4） |
+| 笔记本打包机 | 8 线程；`/` 866G 空闲；缓存盘 sda 219G 空闲（当前 7.0G）；已有 publish / check-updates / update / gc 四个 timer（docs/13） |
+| 台式机 | 8 核 63 GiB；订阅 stable 源实测命中 |
+
+### 15.5.2 命名、目录与隔离（不与现有源相混）
+
+| 项 | stable（现有） | unstable（本设计） |
+|---|---|---|
+| 文件缓存目录 | `/srv/loongarch64nix-cache`（笔记本）→ `/srv/http/cache`（VPS） | `/srv/loongarch64nix-cache-unstable`（笔记本）→ `/srv/http/cache-unstable`（VPS） |
+| 公网 URL | `https://loongarch64nix.homebrewloongarch64.site/cache` | `https://loongarch64nix.homebrewloongarch64.site/cache-unstable` |
+| 签名密钥 | `loongarch64nix-cache-1`（笔记本 `/etc/nix/loongarch64nix.secret`） | **新密钥** `loongarch64nix-unstable-cache-1`（`/etc/nix/loongarch64nix-unstable.secret`，0600） |
+| 客户端 | substituter + 公钥（现有配置不动） | **单独**增加 substituter + 公钥（用户/机器主动选择加入） |
+| 状态页 | `/status/status.json` | `/status/unstable.json`（构建队列与最近发布） |
+
+隔离理由：
+- **独立密钥**：unstable 源可以单独吊销/轮换，不会波及 stable；客户端可以只信 stable 不信 unstable。
+- **独立目录与 URL**：nginx 静态目录互不覆盖，GC 互不影响，`rsync --delete` 不会误删另一边。
+- **命名规范**：所有 unstable 产物路径、脚本、timer 都带 `unstable` 字样
+  （`loongarch64nix-unstable-publish.service` 等），避免和现有 `loongarch64nix-*` 混淆。
+
+nginx 配置片段（加到现有 server 块）：
+
+```nginx
+location /cache-unstable/ {
+    alias /srv/http/cache-unstable/;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    types { application/x-nix-narinfo narinfo; }
+}
+```
+
+客户端接入片段（可选、与 stable 并列）：
+
+```nix
+nix.settings.substituters = [
+  "https://cache.nixos.org/"
+  "https://cache.nix4loong.cn"
+  "https://loongarch64nix.homebrewloongarch64.site/cache"            # stable
+  "https://loongarch64nix.homebrewloongarch64.site/cache-unstable"   # unstable（可选）
+];
+nix.settings.trusted-public-keys = [
+  "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
+  "cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk="
+  "loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I="
+  "loongarch64nix-unstable-cache-1:<新公钥>"                           # 换成本地生成的公钥
+];
+```
+
+> 注意：Nix 客户端按 substituter 顺序询问，stable 在前、unstable 在后；`nix.settings` 里两者都是
+> 普通 substituter，不做优先级「覆盖」，只是先命中谁用谁。
+
+### 15.5.3 发布流程（可重复，可脚本化）
+
+```sh
+# ① 笔记本：构建（先问上游与 stable 缓存，能命中就不编）
+nix build --keep-going --out-link /srv/unstable-result \
+  --option substituters "https://cache.nixos.org/ https://cache.nix4loong.cn https://loongarch64nix.homebrewloongarch64.site/cache" \
+  --option trusted-public-keys "cache.nixos.org-1:… cache.nix4loong.cn-2:… loongarch64nix-cache-1:…" \
+  <试点包属性列表>
+# ② 签名写入独立的 unstable 文件缓存（完整闭包一起写，客户端不会缺依赖）
+nix copy --to 'file:///srv/loongarch64nix-cache-unstable?compression=zstd&compression-level=5&secret-key=/etc/nix/loongarch64nix-unstable.secret' \
+  $(readlink -f /srv/unstable-result)
+# ③ 同步到 VPS（只增不删；--bwlimit 限速避免挤占 stable 发布）
+rsync -aW --partial --bwlimit=300 /srv/loongarch64nix-cache-unstable/ root@43.132.149.98:/srv/http/cache-unstable/
+# ④ 验证：从任意客户端查一个路径，必须命中并签名通过
+nix path-info --store https://loongarch64nix.homebrewloongarch64.site/cache-unstable /nix/store/<hash>-hello-…
+```
+
+### 15.5.4 容量、带宽与 GC 策略
+
+- **配额**：unstable 目录上限 **20G**（VPS 余 41G，留 20G 给 stable 增长与系统盘）。超过即按「最旧
+  narinfo → 只被它引用的 NAR」删除，再 `rsync --delete` 让 VPS 一致（与 stable 的 gc.sh 同款思路）。
+- **保留策略（待 Human 拍板）**：建议「只保留最近 N=7 天的构建 + 当前试点集」，避免无限增长。
+- **带宽**：试点集每日增量预计 10–200 MB；若单日 > 1G，分两段 rsync 并限速 300 KB/s，安排在
+  stable publish（约 00:04）完成之后（建议 01:00 之后）。
+- **全量 28,895 包不现实**：一个完整 unstable 闭包是 TB 级（每包平均闭包数百 MB 起），VPS 41G 装不下；
+  全量只能「按需构建」——谁要哪个包就构建哪个，或者上对象存储/CDN（Human 决定）。
+
+### 15.5.5 隔离自检清单（每次发布前跑）
+
+1. `nix path-info --store https://…/cache-unstable /nix/store/x` 失败（未发布前）；
+2. stable 的 `publish.sh` 变量与 rsync 目标不含 `unstable`（grep 0 命中）；
+3. unstable 的发布脚本不写 `/srv/http/cache`（grep 0 命中）；
+4. 两套密钥文件互不引用；
+5. 客户端只加 stable 时不请求 unstable（抓包/`--option substituters` 只给 stable 测试）。
+
+### 15.5.6 回滚
+
+- 客户端：从 `substituters`/`trusted-public-keys` 里删掉 unstable 两项，重建系统即可，stable 不受影响。
+- 服务器：nginx 注释掉 `location /cache-unstable/`，目录保留备查或删除。
+- 笔记本：停用 `loongarch64nix-unstable-*` timer，删掉文件缓存目录。
+
+## 15.6 tmux 后台构建自动化设计
+
+### 15.6.1 组件与数据文件（都在笔记本 `/srv/unstable-build/`）
+
+| 文件 | 作用 |
+|---|---|
+| `queue.jsonl` | 待构建队列，一行一个 JSON：`{"attr":"python3","rev":"c5553051…","priority":10,"reason":"wave1"}` |
+| `state.jsonl` | 只追加的构建台账：`{"attr":"hello","rev":"…","drv":"/nix/store/…drv","status":"ok|fail|skip","error_class":"eval|build|network|disk|timeout","duration_s":12,"log":"logs/hello-c555.log"}` |
+| `logs/<attr>-<rev前8位>.log` | 每个包的原始日志（`nix build --print-build-logs` 全量） |
+| `progress.md` | 人读的进度：已建/失败/跳过计数、Top 失败分类、最后更新时间 |
+| `status.json` | 机读状态，供 rsync 到 VPS `/srv/http/status/unstable.json` |
+| `lock` | 单实例锁（`flock`），防止两个 tmux/定时任务同时跑 |
+
+### 15.6.2 构建脚本框架（关键逻辑，伪代码）
+
+```sh
+# run.sh —— 由 tmux 会话或 systemd 调用；单实例；断点续跑
+exec 9>/srv/unstable-build/lock; flock -n 9 || { echo "another run active"; exit 0; }
+REV=$(nix flake metadata --json <unstable-flake> | jq -r .locks...)
+while IFS= read -r item; do
+  attr=$(jq -r .attr <<<"$item")
+  # ① 同一 rev 已成功 → 跳过；同 drv 已失败 → 重试预算 2 次
+  # ② nix build --keep-going --print-build-logs "$attr" 2>&1 | tee logs/…
+  # ③ 判定：exit 0 → ok；错误文本含 "error: …" 分类；磁盘 <100G → 中止并告警
+  # ④ 追加 state.jsonl；成功路径立刻 nix copy 进 unstable 文件缓存（增量发布）
+done < <(jq -c 'select(…)' queue.jsonl)
+```
+
+资源策略（龙芯 8 线程实测经验）：
+- `--cores 4` 给 C++/Rust 重包（GCC/LLVM/Chromium 系，龙芯 GCC 高并发易崩）；
+- `--cores 8` 给轻量 C/Go/纯数据包；
+- `nice -n 10`、`ionice -c 3`；`--max-jobs 1`（单机不同时开两个重构建）；
+- 磁盘守卫：`/nix` 空闲 < 100G 时暂停并先 `nix-collect-garbage --delete-older-than 3d`；
+- 网络守卫：构建前 `curl -m 5 https://cache.nix4loong.cn/nix-cache-info`，失败则等待重试（最多 30 分钟）。
+
+### 15.6.3 tmux 与 systemd 分工
+
+- **tmux**：跑长任务（`tmux new -d -s unstable-build /srv/unstable-build/run.sh`），SSH 断开不影响；
+  Human/主理人 `tmux attach -t unstable-build` 可看实时输出。
+- **systemd timer**：`loongarch64nix-unstable-build.timer` 每日 01:30（stable publish 之后）触发
+  `run.sh`；`Persistent=true` 补跑错过的任务。
+- **巡检整合（复用 #62 的 nvchecker）**：在现有 `nvchecker.toml` 增加源
+  `[nixpkgs-unstable]`（`source=github`, `github=NixOS/nixpkgs`, `branch=nixos-unstable`,
+  `risk="info"`）；`check-updates.sh` 发现 rev 变化时调用 `enqueue-unstable.sh <旧rev> <新rev>`，
+  只把「试点集 + 上次失败项」入队（不做全量）。
+- **状态回传**：`progress.md` 生成后 rsync 到 VPS `/srv/http/status/`，落地页可读。
+
+### 15.6.4 降低 token 的做法
+
+- 构建进度只落盘（`progress.md` / `status.json`），agent 与 Human 只看摘要，不读全量日志；
+- 失败只在 `progress.md` 顶部列「Top 10 失败 + 错误类」，需要深挖时再 `tail -50 logs/<pkg>.log`；
+- 定时巡检只回一行结论（成功/失败数、新增失败包名），避免每轮对话重述。
+
+### 15.6.5 与现有 stable 管线的关系
+
+- 两条独立队列、独立缓存目录、独立 timer；**stable 优先**（用户日常系统先保证），unstable 在
+  stable publish 完成后再跑；
+- 共用同一台笔记本与同一份源码仓（`/srv/loongarch64nix-src`），但 unstable 不修改 stable 的分支锁定
+  （stable publish 跟随仓库锁定的 nixpkgs；unstable 用显式 rev，见 15.7.6）。
+
+## 15.7 GitHub 配方管理规范草案（按 NixOS 官方打包要求）
+
+### 15.7.1 目录结构与注册（沿用现有布局）
+
+```
+nixos/
+├── packages/<name>/default.nix        # 单包配方（现有 15 个包目录都用这个布局，另有 1 个 HM 模块文件）
+├── packages/<name>/patches/*.patch    # 该包专用补丁（可选）
+├── packages/<name>/README.md          # 该包说明（可选但推荐）
+├── patches/<pkg>/                     # 跨包/大补丁集（如 dsh-node-addon-loongarch、pnpm）
+└── flake.nix                          # overlay 注册（现有 loongarchFixes / upstreamV2raya 模式）
+```
+
+- 新包通过 flake 的 overlay 或 `pkgs.callPackage ./packages/<name> { }` 注册，**不复制整棵 nixpkgs**；
+- 命名：目录小写连字符（`linux-kernel-org`），属性名跟随 nixpkgs 约定；
+- 版本写在 `default.nix` 的 `version`，来源（URL + hash）必须在文件内可复现。
+
+### 15.7.2 元数据与质量门槛
+
+```nix
+meta = {
+  description = "…";
+  homepage = "…";
+  license = lib.licenses.<id>;
+  platforms = lib.platforms.linux;   # 若包只支持某些架构，必须显式列 loongarch64-linux
+  maintainers = [ ];                 # 空也行，但不要写别人
+  broken = <条件>;                   # 龙芯不适用时显式 broken，避免被误构建
+};
+```
+
+门槛（每个包合并前必须过）：
+1. `nix-instantiate --parse nixos/packages/<name>/default.nix` 通过；
+2. `nix flake check` 通过（会评估系统闭包）；
+3. `nix build .#<attr>` 成功（本机或打包机）；
+4. 补丁文件头有来源/原因/上游状态注释；
+5. 隐私扫描（用户名/token/密钥/IP 五口径，同 #65）通过。
+
+### 15.7.3 补丁管理
+
+- 每个补丁文件头注释四项：**来源**（上游 commit/PR/AOSC 链接）、**原因**（龙芯哪里不兼容）、
+  **上游状态**（未提交/PR 号/已合并）、**失效条件**（升级到哪个版本应删除）；
+- 上游已合并的补丁在下次同步时移除并记录（`git log` 可查）；
+- 借鉴 AOSC OS 等发行版的补丁，必须注明来源与许可（GPL 补丁随包许可，注意兼容性）；
+- 补丁集目录名与包名一致；fork 的 9 条补丁在跟进时优先核对是否可复用/上游化。
+
+### 15.7.4 文档模板（每个包 README）
+
+```markdown
+# <name>
+- 用途 / 版本 / 来源（URL + rev + hash）
+- 龙芯改动：补丁列表与原因
+- 构建：nix build .#<attr>
+- 验证：运行命令与预期输出
+- 已知问题 / 上游状态
+```
+
+`docs/15` 维护一张**包台账**：包名、级别（A/B/C/D）、状态（待建/通过/失败/补丁中）、最后验证 rev、
+负责人。跟进 unstable 时以台账为唯一事实来源。
+
+### 15.7.5 提交规范
+
+- 一次提交一个包（或一个明确的小类）：`pkg(<name>): <动作> (<上游版本号或 rev>)`；
+- 补丁修复单独提交：`patch(<name>): <问题> (upstream <PR/issue>)`；
+- 不提交任何身份文件（`identity.json`、密钥、含用户名的配置）；不提交构建产物。
+
+### 15.7.6 与 unstable 跟进的关系
+
+- **stable 管线**：跟随仓库 `flake.lock` 锁定的 nixpkgs（现有 publish.sh 已如此，不自动 `flake update`）；
+- **unstable 管线**：用**显式 rev**（每次入队记录 rev），不直接跟随分支（fork 会 rebase/强推，
+  分支 head 可变）；rev 升级是「仓库维护动作」，由人/PMO 决定何时把 `flake.lock` 切到新 rev；
+- 两条管线共用同一套配方与补丁，区别只在「锁定的 nixpkgs rev 与发布的缓存目录」。
+
+## 15.8 里程碑（建议）
+
+| 里程碑 | 内容 | 验收标准 | 预计 |
+|---|---|---|---|
+| M1 | 管线骨架 + W0 八个包 | 构建成功、签名入 unstable 源、VPS 可访问、台式机 `nix path-info` 命中；`state.jsonl` 完整 | 1–2 天 |
+| M2 | W1 六个包 + 全量实例化分级 | 6 包构建成功；28,895 条记录产出 A/B/C 首版统计；失败聚类报告 | 3–5 天 |
+| M3 | W2 六个包 + 构建层失败清单 | ≥4 包成功；失败项有根因；≥3 个补丁固化进仓库；`nix flake check` 过 | 1–2 周 |
+| M4 | W3 + 每日增量 + 台账 | 每日 timer 稳定跑、状态页可读、台账更新；每周复盘一次 | 持续 |
+
+## 15.9 风险与边界
+
+1. **VPS 容量/带宽**：41G 空闲、入站 0.4–0.5 MB/s，决定 unstable 只能做试点集与按需构建；
+   全量镜像不可行（见 15.5.4）。
+2. **单机算力**：笔记本 8 线程单机同时承担 stable 发布与 unstable 构建；必须排队并限制并发，
+   否则 stable 发布会被拖慢。
+3. **上游 rebase**：loong-master 会 rebase/强推（同一补丁消息在 11-27 与 12-01 两个 head 重复出现），
+   任何自动化都不能引用分支名，必须用 rev（15.7.6）。
+4. **eval 与构建的差距**：本阶段 115/146 是实例化层数字，真实构建成功率会更低；不要用抽样数字
+   对外承诺。
+5. **unfree 再分发**：stable 源已按 Human 决定发布 unfree（docs/13 §13.1）；unstable 是否沿用
+   同一政策需要 Human 再确认（尤其 wechat/qq/wps 等重打包件）。
+6. **补丁许可**：AOSC 补丁在 GPL 兼容性上要逐项核对，台账记录来源。
+7. **本阶段未做**（明确边界）：批量构建、VPS 上的 unstable 实际部署、补丁移植实测、全量分级数字。
+   这些都留给第二阶段（M1 起）。
+
+## 15.10 待 Human / PMO 决策
+
+1. **VPS 带宽/存储**：维持现状（试点集 + 按需构建）还是升级套餐/加 CDN（决定是否可能全量）？
+2. **unstable 保留策略**：只保留最新构建，还是保留最近 7 天？超过配额如何删？
+3. **unfree 包**：unstable 源是否与 stable 一样发布 unfree 重打包件？
+4. **试点清单**：15.4 的 20 个包是否按此顺序开工（W0→W1→W2）？
+5. **上游补丁**：fork 的 9 条里 `prometheus`、`vscodium`（PR #591421）可上游化，是否安排提 PR？
+6. **资源**：unstable 构建期间是否允许占用笔记本（会与 stable publish 抢 CPU/带宽）？
+
+## 15.11 复现命令与数据出处
+
+```sh
+# ① 包集计数与差异（在台式机，loongarch64；--impure 允许 fetch 未锁定的 github 源）
+nix eval --impure --json --expr '
+let
+  up = import (builtins.getFlake "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c") { system = "loongarch64-linux"; };
+  lm = import (builtins.getFlake "github:loongson-community/nixpkgs/6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792") { system = "loongarch64-linux"; };
+  upN = builtins.attrNames up; lmN = builtins.attrNames lm;
+in { up = builtins.length upN; lm = builtins.length lmN;
+     upOnly = builtins.length (builtins.attrNames (builtins.removeAttrs up lmN));
+     lmOnly = builtins.length (builtins.attrNames (builtins.removeAttrs lm upN)); }'
+# 实测输出：{"up":28928,"lm":28897,"upOnly":33,"lmOnly":2,"common":28895}
+# 首跑若报 "expected a list but found a set"，原样重跑一次即可（首次 fetch loong-master tarball 的瞬时状态）
+
+# ② 版本漂移抽样：对常用包名比较两个包集的 .version（脚本见 15.2.4 的样本）
+# ③ 可构建性抽样：对每个包名 tryEval (builtins.seq p.drvPath true) + meta.platforms + meta.broken；
+#    默认 config 下 146 个上游真实包属性中 115 可实例化，allowUnfree=true 时 116（terraform 转可实例化）；
+#    5 个上游无此名的样本名不计入。结果：/tmp/sample3.json（台式机，2026-12-02 23:29 UTC+8）
+```
+
+数据文件（台式机临时目录，供复核；重启会消失，结论已写入本文）：
+`/tmp/updiff.json`（包集差异）、`/tmp/sample3.json`（146 个上游真实包 + 5 个上游无此名的抽样明细）。
+
+分支/提交数据来自 GitHub API：
+- `https://api.github.com/repos/NixOS/nixpkgs/branches/nixos-unstable`
+- `https://api.github.com/repos/loongson-community/nixpkgs/branches/loong-master`
+- `https://api.github.com/repos/NixOS/nixpkgs/compare/nixos-unstable...loongson-community:loong-master`
+
+机器与缓存状态：台式机 8 核/63 GiB；笔记本 `/srv/loongarch64nix-cache` 7.0G、缓存盘 219G 空闲；
+VPS 49G 盘 8.3G 已用、stable cache 7.0G/2005 narinfo；入站带宽 0.4–0.5 MB/s（docs/13 §13.4 实测）。
+
+## 15.12 M1 执行记录：管线骨架 + W0 八包发布（#73，2026-12-03）
+
+**结论**：M1 最小闭环完成——管线骨架落地（断点续跑 / 单实例 / 进展文件）、W0 八包从
+loong-master `0ff1aae` 构建成功、签名入独立 unstable 源、VPS 分发可访问、台式机从新源拉取并通过签名校验。
+与 stable 源全程隔离（独立目录 / 独立密钥 / 独立 URL），stable 未受影响。
+
+### 15.12.1 执行参数
+
+| 项 | 值 |
+|---|---|
+| nixpkgs rev | `0ff1aae797fc469769d26895ac2a393ba5a01e17`（loong-master，2026-12-01T22:36Z） |
+| 构建机 | 笔记本 192.168.50.244（8 线程，`/nix` 余 866G） |
+| 管线目录 | 笔记本 `/srv/unstable-build/`；仓库内 `nixos/unstable-build/` |
+| 签名键 | `loongarch64nix-unstable-cache-1`（公钥 `wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U=`；私钥 `/etc/nix/loongarch64nix-unstable.secret` 0600，只在笔记本） |
+| 独立缓存 | 笔记本 `/srv/loongarch64nix-cache-unstable` → VPS `/srv/http/cache-unstable/` |
+| 公网 URL | `https://loongarch64nix.homebrewloongarch64.site/cache-unstable` |
+| 调度 / 保留 | 夜间 01:00–06:00；保留最近 7 天（PMO 2026-12-03 采信的决策） |
+
+### 15.12.2 管线（已实现并测试）
+
+文件：`queue.jsonl`（队列）、`run.py`（驱动）、`publish.sh`（签名+同步）、`README.md`（使用与运维）；
+运行时台账：`state.jsonl`、`logs/<pkg>-<rev8>.log`、`progress.md`、`status.json`、`lock`。
+
+- **断点续跑**：同 `(pkg, rev)` 已有 `status=ok` 且输出路径仍在 store → 跳过。测试：伪造 hello 的 ok 记录后
+  重跑，输出 `[skip] hello 已完成`，其余继续。
+- **单实例**：`flock` 独占锁。测试：两实例并发，第二个输出 `another run active；退出`。
+- **失败检查**：记录 exit code、耗时、错误首行；默认失败项跳过（`--retry` 可重试）；dry-run 记录
+  `status=dry`，不计入尝试次数，不污染 ok 判断。
+- **预评估**：正式构建前先 `--dry-run` 看本地构建量（本次：11 个派生需本地构建、29 条路径需下载 27 MiB）。
+
+### 15.12.3 W0 八包结果（8/8 `status=ok`）
+
+| 包 | 耗时(s) | store path |
+|---|---|---|
+| hello | 1.4 | `/nix/store/bp6xdhnkv7jbf68dzrlw3v6d5yiix613-hello-2.12.3` |
+| jq | 0.4 | `/nix/store/gknpzw8xbs3niw9d79rjw7qxf9q6c5r1-jq-1.8.2-bin` |
+| ripgrep | 0.8 | `/nix/store/lklf080iwmq30smpidnlx3szz8rkllv9-ripgrep-16.0.0` |
+| fd | 180.6 | `/nix/store/mcw8yxq16vsfszqs5ycas7y5kkxbs5pw-fd-10.5.2` |
+| bat | 4.3 | `/nix/store/xww04fyy8wzsng2yw7fynn8l2s0fnh4v-bat-0.27.0` |
+| curl | 0.7 | `/nix/store/v2n8hq9rwj6pwkl3dykh34cvp0h43snh-curl-8.23.0-bin` |
+| git | 0.9 | `/nix/store/86jas2k4jwfarcbr3p0na7h57wssknkf-git-2.56.1` |
+| sqlite | 1.9 | `/nix/store/g6874ni50nik3a4ajvisv4aaiplifx8i-sqlite-3.54.0-bin` |
+
+合计 3m11s（fd 是唯一真实编译，其余为缓存/本地 store 命中）。每包原始日志在笔记本
+`/srv/unstable-build/logs/<pkg>-0ff1aae.log`。
+
+### 15.12.4 签名与分发
+
+- `nix copy --to 'file:///srv/loongarch64nix-cache-unstable?compression=zstd&compression-level=5&secret-key=/etc/nix/loongarch64nix-unstable.secret'`：
+  **101 个 narinfo / 154 MB**，每条都带 `loongarch64nix-unstable-cache-1` 签名（含依赖闭包，客户端不会缺依赖）；
+  `nix-cache-info` 设置为 `StoreDir: /nix/store`、`WantMassQuery: 1`、`Priority: 40`。
+- VPS nginx 新增 `location /cache-unstable/`（改前已备份原配置；`nginx -t` 通过后 reload；stable `/cache/`
+  仍返回 200）。隔离校验：本管线不写 stable 目录，stable `publish.sh` 也不写 unstable 目录。
+- `rsync -aW --bwlimit=300` 到 VPS 用时 **8m49s**；`/cache-unstable/nix-cache-info` → **200**，101 条 narinfo 在线。
+
+### 15.12.5 客户端命中验证（台式机）
+
+```sh
+nix copy --from https://loongarch64nix.homebrewloongarch64.site/cache-unstable \
+         --to 'local?root=/tmp/cacheUnstableTest' \
+         --option trusted-public-keys 'loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U=' \
+         /nix/store/bp6xdhnkv7jbf68dzrlw3v6d5yiix613-hello-2.12.3
+# 实测：COPY_EXIT=0；hello 及其依赖（glibc 等）均从 unstable 源拉取，签名校验通过
+```
+
+客户端 opt-in 配置（不改现有系统；仅在需要用时添加）：
+
+```nix
+nix.settings.substituters = [
+  "https://cache.nixos.org/"
+  "https://cache.nix4loong.cn"
+  "https://loongarch64nix.homebrewloongarch64.site/cache"
+  "https://loongarch64nix.homebrewloongarch64.site/cache-unstable"
+];
+nix.settings.trusted-public-keys = [
+  "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
+  "cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk="
+  "loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I="
+  "loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U="
+];
+```
+
+### 15.12.6 决策记录（2026-12-03，PMO 采信 Human 自动决策）
+
+1. VPS 带宽/存储：维持「试点集 + 按需构建」（不升级套餐）；
+2. unstable 源保留：**最近 7 天**（便于回退与依赖完整性）；
+3. unfree：沿用 stable 的全量发布政策；
+4. 试点顺序：W0 → W1 → W2；
+5. 上游 PR：暂不安排（先完成试点）；
+6. 笔记本占用：允许，夜间 01:00–06:00（与 stable 每日发布 00:06 错开）。
+
+### 15.12.7 隔离自检与回滚
+
+- 自检：本管线脚本只写 `/srv/loongarch64nix-cache-unstable` 与 `/srv/http/cache-unstable/`；client 验证用
+  显式 `--from` URL + 公钥，未改台式机 `substituters`。
+- 回滚：客户端删除 unstable 两项配置；VPS 注释 `location /cache-unstable/` 并 reload；笔记本停用调度并删除
+  `/srv/loongarch64nix-cache-unstable`（stable 全程不受影响）。
+
+### 15.12.8 边界与下一步
+
+- 本卡只做 M1：W1/W2、全量分级（§15.3.4 的 nix-eval-jobs 方法）、系统级 substituter 切换均未做；
+- 下一步：把 W1 六包（`python3`/`nodejs`/`go`/`rustc`/`cmake`/`neovim`）加入 `queue.jsonl` 用同一管线构建；
+  失败项按 `state.jsonl` 分类统计，为 P3 的批量分级提供数据。

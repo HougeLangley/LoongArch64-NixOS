@@ -410,7 +410,7 @@ nixos-rebuild boot --flake .#loongarch64-heavy   # BOOT_EXIT=0，Gen 6 成为默
 
 ### 14.6 遗留与边界
 
-- `node-addon-system`（沙箱 / 会话持久化）未接：DSH 启动与 Web GUI 不需要它；登录后用工具/会话持久化会用到，源码公开，构建需 `musl-gcc` 与 sparse 检出的 `patches/`，拆后续卡。
+- `node-addon-system`（沙箱 / 会话持久化）未接：DSH 启动与 Web GUI 不需要它；登录后用工具/会话持久化会用到，源码公开，构建需 `musl-gcc` 与 sparse 检出的 `patches/`，拆后续卡。**→ #66 已补上（§20）：其实不需要 pnpm 工作区也不需要 musl，npm 包随附的 `src/flock.c` 一条 `cc` 就能编。**
 - DSH 本体在用户 `~/.local`（不在 NixOS 系统闭包）：系统只提供 node 与启动器；`npm update -g @deepseek-ai/dsh` 会重建 node_modules 冲掉平台包，升级后需重跑 `install.sh`。
 - token 机制（#44 实测更正）：带 token 的 URL 每次访问都返回 303 并下发新的 `dsh-auth-*` cookie（HttpOnly、SameSite=Strict、30 天），之后靠 cookie 访问；token 本身不是一次性（Human 用过 6 分钟后同一 token 仍可换到新 cookie）。手动访问不带 token 的 `http://127.0.0.1:3080` 只会看到「Connect to this Host」401 页（不是故障）；用 `curl -L` 不带 cookie jar 去测 token URL 也会得到 401，属测试方法问题，不是服务故障。
 - 身份文件 `/root/identity/identity.json` 只放目标机（0600），不入库；每次重新同步部署副本后必须重跑 `apply-local-identity.sh`。
@@ -720,3 +720,87 @@ HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同）
 - **回滚预案**：systemd-boot 菜单 timeout 5，保留 10 个代次（9 个是 7.3.6），开机选上一代即可；7.3.7 只是 stable 补丁版，补丁集与 7.3.6 完全相同。
 - **纵深防御**：DPM=high 的 udev 规则与服务保留（第一档），120Hz 保留（Human 指定）。
 
+## 20. 台式机 DSH 新建会话失败：补上 node-addon-system 的 loong64 平台包（#66，2026-12-02）
+
+### 20.1 现象与根因（证据级）
+
+- **现象**：Human 在桌面 DSH（Web GUI）里新建会话失败，报
+  `Cannot find module '@deepseek-ai/node-addon-system-linux-loong64/package.json'`，Require stack 指向
+  `~/.local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/node-addon-system/lib/flock.js`。
+- **错误发生在会话层，不是启动层**：`dsh web` 进程（pid 14363）16:46 起一直活着、日志里也没有这条错误。
+  新建会话时，会话持久化后端（`dsh-session-persistence-jsonl` / `-sqlite`）要给 `session.lock` 上写租约：
+  `SessionWriteLease.acquire()` → `open(path, "w")` → `tryLockExclusive(fd)` → `lib/flock.js` 里的
+  `require.resolve('@deepseek-ai/node-addon-system-linux-loong64/package.json')` 抛 MODULE_NOT_FOUND（没有回退分支）。
+  现场：Human 的 `~/.dsh/sessions/--home-<用户名>--/session-04e53145-…/` 只有一个 0 字节 `session.lock`
+  （mtime 20:25:45），没有会话日志——正是 open 成功、加锁抛错的位置。隔离复现：把入口包复制到一棵没有平台包的
+  node_modules 里调用 `tryLockExclusive`，得到逐字相同的错误与 Require stack。
+- **根因**：`@deepseek-ai/node-addon-system` 0.1.2 的 `optionalDependencies` 只列了 darwin-arm64 / darwin-x64 /
+  linux-x64 / linux-arm64 四个平台包，npm 在 loongarch64 上 os/cpu 都不匹配，一个都不装。和 #43 的
+  require-builtin 缺平台包是同一类问题（上游 CI 没发 loong64 件），但 `flock.c` 是纯 Node-API v8 的 C 代码，
+  **不需要 #44 的 LoongArch64 解码器补丁**（任务描述里的"移植补丁"在这里用不上）。
+- **源码来源**：npm 包随附 `src/flock.c`（sha256 `c1aa773c…`）与 `src/main.c`（`0b3f13a6…`），与 deepseek-harness
+  仓库 tag `dsh-v0.2.3-alpha.3` 的 `native/system/packages/entry/src/` 同名文件逐字节一致；上游构建脚本
+  `native/system/scripts/build.ts` 对 glibc flock 插件就是一条 `cc` 命令（参数见 20.2），不需要 pnpm 工作区。
+
+### 20.2 修复：可复现脚本 + 平台包
+
+`nixos/patches/dsh-node-addon-loongarch/install-system-addon.sh`（新增，以安装 DSH 的用户运行，幂等）：
+
+1. 核对目标机是 linux/loong64/glibc，读出已装入口包版本（0.1.2）；
+2. 取入口包自带的 `src/flock.c`，`cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -DNAPI_VERSION=8
+   -I <node>/include/node -shared`（与上游 build.ts 逐字一致）→ `bin/glibc/system.node`；
+3. `BUILD_LANDLOCK=1` 时再编沙箱 Landlock 启动器 `bin/landlock-run`（上游用 musl 静态链接；龙芯没有现成 musl
+   交叉编译器，改 glibc 静态链接。系统没有 libc.a 时自动 `nix build … glibc.static`，走二进制缓存 4.8 MiB；
+   装入前检查 0 个 NEEDED 并跑 `--probe`）；
+4. 按上游 linux-arm64 平台包形态组装 `package.json`（os=linux、cpu=loong64、version 对齐入口包）、`prebuilds.json`、
+   README、LICENSE，`npm pack` 留一份 tgz；
+5. 装入 `~/.local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/node-addon-system-linux-loong64/`；
+6. 自验证：从入口包自己的 `lib/flock.js` 位置 `require.resolve`（与 DSH 完全相同的解析上下文）→ 父进程真上锁 →
+   子进程争用必须 `EAGAIN`（errno 11）→ 释放后子进程拿到锁；Landlock 用 DSH 自己的 `landlock-run` 模块
+   `launcherPath()` + `probe()` 必须不是 `unusable`。
+
+装入结果（台式机，2026-12-02 21:06）：
+
+| 文件 | 大小 | sha256 | 说明 |
+|---|---|---|---|
+| `bin/glibc/system.node` | 70600 B | `cb8a8e55356df2a73bcf9bc8f8de8c786559da506b252b5a3cf98f1d64539bbf` | ELF64 DYN LoongArch；导出 `napi_register_module_v1` / `node_api_module_get_api_version_v1`，与上游 arm64 件同一组符号；NEEDED 只有 libc.so.6。三次独立构建哈希相同 |
+| `bin/landlock-run` | 728656 B | `7304b667a1b41c598f30dd415ed276b6347bf991963e081c379cdd8663287e7b` | ELF EXEC LoongArch，0 个 NEEDED（全静态）；`--probe` → `landlock: fully enforced` |
+| `package.json` / `prebuilds.json` / `README.md` / `LICENSE` | — | — | 版本 0.1.2；prebuilds 里 landlock 标为 `static-glibc`（不是上游的 `static-musl`） |
+
+不改 DSH 本体、不改系统闭包，只在用户 `~/.local` 的 node_modules 里新增一个目录（回退 = 删掉该目录）。
+正在运行的 `dsh web` **不用重启**：`flock.js` 的 `loadBinding()` 是懒加载，`require.resolve` 失败不缓存，下次加锁直接用新包。
+
+### 20.3 验证
+
+- **上游自己的测试套件跑我们的构建**（在 #43 留下的 deepseek-harness 克隆 `native/system` 副本里，平台包按上游
+  `test/link-platform.mjs` 链接）：
+  - `node --test test/flock.test.js`：**23/23 通过**（643 ms）——同 fd 重取、分开 open 争用、不同文件并行、关 fd 让位、
+    关另一 fd 不释放、EBADF、原生参数错误、回调异步且请求局部、回调抛异常成 uncaught、并发各自 errno、两个子进程互斥、
+    SIGKILL 后释放、worker 终止两阶段、与独立 C flock（exclusive/shared）双向互操作、advisory 不挡读写、继承 fd 共享锁。
+  - `NALR_REQUIRE_LANDLOCK=1 node --test test/launcher.test.js`：**通过**，`probe → full`——用法错误 125、探测、受限 exec 退出码透传、
+    未授权写入不落盘、授权写入落盘、规则跨 execve 传给嵌套子进程、打不开的授权根 fail-closed。
+- **脚本自验证输出**（21:06）：`require.resolve OK` → `parent: acquired` → `child: EAGAIN errno 11` → `child: acquired` →
+  `launcherPath() -> …/node-addon-system-linux-loong64/bin/landlock-run` → `probe() -> full`，INSTALL_EXIT=0。
+- **隔离实例（Human 场景等效，不碰 Human 的 ~/.dsh）**：用 DSH 自己的 `JsonlSessionPersistence`（root=/tmp/dsh66-iso/sessions）
+  `create()` 2 ms 成功，目录里出现 `session.lock`（0 B）+ `session.v4.jsonl.zstd`（147 B）；重复 create 被
+  `SessionAlreadyExistsError` 拒绝（语义正确）。对比修复前：Human 的会话目录只有 `session.lock`。
+- **修复前复现**：没有平台包的 node_modules 里同样调用 → 逐字相同的 `Cannot find module …` 与 Require stack。
+- **Human 一眼确认（2026-12-02 23:25）**：在桌面 DSH GUI 里重新新建会话、发一条会用到工具的消息，无报错、一切正常——
+  隔离验证与真实场景一致（现在 Landlock 一档可用；bwrap 不在系统闭包，所以此前沙箱链两档都不可用）。
+- **23:20 独立复核（玄策接手 #66 后按 README-QA 复跑）**：脚本幂等重跑 `INSTALL_EXIT=0`，重装后两件哈希与上表逐字节相同；
+  上游测试 `flock.test.js` 23/23、`launcher.test.js` ok；隔离实例 `create()` 2 ms 成功（`session.lock` 0 B +
+  `session.v4.jsonl.zstd` 146 B，重复 create 被 `SessionAlreadyExistsError` 拒绝）；运行中的 `dsh web`（pid 14363，已运行 6h34m）
+  未受影响，Human 的 `~/.dsh` 未被触碰（mtime 仍为 16:55）。
+
+### 20.4 持久性与边界
+
+- 平台包是 `~/.local` node_modules 里的文件，跨重启持久；`npm update -g @deepseek-ai/dsh` 会重建 node_modules 把它冲掉——
+  **升级 DSH 后重跑两个脚本**：`install.sh`（require-builtin）与 `install-system-addon.sh`（本卡），都幂等。
+- `landlock-run` 是 glibc 静态链接、只作本机使用，不是上游同形态（musl）的再分发件；要上游同形态需要 loongarch64 的 musl
+  交叉编译器（nixpkgs 里只有 .drv，没有现成件）。
+- 上游工具缺口：`native/system/scripts/repo.mjs` 的 `E_MACHINE` 表只有 `x64: 62 / arm64: 183`，不认 loong64
+  （EM_LOONGARCH = 258），所以 `verify-launcher-binary.mjs` 对我们的包报 "unsupported or missing os/cpu metadata"。
+  若将来为 node-addon-system 提上游 PR（同 #43/#44 的 PR 路径，见 docs/09 §10），需一并加表项与 CI 矩阵。本卡**未发帖**
+  （这是补本地缺件，不是上游 bug 报告，且没有稳定的 PR 准备）。
+- 版本快照：DSH 0.2.3-alpha.2、node-addon-system 0.1.2、node 24.22.3（nixpkgs nodejs-slim，含头文件）、GCC 16.2.0、glibc 2.44、内核 7.3.7。
+- 其他文档里的"node-addon-system 尚未接入"表述（docs/00 §DSH、docs/11 §3.5）不在本卡写域，已在 Thread 里提请负责人更新。

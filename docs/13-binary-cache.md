@@ -107,3 +107,33 @@ flake 输出 `nixosConfigurations.loongarch64-laptop`。脚本用 `builtins.read
 分层：内核 / 内核模块 / 兼容层 / 工具链类只检出告警，不自动构建（半自动：人工补丁适配审核 → 笔记本 Canary 构建 → 验证 → 放行）；
 nixpkgs 提供的包随每日 publish 跟随分支 HEAD 自动更新。架构、配置与端到端用例（内核 7.3.7）见 `docs/14-autoupdate.md`。
 
+
+## 13.9 源设计：NixOS-Unstable 独立分发源（#71，2026-12-02 设计稿）
+
+按 Human #67 要求「在 VPS 专门创建一个源是 NixOS-Unstable 的，不要与目前的相混」，独立源设计如下
+（完整评估与规划见 `docs/15-unstable.md`；本阶段是设计稿，尚未在 VPS 落地）：
+
+| 项 | stable（现有，§13.1） | unstable（设计） |
+|---|---|---|
+| 文件缓存目录（笔记本） | `/srv/loongarch64nix-cache` | `/srv/loongarch64nix-cache-unstable` |
+| VPS 目录 | `/srv/http/cache` | `/srv/http/cache-unstable` |
+| 公网 URL | `https://…/cache` | `https://…/cache-unstable` |
+| 签名密钥 | `loongarch64nix-cache-1` | **新密钥** `loongarch64nix-unstable-cache-1`（单独生成/单独吊销） |
+| 状态页 | `/status/status.json` | `/status/unstable.json` |
+| 客户端 | substituter + 公钥（现有） | 可选追加（用户主动加入，不影响只加 stable 的机器） |
+
+**隔离保证**：目录、URL、密钥、状态文件四者都分开；stable 的 `publish.sh` 不写 `cache-unstable`，unstable
+的发布脚本不写 `cache`（每次发布前 grep 自检）；`rsync --delete` 只作用于各自目录。
+
+**发布形态**：与 stable 相同——`nix copy --to 'file://…?compression=zstd&compression-level=5&secret-key=…'`
+按完整闭包签名写入，再 `rsync` 到 VPS；客户端用新公钥校验。构建在笔记本上用 tmux 队列脚本（断点续跑、
+失败分类、`state.jsonl` 台账）进行，`loongarch64nix-unstable-build.timer` 每日 01:30（stable publish 之后）
+触发，进度与失败摘要经 `status.json` 回传 VPS。
+
+**容量约束（实测，2026-12-02）**：VPS 盘 49G、已用 8.3G（余 41G）、入站 0.4–0.5 MB/s；stable cache 已占
+7.0G（2,005 narinfo）。因此 unstable 源**先只放首批试点集与系统闭包**（预计 GB 级），目录配额 20G，
+超过按「最旧 narinfo → 只被它引用的 NAR」清理。全量 28,895 包的闭包是 TB 级，VPS 现配置装不下——
+是否扩到全量（升级带宽/加对象存储或 CDN）待 Human 拍板（`docs/15-unstable.md` §15.10）。
+
+**回滚**：客户端删掉 unstable 的 substituter 与公钥即可；服务器注释 nginx `location /cache-unstable/`；
+笔记本停用 unstable timer 并删除其文件缓存。stable 全程不受影响。
