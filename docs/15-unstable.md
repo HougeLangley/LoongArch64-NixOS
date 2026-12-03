@@ -1179,9 +1179,13 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
 
 - **问题**：本卡 ad-hoc 构建 7.4.7 时只改了仓库，未 `nixos-rebuild switch`——store 里的 queue/run.py 仍是 #78 版本
   （queue 无 v7.4.7、run.py 无 `--only/--force`），12-04 01:09 nightly 已用旧 store 队列覆盖运行时。
-- **修复（#79 返工）**：从仓库当前状态 `nixos-rebuild switch`；随后 `systemctl cat` 指向新 store 单元、
-  store 队列含 v7.4.7、store run.py 含 `--only/--force`；再手动 `install` store 队列到 `/srv/unstable-build/queue.jsonl`，
-  对运行时 queue 的 telegram expr 求值应为 **7.4.7**。
+- **修复（#79 返工，已执行）**：从仓库当前状态 `nixos-rebuild switch` → **current-system
+  `msyyizp78w396pan8kxwlfyw3p5b1rnr-nixos-system-loongarch64-laptop-27.05.20261127.6aa9dfb`**
+  （SWITCH6_EXIT=0）；`systemctl cat` 指向新单元脚本 `3jl6f2h8…-unit-script-loongarch64nix-unstable-build-start`，
+  其引用的 **store 队列 `5r0jfmbr…-loongarch64nix-unstable-queue.jsonl` 含 `v7.4.7`（grep -c = 1）**、
+  **store run.py `q75ql7kg…-loongarch64nix-unstable-run.py` 含 `--only`（2 处）与 `--force`（1 处）**；
+  再 `install` 该 store 队列到 `/srv/unstable-build/queue.jsonl`（70 行），对运行时 queue 的 telegram expr 求值
+  → **version 7.4.7 / out `y64ji56v9l1xpqxpz7a0fvf2gxpamc9f-telegram-desktop-7.4.7`**（batch=update-cycle1）。
 - **风险提醒**：未 switch 时下一次 rev bump 会把 telegram 重建回 7.4.4（uplift 被静默撤销）；本节即该风险的处置记录。
 
 ### 15.18.8 边界与下一步
