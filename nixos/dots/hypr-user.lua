@@ -24,7 +24,7 @@
 -- 输出名（HDMI-A-1）也要按你的接口改；没有写到的输出仍走 dots 默认（preferred）。
 hl.monitor({
     output   = "HDMI-A-1",
-    mode     = "2560x1440@59.95",
+    mode     = "2560x1440@120",
     position = "auto",
     scale    = 1,
 })
