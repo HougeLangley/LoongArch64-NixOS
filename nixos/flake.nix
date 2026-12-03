@@ -219,6 +219,8 @@
 
       # GNOME 桌面变体（#80）：完整 GNOME（GDM + gnome-session + 组件），与 hyprland 变体并存
       nixosConfigurations."${hostName}-gnome" = mkSystem [ ./modules/desktop/gnome.nix ];
+      # GNOME + 国产/重型应用（台式机实际切换目标：all apps preserved）
+      nixosConfigurations."${hostName}-gnome-heavy" = mkSystem [ ./modules/desktop/gnome.nix ./modules/desktop/heavy-apps.nix ];
 
       # 龙芯笔记本 3A6000：Wi-Fi + rtw89 的差异模块 + 二进制缓存打包节点（docs/12、docs/13）
       #   nix build .#nixosConfigurations.loongarch64-laptop.config.system.build.toplevel
