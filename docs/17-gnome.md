@@ -125,3 +125,55 @@ for user <用户名>`），网络随之恢复（NM 接管 `enp2s0`，地址 192.
 - GDM 自动登录未开启（Human 手动登录；如需「开机即桌面」可加 `services.displayManager.autoLogin`）。
 - 文档/截图证据以终端输出与 journal 为主；GNOME 桌面截图待 Human 方便时补拍（`gnome-screenshot` 未预装，可用
   GDM 会话内截图工具）。
+
+## 17.10 验收返工：网络持久化、自动登录、扩展与 Flat Remix 主题（2026-12-04 07:3x–08:0x）
+
+### 17.10.1 重启后网络与自动登录（白砚 A/B 项，实测通过）
+
+- **声明式有线 profile**：`networking.networkmanager.ensureProfiles.profiles.wired-enp2s0`；
+  NixOS 的 `NetworkManager-ensure-profiles.service`（enabled）在每次启动时把 profile 生成到
+  `/run/NetworkManager/system-connections/wired-enp2s0.nmconnection` 并 `nmcli connection reload`。
+  **实测**：删除该文件 → `systemctl restart NetworkManager-ensure-profiles` → 文件重建、`nmcli` 重新可见；
+  `systemctl restart NetworkManager` 后 `enp2s0` 仍有 192.168.50.14。
+- **真实重启验证**：07:39 重启 → 07:40 恢复 SSH（约 70 秒）；`uptime` 0:00、`gnome-shell --mode=user`
+  已由自动登录拉起（**无人工登录**）、`enp2s0 192.168.50.14/24`（NM 从声明式 profile 自动连接）。
+- **GDM 自动登录**：`services.displayManager.autoLogin = { enable = true; user = "user"; }`（占位 user，
+  部署时由 `scripts/apply-local-identity.sh` 回填）；`/etc/gdm/custom.conf` 实测
+  `AutomaticLoginEnable=true`、`AutomaticLogin=<用户名>`。
+
+### 17.10.2 五个 GNOME 扩展（声明式安装 + 启用）
+
+| 扩展 | 包 | metadata 声明的 shell 版本 | 实测 |
+|---|---|---|---|
+| AppIndicator/KStatusNotifierItem | `gnomeExtensions.appindicator` 66 | 45–51 | ✅ 已启用 |
+| User Themes | `gnomeExtensions.user-themes` 78 | 51 | ✅ 已启用 |
+| Dash to Dock | `gnomeExtensions.dash-to-dock` 110 | 45–51 | ✅ 已启用 |
+| Caffeine | `gnomeExtensions.caffeine` 61 | 45–51 | ✅ 已启用 |
+| Clipboard Indicator | `gnomeExtensions.clipboard-indicator` 74 | 47–51 | ✅ 已启用 |
+
+- 系统级 `extraGSettingsOverrides` 只是**默认值**；用户已有 dconf（`adw-gtk3-dark`/`Papirus`）会覆盖，
+  因此最终在 **home-manager 用户层**写 `dconf.settings`（`org/gnome/shell.enabled-extensions` 五件套）。
+- 实测（重启后新会话）：`gnome-extensions list --enabled` → 五个全部在列；`journalctl --user` 无扩展加载错误。
+
+### 17.10.3 Flat Remix 主题（GTK / 图标 / Shell）
+
+| 项 | 值 | 资源 / 实测 |
+|---|---|---|
+| GTK | `Flat-Remix-GTK-Blue-Dark` | `flat-remix-gtk` 包；`gsettings get org.gnome.desktop.interface gtk-theme` = 同值 |
+| 图标 | `Flat-Remix-Blue-Dark` | `flat-remix-icon-theme` 包；`gsettings get … icon-theme` = 同值 |
+| Shell | `Flat-Remix-Dark` | `flat-remix-gnome` 包（提供默认色系 shell 主题）+ User Themes 扩展；`dconf read …/user-theme/name` = `Flat-Remix-Dark` |
+| GDM 登录界面 | GTK/图标主题经 `programs.dconf.profiles.gdm` 配置 | **限制**：GDM 的 gnome-shell（登录界面）主题在 nixpkgs 无声明式入口，需替换 gnome-shell 主题资源；登录界面背景/Shell 主题仍为默认。GDM 自动登录下登录界面仅注销时可见 |
+
+主题名说明：`flat-remix-gnome` 只安装默认色系 shell 主题（`Flat-Remix-Dark` 等），彩色变体（Blue/Miami）
+在 GTK/图标包中；早期把 shell 主题写成 `Flat-Remix-Blue-Dark` 会因资源不存在而回退默认，已改。
+
+### 17.10.4 其他（白砚 D 项，如实记录）
+
+- 台式机当前 Telegram 是 **stock 7.4.4**（GNOME 闭包内 `telegram-desktop-7.4.4`），不是 unstable 源的 7.4.7；
+  要用 7.4.7 需在桌面配置加 overlay + unstable substituter（不在 #80 范围）。
+- GNOME 闭包内仍包含 Hyprland 二进制（来自基础模块），不影响运行，且便于回退到 Caelestia 变体。
+
+### 17.10.5 最终状态（08:0x 实测）
+
+- 系统 `km75bdg5qs07qckjwb0qq5panc224dkn-nixos-system-loongarch64-…`，`is-system-running=running`；
+- 重启后自动登录进 GNOME 51.1（Wayland）、网络自动连上、五个扩展开启、Flat Remix 主题生效。
