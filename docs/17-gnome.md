@@ -193,7 +193,9 @@ for user <用户名>`），网络随之恢复（NM 接管 `enp2s0`，地址 192.
 
 ## 17.12 桌面截图（Human 授权的验收证据，2026-12-04 08:58）
 
-![GNOME 51 桌面（龙芯台式机，2560×1440）](images/80-gnome-desktop.png)
+![GNOME 51 桌面（龙芯台式机，2560×1440，Human 提供）](images/80-gnome-desktop-human.png)
+
+（另有一张说明用截图：`images/80-gnome-desktop.png`，同为无隐私内容的桌面/停靠栏画面。）
 
 - 截图方式：Human 退出全部应用并授权后，经 GNOME 截图（PrintScreen）取得；只含桌面、顶部状态栏与底部停靠栏，
   **不含任何聊天/个人窗口内容**；
