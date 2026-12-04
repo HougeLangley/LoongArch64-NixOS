@@ -28,10 +28,10 @@
     ipv6.method = "auto";
   };
 
-  # 恢复「开机即桌面」（原 Caelestia 变体有 autologin；GDM 同样支持）。
-  # user 用占位 "user"，部署时由 scripts/apply-local-identity.sh 替换为真实用户名。
+  # 登录方式（Human 2026-12-04 决定：密码登录保护隐私）。
+  # 将来需要「系统更新/调试时免登录」把 enable 改成 true 再 switch 即可（user 由部署身份脚本回填）。
   services.displayManager.autoLogin = {
-    enable = true;
+    enable = false;
     user = "user";
   };
 

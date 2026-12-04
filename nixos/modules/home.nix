@@ -205,7 +205,8 @@ in
     if [ -n "''${DRY_RUN:-}" ]; then
       echo "would install caelestia dots from ${caelestia-dots}"
     else
-      for d in hypr fish foot fastfetch btop micro; do
+      # fastfetch 不在列表里：Human 2026-12-04 要求用 fastfetch 默认样式（不要 Caelestia 头部）
+      for d in hypr fish foot btop micro; do
         if [ ! -e "$HOME/.config/$d" ]; then
           cp -r "${caelestia-dots}/$d" "$HOME/.config/$d"
         fi
@@ -217,6 +218,12 @@ in
         cp "${caelestia-dots}/starship.toml" "$HOME/.config/starship.toml"
       fi
       mkdir -p "$HOME/.config/caelestia" "$HOME/Pictures/Wallpapers"
+      # fastfetch：若配置仍是 Caelestia dots 复制的原版（含 caelestia 字样），删掉它让 fastfetch
+      # 回到自带默认样式；用户自己改过的（不含该字样的）不动。
+      if [ -f "$HOME/.config/fastfetch/config.jsonc" ] && grep -q -i caelestia "$HOME/.config/fastfetch/config.jsonc"; then
+        rm -rf "$HOME/.config/fastfetch"
+        echo "fastfetch: removed Caelestia dots config, fallback to default style"
+      fi
     fi
   '';
 
