@@ -190,3 +190,14 @@ for user <用户名>`），网络随之恢复（NM 接管 `enp2s0`，地址 192.
 | 重启 | 08:34 重启完成；08:35 网络与 SSH 恢复（`enp2s0 192.168.50.14/24`，声明式 profile 自动连接） |
 
 **如实记录**：重启后 journal 显示 08:35:13 有一次 `gdm-password: session opened for user …`——即密码登录（非自动登录）；`/etc/gdm/custom.conf` 无 `AutomaticLogin` 条目。若是 Human 自己登录的则符合预期。
+
+## 17.12 桌面截图（Human 授权的验收证据，2026-12-04 08:58）
+
+![GNOME 51 桌面（龙芯台式机，2560×1440）](images/80-gnome-desktop.png)
+
+- 截图方式：Human 退出全部应用并授权后，经 GNOME 截图（PrintScreen）取得；只含桌面、顶部状态栏与底部停靠栏，
+  **不含任何聊天/个人窗口内容**；
+- 画面要素：GNOME 51 顶部状态栏（时钟/托盘）、底部 dash 停靠栏（Firefox、Telegram、微信、QQ、DSH、LibreOffice 等）、
+  Flat Remix 桌面与图标主题；
+- GDM 登录界面截图未取（需要注销当前会话；登录界面只在注销/开机时出现，验收以 `gdm-password` journal 与
+  `AutomaticLogin` 缺失为证据；如需画面证据可另约时间）。
