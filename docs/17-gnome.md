@@ -177,3 +177,16 @@ for user <用户名>`），网络随之恢复（NM 接管 `enp2s0`，地址 192.
 
 - 系统 `km75bdg5qs07qckjwb0qq5panc224dkn-nixos-system-loongarch64-…`，`is-system-running=running`；
 - 重启后自动登录进 GNOME 51.1（Wayland）、网络自动连上、五个扩展开启、Flat Remix 主题生效。
+
+## 17.11 收尾：fastfetch 默认样式、密码登录、清理与重启（2026-12-04 08:3x）
+
+按 Human 2026-12-04 的收尾要求执行：
+
+| 项 | 结果 |
+|---|---|
+| fastfetch | `home.nix` 的 dots 复制列表去掉 `fastfetch`；激活时仅当 `~/.config/fastfetch/config.jsonc` 仍含 `caelestia` 字样才删除。本次部署后配置已移除，`fastfetch` 输出为默认 NixOS logo + `用户@主机` 信息，无 Caelestia 头部 |
+| 登录方式 | `services.displayManager.autoLogin.enable = false` → GDM 密码登录；需要「更新/调试免登录」时改成 `true` 再 switch（`user` 由部署身份脚本回填） |
+| 清理/GC | `nix-collect-garbage -d`：**606 个 store 路径、9.5 GiB**；根分区 74G → **83G 可用**（147G→137G 已用） |
+| 重启 | 08:34 重启完成；08:35 网络与 SSH 恢复（`enp2s0 192.168.50.14/24`，声明式 profile 自动连接） |
+
+**如实记录**：重启后 journal 显示 08:35:13 有一次 `gdm-password: session opened for user …`——即密码登录（非自动登录）；`/etc/gdm/custom.conf` 无 `AutomaticLogin` 条目。若是 Human 自己登录的则符合预期。
