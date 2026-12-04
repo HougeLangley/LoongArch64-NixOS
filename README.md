@@ -2,6 +2,8 @@
 
 在龙芯（LoongArch64）机器上从零构建并安装 NixOS 的一套可复用配方 + 一份实测记录。
 
+> **默认桌面 = GNOME 51**（2026-12-04 起，见 `docs/17-gnome.md`）：完整 GNOME（GDM + gnome-session + 五个扩展 + Flat Remix 主题）并保留国产/常用应用；Caelestia/Hyprland 作为并存备选变体 `loongarch64-heavy`。
+
 NixOS 官方目前**不支持** LoongArch 架构；nixpkgs 只把 `loongarch64-linux` 列为 Tier 3 平台，
 NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓库把这条「官方不管、社区能用」
 的路走通了：系统闭包构建成功、已抹盘装进 NVMe 并重启验证，并在其上部署了**可真实进入的 caelestia 桌面**

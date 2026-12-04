@@ -204,18 +204,17 @@
           ] ++ extraModules;
         };
 
-      nixosSystem = mkSystem [ ./modules/desktop/autologin.nix ];  # 台式机自动登录（#67 换卡后启用）
+      # 默认桌面 = GNOME 51（Human 2026-12-04 决定「GNOME 为以后默认桌面」），保留国产/重型应用。
+      # Caelestia/Hyprland 作为并存备选（loongarch64-heavy）；切换只需 nixos-rebuild switch --flake .#loongarch64-heavy
+      nixosSystem = mkSystem [ ./modules/desktop/gnome.nix ./modules/desktop/heavy-apps.nix ];
     in
     {
       # 整机配置（默认，不含重型应用）
       nixosConfigurations.${hostName} = nixosSystem;
 
-      # 可选：带 thunderbird / krita / telegram-desktop 的完整系统。这三个包在龙芯上要本地
-      # 重编译数小时，所以不放进默认配置（NixOS 的 specialisation 会被一起构建进主系统 toplevel，
-      # 不能用来做"可选"）；需要时：
-      #   nix build .#nixosConfigurations.loongarch64-heavy.config.system.build.toplevel
-      #   sudo nixos-rebuild test --flake .#loongarch64-heavy
-      nixosConfigurations."${hostName}-heavy" = mkSystem [ ./modules/desktop/heavy-apps.nix ];
+      # 备选：Caelestia/Hyprland + 重型/国产应用（#80 起 GNOME 为默认，此变体保留可随时切回）：
+      #   sudo nixos-rebuild switch --flake .#loongarch64-heavy
+      nixosConfigurations."${hostName}-heavy" = mkSystem [ ./modules/desktop/autologin.nix ./modules/desktop/heavy-apps.nix ];
 
       # GNOME 桌面变体（#80）：完整 GNOME（GDM + gnome-session + 组件），与 hyprland 变体并存
       nixosConfigurations."${hostName}-gnome" = mkSystem [ ./modules/desktop/gnome.nix ];
