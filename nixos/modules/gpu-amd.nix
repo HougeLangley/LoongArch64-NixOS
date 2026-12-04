@@ -19,6 +19,12 @@
   # 2026-12-02 对照实验「dpm=0 + 99.95Hz」结论：撕裂消失、挂起 0，但 Human 实测桌面卡顿完全不可用——固定 vBIOS 低时钟
   # 撑不动真实合成器负载。**撤回**（Human 可用性绝对优先）。最终落点 = 第一档：DPM=high + 144Hz，显示正常，挂起约 1 次/32 分钟且 GPU 自恢复。
   # boot.kernelParams = [ "amdgpu.dpm=0" ];   # 已试过并撤回，留作记录；再试需先解决固定时钟的性能问题
+  # R9 实验①（2026-12-04，观澜）：RX580（Polaris20）在 GNOME 的高负载下出现 ring gfx timeout →
+  # device wedged → gnome-shell ABRT + firefox SIGSEGV 级联（当日 17:31 实测 1 次）。
+  # 关闭 BAPM（Polaris 代已知与挂起相关）：只改电源管理行为，不固定时钟，理论无性能副作用。
+  # 观察指标：24h 内 dmesg "device wedged"/"ring gfx timeout" 次数（改前基线：2026-12-04 当天 1 次/8h）。
+  # 回退：删掉下面这行 → rebuild switch → 重启。
+  boot.kernelParams = [ "amdgpu.bapm=0" ];
   # 用 udev 规则在 amdgpu 设备出现的那一刻写入。第一版用 systemd oneshot + ConditionPathExists，实测在开机时被 skipped：
   # 条件在依赖解析阶段（amdgpu 绑定之前）就已求值，等到 multi-user 时再也不会重跑（2026-12-02 07:30 实测）。
   services.udev.extraRules = ''
