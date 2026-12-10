@@ -291,6 +291,7 @@ rustPlatform.buildRustPackage {
     # 与内核无关），Chromium 会崩 3 次后退回软件渲染，功能可用，但退回后界面里的图片区域可能花屏（Human 2026-12-10 23:08
     # 实拍：文字正常、插图是噪点）。实测 `--disable-gpu` 能避开崩溃循环，但 Human 选择先保留 GPU 模式、忍花屏，
     # 等 Electron（龙芯移植版）修好 GPU 初始化。需要时用户可在会话环境里设 TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu 自行规避。
+    wrapProgram "$out/bin/deepseek-harness-desktop" \
       --suffix LD_LIBRARY_PATH : ${lib.makeLibraryPath ([
         libGL
         libgbm

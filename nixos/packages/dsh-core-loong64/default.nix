@@ -6,9 +6,13 @@
 #   - @deepseek-ai/node-addon-system-linux-loong64（会话写租约的 flock 插件、沙箱 Landlock 启动器）
 # 这两个平台包放在 ./prebuilt/ 里，来源与构建方法见 ./prebuilt/README.md。
 #
-# 布局：$out/lib 是一个 npm 全局安装前缀的 lib 目录（node_modules/@deepseek-ai/dsh/…）。DSH 桌面的
-# 清单把内核入口写成 `node_modules/@deepseek-ai/dsh/lib/bin.js`、托管根写成 `$Resources/dsh`，
-# 所以桌面包把这里的 lib/ 整个放到 resources/dsh/ 即可（与官方离线包的布局一致）。
+# 布局：$out/lib/node_modules 是一棵完整的 node_modules 树——入口是 node_modules/@deepseek-ai/dsh/lib/bin.js，
+# 它的依赖有的在 dsh/node_modules/ 下面，有的被 npm 提升到这一层（2026-12-11 实测：带锁文件安装后
+# @deepseek-ai/cordis、node-addon-native-custom-loader、undici、zod 等被提升到顶层）。所以这里必须整棵树一起带走：
+# 第一版只拷了 @deepseek-ai/dsh 这一个目录，提升到顶层的依赖丢了，内核启动就报
+# `Cannot find package '@deepseek-ai/cordis'`。DSH 桌面的清单把内核入口写成
+# `node_modules/@deepseek-ai/dsh/lib/bin.js`、托管根写成 `$Resources/dsh`，桌面包把这里的 lib/ 整个放到
+# resources/dsh/ 即可。
 {
   lib,
   stdenv,
@@ -21,7 +25,7 @@ stdenv.mkDerivation {
   pname = "dsh-core-loongarch64";
   inherit (callPackage ./npm.nix { }) version;
 
-  # 纯 JS 的内核本体（固定输出的 npm 安装）
+  # 纯 JS 的内核本体（按锁文件 npm ci 装出来的固定输出）
   core = callPackage ./npm.nix { };
 
   nativeBuildInputs = [
@@ -39,28 +43,33 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
 
-    core="$core/lib/node_modules/@deepseek-ai/dsh"
-    [ -f "$core/lib/bin.js" ] || { echo "内核入口缺失: $core/lib/bin.js"; exit 1; }
+    entry="$core/lib/node_modules/@deepseek-ai/dsh/lib/bin.js"
+    [ -f "$entry" ] || { echo "内核入口缺失: $entry"; exit 1; }
 
-    mkdir -p "$out/lib/node_modules/@deepseek-ai"
-    cp -a "$core" "$out/lib/node_modules/@deepseek-ai/dsh"
+    # 整棵 node_modules 树一起带走（原因见文件头）
+    mkdir -p "$out/lib"
+    cp -a "$core/lib/node_modules" "$out/lib/node_modules"
     # 商店里的路径是只读的（目录 555），拷过来后要放开写权限才能往里补文件
     chmod -R u+w "$out"
 
-    # 覆盖/补上两个龙芯原生平台包
-    nm="$out/lib/node_modules/@deepseek-ai/dsh/node_modules"
-    rm -rf "$nm/node-addon-require-builtin-linux-loong64-gnu" "$nm/@deepseek-ai/node-addon-system-linux-loong64"
+    top="$out/lib/node_modules"
+    nm="$top/@deepseek-ai/dsh/node_modules"
+
+    # 覆盖/补上两个龙芯原生平台包。放哪里取决于「谁按名字去 require 它」：
+    #   - require-builtin 的平台包是被 node-addon-native-custom-loader 按名字 require 的，这个加载器在带锁文件的
+    #     树里被提升到了顶层，所以平台包也放顶层（从加载器的位置向上找，第一站就是顶层的 node_modules）。
+    #     为了稳妥，dsh/node_modules 下原本可能有的同名目录一并清掉，避免解析到没打补丁的那份。
+    #   - node-addon-system 的平台包是被 dsh 自己按名字 require 的（它就在 dsh/node_modules 下），放回原位。
+    rm -rf "$top/node-addon-require-builtin-linux-loong64-gnu" "$nm/node-addon-require-builtin-linux-loong64-gnu"
+    rm -rf "$top/@deepseek-ai/node-addon-system-linux-loong64" "$nm/@deepseek-ai/node-addon-system-linux-loong64"
     # 注意目标名要写全：用路径字面量引用的目录进了商店后会改名为「哈希-目录名」，直接 cp 进目标目录会得到带哈希前缀的名字
-    cp -a "${./prebuilt/node-addon-require-builtin-linux-loong64-gnu}" "$nm/node-addon-require-builtin-linux-loong64-gnu"
+    cp -a "${./prebuilt/node-addon-require-builtin-linux-loong64-gnu}" "$top/node-addon-require-builtin-linux-loong64-gnu"
     # 路径字面量里不能有 @（Nix 把它当语法符号），所以这个目录要用字符串拼出来
     cp -a "${./prebuilt + "/@deepseek-ai/node-addon-system-linux-loong64"}" "$nm/@deepseek-ai/node-addon-system-linux-loong64"
-
-    # 平台包里若带着指向上游工作区的软链（node_modules/node-addon-native-custom-loader → ../../../loader），
-    # 在这里是悬空的；加载器实际由上一级 dsh 的 node_modules 提供（node 的解析会向上找），删掉以免通不过 noBrokenSymlinks
-    rm -rf "$nm/node-addon-require-builtin-linux-loong64-gnu/node_modules"
+    rmdir "$top/@deepseek-ai" 2>/dev/null || true
 
     # 校验预编译件的哈希，防止仓库里的二进制被悄悄换掉
-    ( cd "$nm/node-addon-require-builtin-linux-loong64-gnu/prebuilt" && printf '%s  %s\n' \
+    ( cd "$top/node-addon-require-builtin-linux-loong64-gnu/prebuilt" && printf '%s  %s\n' \
         "0c2064ea8cbc81755ba0c1f37bf2b81c7c239d573aedba04d3fa504a91e92bd5" "linux-loong64-gnu-napi-v9.node" | sha256sum -c )
     ( cd "$nm/@deepseek-ai/node-addon-system-linux-loong64/bin/glibc" && printf '%s  %s\n' \
         "cb8a8e55356df2a73bcf9bc8f8de8c786559da506b252b5a3cf98f1d64539bbf" "system.node" | sha256sum -c )
@@ -70,18 +79,27 @@ stdenv.mkDerivation {
 
   # node-pty（终端功能依赖，龙芯同样没有预编译件）：npm 自带 node-gyp，给了 nodejs 的头文件目录就不用联网。
   # 这是普通派生项，编出来的 .node 的 RPATH 指向商店里的 glibc / gcc 是允许的（固定输出里才不行）。
+  # `npm rebuild` 要在有 package.json 和锁文件的工程目录里跑，所以先把 node_modules 挪进一个临时工程目录再挪回来。
   postInstall = ''
     export HOME="$TMPDIR"
     export npm_config_cache="$TMPDIR/npm-cache"
     export npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
     export npm_config_nodedir="${nodejs}"
-    core="$out/lib/node_modules/@deepseek-ai/dsh"
-    [ -f "$core/node_modules/node-pty/binding.gyp" ] || { echo "找不到 node-pty 的 binding.gyp"; exit 1; }
-    ( cd "$core" && npm rebuild --no-audit --no-fund node-pty )
-    test -f "$core/node_modules/node-pty/build/Release/pty.node" \
-      || { echo "node-pty 没有编出 pty.node"; find "$core/node_modules/node-pty/build" -maxdepth 2; exit 1; }
+    pty="$out/lib/node_modules/@deepseek-ai/dsh/node_modules/node-pty"
+    [ -f "$pty/binding.gyp" ] || { echo "找不到 node-pty 的 binding.gyp"; exit 1; }
+    env="$TMPDIR/env"
+    mkdir -p "$env"
+    cp "${./package.json}" "$env/package.json"
+    cp "${./package-lock.json}" "$env/package-lock.json"
+    # 预编译平台包是从商店拷来的只读文件；mv 跨设备时要先删源端，删不掉会失败，所以先放开写权限
+    chmod -R u+w "$out/lib/node_modules"
+    mv "$out/lib/node_modules" "$env/node_modules"
+    ( cd "$env" && npm rebuild --no-audit --no-fund node-pty )
+    mv "$env/node_modules" "$out/lib/node_modules"
+    test -f "$pty/build/Release/pty.node" \
+      || { echo "node-pty 没有编出 pty.node"; find "$pty/build" -maxdepth 2; exit 1; }
     # gyp 的构建记录带构建机路径，运行时用不到
-    find "$core/node_modules/node-pty" -type f \( -name "*.target.mk" -o -name "config.gypi" -o -path "*/build/Makefile" \) -delete
+    find "$pty" -type f \( -name "*.target.mk" -o -name "config.gypi" -o -path "*/build/Makefile" \) -delete
   '';
 
   meta = {

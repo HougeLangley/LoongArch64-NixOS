@@ -1,7 +1,7 @@
 # 20. 原生 DSH 桌面（deepseek-harness-desktop）的 LoongArch64 移植与打包（#82 第二项）
 
 > 读者：要继续把龙芯版原生 DSH 桌面做完（打成 Nix 包并发布）的人。
-> 状态（2026-12-11 00:55）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），已发布并在 Human 的真实 GNOME 会话里跑进主界面。真机上暴露两个问题：有本地 dsh 时启动失败（已处理）、Electron GPU 进程崩溃导致花屏（根因在 Electron 龙芯移植版，Human 决定先忍、等上游修复）。配方已改成带锁文件的可复现写法，新版包在重编、重发布、重装中。**
+> 状态（2026-12-11 03:10）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），配方带锁文件可复现；已装进台式机系统（第 44 代）并发布到 unstable 缓存，端到端拉取验证通过。已知问题：Electron 43.7.7（龙芯社区版）GPU 进程在本机启动即崩，退回软件渲染后图片区域花屏——根因在 Electron 龙芯移植版，Human 决定先忍、等上游修复（材料见 20.8）。**
 
 ## 20.1 目标
 
@@ -117,15 +117,22 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 - **显卡加速不可用**：Electron 的 GPU 进程启动即崩（`exit_code=132`，SIGILL），3 次后退回软件渲染，页面里 WebGL 不可用。**7.3.7 旧内核上同样崩 3 次**（见 docs/19 §19.7 的 A/B），与内核无关，是 Electron 43.7.7（龙芯社区版）+ RX580 + Mesa 26.3.1 的既有问题。`--disable-gpu-sandbox`、`--disable-features=Vulkan`、`--use-angle=gl` 无效；`--in-process-gpu` 会让主进程自己崩。应用靠软件渲染可用，但界面动画和滚动会吃 CPU。
 - 「无法创建默认工作区」在真机上不出现：应用用 `xdg-user-dir DOCUMENTS` 找「文档」目录，真机上返回 `~/文档`（存在、可写）；无头环境里那条提示是临时主目录没有 XDG 配置造成的。
 
-2026-12-11 凌晨的两处修正：
+2026-12-11 凌晨的修正与最终状态：
 
-- **配方改成带锁文件**：原来的 npm 固定输出没有锁文件、依赖是版本范围，当天下午能编的配方晚上就哈希对不上（有依赖发了新版）。现在 `nixos/packages/dsh-core-loong64/` 里带 `package.json` + `package-lock.json`（从已发布的树反推），`npm.nix` 用 `npm ci`。新树 684 个包（原 694），所以内核包、桌面包都是新的一份。
-- **花屏与 GPU**：Electron 43.7.7（龙芯社区版）的 GPU 进程在本机（RX580 + Mesa）启动即崩——gdb 看到的是 Chromium 的 IMMEDIATE_CRASH 宏（`amswap.w $zero,$ra,$zero`，栈全在 Electron 自己的 GPU 初始化代码里），7.3.7 旧内核上同样崩，与内核无关。Chromium 会崩 3 次后退回软件渲染，功能可用，但退回后界面里的图片区域会花屏（Human 2026-12-10 23:08 实拍：文字正常、插图是噪点；DevTools 协议读到的页面自身像素是干净的，问题在退回后的显示路径）。实测 `--disable-gpu` 能避开崩溃循环，`--disable-gpu-sandbox`、`--disable-features=Vulkan`、`--use-angle=gl` 无效，`--in-process-gpu` 会让主进程自己崩。**Human 的决定（2026-12-11）：包保持 GPU 模式默认、先忍花屏，等 Electron 龙芯移植版修好 GPU 初始化**；期间不默认加 `--disable-gpu`，临时的会话级规避已撤除。需要的人可以自己在会话环境里设 `TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu`。
+- **配方改成带锁文件**：原来的 npm 固定输出没有锁文件、依赖是版本范围，当天下午能编的配方晚上就哈希对不上（有依赖发了新版）。现在 `nixos/packages/dsh-core-loong64/` 里带 `package.json` + `package-lock.json`（从已发布的树反推），`npm.nix` 用 `npm ci`（装出 684 个包）。
+- **随之暴露的布局问题（已修）**：`npm ci` 会把一部分依赖提升到 `node_modules` 顶层（`@deepseek-ai/cordis`、`node-addon-native-custom-loader`、`undici`、`zod` 等），原来的全局安装把所有依赖都放在 `dsh/node_modules` 下。内核包第一版只拷了 `@deepseek-ai/dsh` 一个目录，提升到顶层的依赖全丢，启动报 `Cannot find package '@deepseek-ai/cordis'`。现在整棵 `node_modules` 一起带走；两个龙芯原生平台包按「谁按名字 require 它」各放各的位置（require-builtin 平台包放顶层，system 平台包留在 `dsh/node_modules` 下）；node-pty 的重编译在带 package.json 与锁文件的临时工程目录里跑。内核包单独在 Electron 节点模式下用 `--version` / `plugin --help` 验证过（会走到之前报错的那条加载路径）。
+- **最终包**：`/nix/store/bhnc7kv91pnfqb43hz4046v2jdmjl0dp-deepseek-harness-desktop-0.34.0`（02:07 构建成功，宿主编译 17 分 23 秒）。包级冒烟通过：`Preinstall plugins installed successfully` → `Harness process spawned` → `dsh web: http://127.0.0.1:3080/…` → 主界面。
+- **已装进台式机**：02:13:37 `nixos-rebuild switch`（第 44 代）；应用菜单里 `deepseek-harness-desktop.desktop` → 新包；旧 Firefox 封装的菜单项已从系统里移除（agent-2 的提交 8ce3f56）。`running`，失败服务 0。
+- **已发布到 unstable 缓存**：02:15 台式机 `nix copy` 到笔记本（只传包本身 1.1GB）→ 笔记本签名写入（narinfo 796 → 800）→ rsync 到服务器，02:33:00 完成（服务器与本地字节数 4,015,812,324、NAR 数 789 一致）。
+- **端到端拉取验证**：03:00（笔记本）与 03:06（台式机）各做一次——以 unstable 公钥为信任锚，把包的整个闭包（264 个路径）从 `…/cache-unstable` 拉进一次性商店：`LOOKUP_RC=0`、`PULL_EXIT=0`、`nix store verify` `VERIFY_RC=0`。注意：发布刚完成的十几分钟里，台式机上用 nix 查这个新路径曾反复报「not valid」（curl 直接取 narinfo 却是 200），大约 25 分钟后自行恢复——疑似服务器一侧对 404 有短暂缓存。发布后若立刻验证失败，等几分钟再试，不要急着重发。
+- **踩过的写法问题（这一轮新增）**：注释不能插在 `wrapProgram … \` 的续行命令中间（会把命令拆断：`--suffix: command not found`）；从商店拷来的预编译件是只读的，跨设备 `mv` 前要再 `chmod -R u+w`；清理自己的测试进程只能按「root 用户 + 商店路径」匹配，按进程名会连用户正在用的窗口一起杀（01:48 实际发生过）。
+- 一个查看时的小坑：`readlink -f /run/current-system/sw/bin/xxx` 在 `xxx` 不存在时也会打印一个解析后的路径，判断「有没有这个命令」要用 `ls` 或 `test -e`。
+- **花屏与 GPU**（见 20.8 的上游材料）：Electron 43.7.7（龙芯社区版）的 GPU 进程在本机启动即崩，崩 3 次后退回软件渲染，退回后界面里的图片区域会花屏（Human 2026-12-10 23:08 实拍）。**Human 的决定（2026-12-11）：包保持 GPU 模式默认、先忍花屏，等 Electron 龙芯移植版修好 GPU 初始化**；包里不默认加 `--disable-gpu`（实测它能避开崩溃循环），临时的会话级规避已撤除。需要的人可以自己在会话环境里设 `TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu`。
 - 查清的一件事：DevTools 协议读到的页面自身像素是干净的，花屏出在 Electron 退回软件渲染之后的显示路径上；GNOME 不允许程序化截屏，屏幕上的效果只能人工目视确认。
 
 还没做完的（按顺序）：
 
-1. 显卡加速：Electron 43.7.7 的 GPU 进程为何在本机 IMMEDIATE_CRASH（需要带符号的构建或上游协助），或换更新的 Electron 龙芯移植版——修好之前花屏会一直在（Human 已知情并接受）。
+1. 显卡加速：Electron 43.7.7 的 GPU 进程为何在本机 IMMEDIATE_CRASH（需要带符号的构建或上游协助），或换更新的 Electron 龙芯移植版——修好之前花屏会一直在（Human 已知情并接受）。上游材料在 20.8。
 3. 本地 dsh 兼容问题的长期方案（上面 A / B 二选一）。
 3. 把 `prebuilt/` 的两个平台包改成 Nix 派生项（源码 + 补丁 + 工具链）。会改变包的哈希，需要重新发布、重新装进系统；建议在 Human 试用稳定之后做。
 4. 每次拉起内核后会记一条 `DSH_UPDATE_CHECK_FAILED … Unsupported platform`（联网查不到龙芯版 dsh 发行版，随即 `update check skipped`），无害；要清爽可给龙芯加「不做更新检查」的宿主补丁。
@@ -135,5 +142,12 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 - Electron 只能到 43.7.7（官方桌面按 44.7.0 设计）；上游内核插件的 Electron 白名单需要打补丁跟进，以后龙芯社区出新版 Electron 还要再加一行并重跑两个自测。
 - 「检查内核更新」在龙芯上永远提示不支持（没有官方龙芯内核发行版），内核升级只能靠 npm。
 - 冒烟里看到 `dsh-taiwind: Stylesheet request failed (400)`（插件样式表接口一次请求失败）和几条 `cannot get property "uiSession.sessionStatus" without inject` 前端报错，界面可用，原因待查。
-- 无头环境没有真实 GPU（软件渲染）；真机 GNOME 会话下的显卡、托盘、文件选择器等还没验证，要等 Nix 包装好后在 Human 桌面上试。
+- **Electron 43.7.7（龙芯社区版）的 GPU 进程在本机启动即崩 → 没有显卡加速、图片区域花屏**（2026-12-11 真机确认，最重要的一条；Human 知情并决定先忍，等上游修复）。下面是可直接交给上游（darkyzhou/electron-loong64）的材料：
+  - 环境：Loongson 3A6000-HV（8 核，`cpucfg lam lam_bh scq ual fpu lsx lasx crc32 lspw lvz lbt_x86 lbt_arm lbt_mips`），AMD RX580（`POLARIS10 0x1002:0x6FDF`，amdgpu），Mesa 26.1.3 / libgallium-26.3.1，GNOME 51（Mutter 51.1）Wayland 会话；内核 7.3.7（gcc）与 7.3.8（clang + LTO + 实时）上都复现，排除内核因素。同机的微信（自带 Chromium 内核）在无头环境里也报 GPU 进程初始化失败，但它的真机表现没有验证。
+  - 现象：浏览器进程日志连续三次 `GPU process exited unexpectedly: exit_code=132`（约每 1.2 秒一次），然后 `Reinitialized the GPU process after a crash. The reported initialization time was 0 ms`（退回软件渲染）；此时页面里 `canvas.getContext('webgl2')` / `webgl` 都返回 `null`。退回后界面文字、图标正常，**图片区域显示为噪点**（Human 2026-12-10 23:08 截图：欢迎页两张插图全是雪花噪点，轮廓可辨）。
+  - 崩溃点（`coredumpctl info <pid>` + gdb，无符号）：信号 4（SIGILL）`si_code: SI_KERNEL`；出错指令 `amswap.w $zero, $ra, $zero`（Chromium 的 IMMEDIATE_CRASH 宏），地址 `DSH Tauri + 0x4a8ac84`，前几条指令是一段逐字节的比较循环（`bnez`/`beq`/`addi.d -4`）；`ra = +0x4a8a918`；栈帧偏移依次 `+0x4a8ac84, +0x4a8a918, +0x4a986a0, +0xb9c6b10, +0xb9c670c, +0xb9c28ec, +0xb9c2bf0, +0xb982520, +0xb852778, +0xb84fa10, +0xb97d30c, +0xbdd6b28, +0xbdca0ac, +0xbdcb618`（全在 Electron 二进制内，不在 Mesa 库里）；同一进程的其它线程当时正在 `libgallium-26.3.1` 的 `util_queue_thread_func`/`cnd_wait` 里等待（说明 Mesa 已加载到驱动初始化之后）。进程命令行：`… "DSH Tauri" --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/renderD128 --enable-crash-reporter=… --user-data-dir=… --gpu-preferences=WAAAAAAAAA… --shared-files …`。
+  - 沙箱：GPU 进程在崩溃前都停在 `InitializeSandbox() called with multiple threads in process gpu-process` 这一步附近；只有第 4 次（软件模式）才看到 `Activated seccomp-bpf sandbox for process type: gpu-process`。
+  - 试过无效：`--disable-gpu-sandbox`、`--disable-features=Vulkan`、`--use-gl=angle --use-angle=gl`（都是崩 3 次）；`--in-process-gpu`（主进程自己 SIGILL，应用起不来）。
+  - 有效但只是规避：`--disable-gpu`（GPU 进程不启动，零崩溃，启动不再卡 3 秒；代价是 WebGL 不可用——默认路径下同样不可用——以及没有硬件加速）。
+  - 复现：`cd` 到任意目录，在 GNOME Wayland 会话里以普通用户运行 `"/nix/store/<…>-deepseek-harness-desktop-0.34.0/lib/DSH Tauri/runtime/linux-loong64/DSH Tauri" --enable-logging=stderr --remote-debugging-port=9222`（或直接 `deepseek-harness-desktop`），约 5 秒内看到三次 exit_code=132；`coredumpctl list` 能看到对应记录。
 - 许可证：上游是 MIT 加一条附加条款（禁止商业性二次开发），不是 OSI 开源许可证，Nix 里按「非自由但可再分发」登记。
