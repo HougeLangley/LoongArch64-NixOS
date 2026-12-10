@@ -207,7 +207,7 @@ make: *** [Kbuild:29: feat_test.syms] Error 1
   说明实时线程在这种压力下没有被普通任务饿到毫秒级。**没有旧内核（非实时）的同口径数据**，这里只给绝对值，不作快慢对比。
 - 基准留档（本机今后对比用，`bench-7.3.8-rt.txt`）：7z 单线程 3791 MIPS、多线程 22811 MIPS。**没有旧内核上的同口径基准**；要给出严谨的快慢对比，需重启回第 32 代跑同一组基准再切回来。
 - 已发布到 stable 二进制缓存（20:46）：台式机 `nix copy` 新系统闭包到笔记本 → 笔记本用 stable 密钥签名写入 `/srv/loongarch64nix-cache`（新增 30 条 narinfo）→ rsync 到服务器。外面核对 `…/cache/xz9gwws6….narinfo`（内核）、`w4asssxs…`（模块）、`3xnrxdrb…`（la_ow_syscall）、`ip1fhmln…`（台式机系统顶层）均 HTTP 200 且带 `loongarch64nix-cache-1` 签名。这样配方合并进公开仓库后，夜间发布管线直接命中缓存，不必在笔记本上从头编十几个小时。台式机没有开自动升级，不会被夜间发布切回旧内核。
-- 回滚：systemd-boot 菜单保留第 37 代（当前）与第 30–33 代（30–32 是 7.3.7）。菜单上限 10 项（`hardware-configuration.nix` 的 `configurationLimit`）；切换过程中产生的失败中间代次 34–36 已删除，避免把 7.3.7 挤出菜单。
+- 回滚（22:56 更新）：当晚 21:50 前后有人清理了系统代次，第 30–33、37、38 代连同 7.3.7 的旧系统路径一起被删掉了，开机菜单里一度**没有** 7.3.7 的入口。我用「当前配置 + 12-04 的 7.3.7 内核配方」重建了一个回滚启动项（全部命中缓存，33 秒）：现在开机菜单是第 42 代（7.3.8，默认，当前运行）、**第 41 代（7.3.7，同一套用户空间、只换内核）**、第 40、39 代（7.3.8）。重建方法：复制部署树的 `nixos/` 到 `/root/nixos-rollback/nixos`，把 `packages/linux-kernel-org/default.nix`、`modules/kernel.nix`、`packages/la-ow-syscall/default.nix` 换成提交 `e03527d` 的版本（给旧配方加一个 `pkgs,` 参数以兼容当前 flake 的调用），`nixos-rebuild boot`，再用正常部署树 `nixos-rebuild switch` 切回。菜单上限 10 项。
 
 没有做的 / 留给以后的：
 

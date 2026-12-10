@@ -194,8 +194,11 @@
               linux-kernel-org
               ;
             home-manager-input = home-manager;
-            # deepseek-harness-desktop 的接入位：#35 打包完成后改这里传入包，heavy-apps 模块会自动装上
-            dsh-desktop = null;
+            # 原生 DSH 桌面（#82 第二项，2026-12-10 完成）：传给 heavy-apps 模块装进系统。
+            # 用 self.packages 取，保证系统里装的和 `nix build .#deepseek-harness-desktop`、
+            # unstable 缓存里发布的是同一个产物。原先这里是 null（接入位留空）。
+            # 注意：部署树的这一行曾被还原成 null 并切换过一次系统，桌面上就没有图标了（22:50 发现，已恢复）。
+            dsh-desktop = self.packages.${system}.deepseek-harness-desktop;
           };
           modules = [
             ./configuration.nix

@@ -107,7 +107,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 1. ~~布局与官方一致的这一版出包后重跑包级冒烟，截图存档。~~ ✅ 21:03 出包，21:04–21:07 冒烟通过。
 2. 发布到 unstable 缓存：21:09 台式机 `nix copy` 到笔记本（只传包本身 1.1GB，依赖笔记本都已有）→ 21:10 笔记本签名写入独立缓存（narinfo 776 → 796，3.0G → 3.4G）→ rsync 到服务器 `/cache-unstable/`（管线限速 450KB/s）。脚本：`nixos/scripts/dsh-desktop/publish-to-unstable-cache.sh`（21:41:43 同步完成，服务器与本地的缓存字节数、文件数一致；注意 rsync 有限速、耗时近 20 分钟，必须脱离登录会话运行——用 `systemd-run` 临时单元，并给 `PATH`、`HOME`）。
 3. 从缓存拉取的端到端验证 ✅（21:45–21:48，`nixos/scripts/dsh-desktop/verify-pull-from-unstable-cache.sh`）：以 unstable 公钥为信任锚，把包的整个闭包（264 个路径、2.86GB）从 `…/cache-unstable` 拉进一次性商店，`PULL_EXIT=0`、`nix store verify` `VERIFY_RC=0`。外部用户的使用前提：配方已推送 + 客户端把 `loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U=` 加入 `trusted-public-keys`。
-4. 已装进台式机系统（2026-12-10 21:2x，另一位执行成员做的切换：第 38 代，`environment.systemPackages` 里带入最终包，应用菜单里出现 `deepseek-harness-desktop`）。真机验证：在 Human 的 GNOME 会话里启动（显卡、托盘、文件选择器、创建工作区）。无头冒烟里见过「无法创建默认工作区」，要看真机上是否复现。
+4. 已装进台式机系统：接入位是 `nixos/flake.nix` 里 `mkSystem` 的 `dsh-desktop = self.packages.${system}.deepseek-harness-desktop;`（heavy-apps 模块把它放进 `environment.systemPackages`），应用菜单里出现 `deepseek-harness-desktop`。**插曲**：21:50 有人把部署树的这一行还原成 `null` 并切换了系统（第 39 代），图标随之消失；22:53 我把它接回去并切换（第 40 代），22:56 又补了一个 7.3.7 内核的回滚启动项（第 41 代）后重新切回（第 42 代，当前）。教训：这一行必须随仓库提交，否则谁用旧版 flake 切一次系统，桌面上就没有它了。真机验证：在 Human 的 GNOME 会话里启动（显卡、托盘、文件选择器、创建工作区）。无头冒烟里见过「无法创建默认工作区」，要看真机上是否复现。
 5. 把 `prebuilt/` 的两个平台包改成 Nix 派生项（源码 + 补丁 + 工具链）。
 6. 每次拉起内核后会记一条 `DSH_UPDATE_CHECK_FAILED … Unsupported platform`（联网查不到龙芯版 dsh 发行版，随即 `update check skipped`），无害；要清爽可给龙芯加「不做更新检查」的宿主补丁。
 7. 三个龙芯补丁（electron-rs 认识 loongarch64、Electron 版本用环境变量、龙芯默认目录型内核）与 node-addon 的两个补丁反馈上游。
