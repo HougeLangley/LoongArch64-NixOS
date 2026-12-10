@@ -170,6 +170,7 @@ in
       "dash-to-dock@micxgx.gmail.com"
       "caffeine@patapon.info"
       "clipboard-indicator@tudmotu.com"
+      "globalmenu@ShiroOSL.github.io"
     ];
   };
   dconf.settings."org/gnome/shell/extensions/user-theme" = { name = "Flat-Remix-Dark"; };

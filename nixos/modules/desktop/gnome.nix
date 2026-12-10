@@ -52,6 +52,7 @@
     gnomeExtensions.dash-to-dock        # 可配置停靠栏
     gnomeExtensions.caffeine            # 防休眠
     gnomeExtensions.clipboard-indicator # 剪贴板历史
+    gnomeExtensions.global-menu-for-gnome # 全局菜单（Human 2026-12-10：EGO #10288，uuid globalmenu@ShiroOSL.github.io）
     # Flat Remix 主题（Human 指定：全套 GNOME 主题 + 图标）
     flat-remix-gnome
     flat-remix-icon-theme
@@ -63,7 +64,7 @@
   services.desktopManager.gnome.extraGSettingsOverrides = ''
     [org/gnome/shell]
     disable-user-extensions=false
-    enabled-extensions=['appindicatorsupport@rgcjonas.gmail.com','user-theme@gnome-shell-extensions.gcampax.github.com','dash-to-dock@micxgx.gmail.com','caffeine@patapon.info','clipboard-indicator@tudmotu.com']
+    enabled-extensions=['appindicatorsupport@rgcjonas.gmail.com','user-theme@gnome-shell-extensions.gcampax.github.com','dash-to-dock@micxgx.gmail.com','caffeine@patapon.info','clipboard-indicator@tudmotu.com','globalmenu@ShiroOSL.github.io']
     [org/gnome/shell/extensions/user-theme]
     name='Flat-Remix-Dark'
     [org/gnome/desktop/interface]
