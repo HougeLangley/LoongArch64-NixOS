@@ -15,7 +15,7 @@
 | `publish-to-unstable-cache.sh` | 在笔记本打包机上把包的闭包签名写入 unstable 缓存并同步到服务器（手工发布路径，见脚本头） |
 | `cleanup-root-smoke.sh` | 清理 root 自己的冒烟进程和临时目录（按用户 root + 商店路径匹配；放在脚本文件里执行，避免 ssh 命令行自匹配把自己杀掉） |
 | `verify-system-addon.mjs` | 验证 dsh 内核树里的 `@deepseek-ai/node-addon-system-linux-loong64` 平台包：flock 真锁争用（子进程必须 EAGAIN、释放后必须拿到）+ Landlock 启动器探测（必须不是 unusable）。用法：`node verify-system-addon.mjs <内核树>/…/node_modules/@deepseek-ai/node-addon-system` |
-| `verify-pull-on-laptop.sh` | 在笔记本（缓存节点）上验证 unstable 缓存里的新桌面包：以 unstable 公钥为信任锚，把整个闭包拉进一次性商店并校验签名。发布刚完成的半小时内以它的结果为准（台式机上 nix 可能暂时报 not valid，见 docs/20） |
+| `verify-pull-on-laptop.sh` | 在笔记本（缓存节点）上验证 unstable 缓存里的新桌面包：以 unstable 公钥为信任锚，把整个闭包拉进一次性商店并校验签名。它没有参与构建、不受 nix narinfo 负缓存影响（在构建机上验证要先清缓存，脚本已代劳，见 docs/20） |
 | `verify-pull-from-unstable-cache.sh` | 以 unstable 公钥为信任锚，把包的闭包从服务器拉进一次性商店并校验（发布后的端到端验证） |
 | `build-nix-package.sh` | 用 Nix 沙箱构建 `.#deepseek-harness-desktop`（正式的打包路径，见 `packages/deepseek-harness-desktop/`） |
 
