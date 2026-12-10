@@ -1,7 +1,7 @@
 # 20. 原生 DSH 桌面（deepseek-harness-desktop）的 LoongArch64 移植与打包（#82 第二项）
 
 > 读者：要继续把龙芯版原生 DSH 桌面做完（打成 Nix 包并发布）的人。
-> 状态（2026-12-11 03:10）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），配方带锁文件可复现；已装进台式机系统（第 44 代）并发布到 unstable 缓存，端到端拉取验证通过。已知问题：Electron 43.7.7（龙芯社区版）GPU 进程在本机启动即崩，退回软件渲染后图片区域花屏——根因在 Electron 龙芯移植版，Human 决定先忍、等上游修复（材料见 20.8）。**
+> 状态（2026-12-11 04:00）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），配方带锁文件可复现、dsh 内核的两个龙芯原生平台包都从源码构建（仓库不再带入库二进制）；已装进台式机系统（第 45 代）并发布到 unstable 缓存。已知问题：Electron 43.7.7（龙芯社区版）GPU 进程在本机启动即崩，退回软件渲染后图片区域花屏——根因在 Electron 龙芯移植版，Human 决定先忍、等上游修复（材料见 20.8）。**
 
 ## 20.1 目标
 
@@ -13,7 +13,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 |---|---|---|---|---|
 | 1 | electron-rs 不认 `loongarch64` 架构 | release 宿主启动即 `unsupported Electron target architecture: loongarch64-unknown-linux-gnu` | 补丁 `0001-electron-rs-support-loongarch64.patch` | 已入仓库，实测通过 |
 | 2 | 官方构建脚本写死 Electron 44.7.0（龙芯没有） | 无法按官方流程准备运行时 | 补丁 `0002-tauri-runtime-electron-version-env.patch`：版本可用环境变量 `ELECTRON_RS_VERSION` 指定，龙芯传 43.7.7 | 已入仓库，实测通过 |
-| 3 | 宿主运行时缺托盘图标库 | 启动即 panic：`Failed to load ayatana-appindicator3 or appindicator3 dynamic library` | 运行环境提供 `libayatana-appindicator3`（启动包装写进 `LD_LIBRARY_PATH`） | 冒烟环境已验证，待进 Nix 包 |
+| 3 | 宿主运行时缺托盘图标库 | 启动即 panic：`Failed to load ayatana-appindicator3 or appindicator3 dynamic library` | 运行环境提供 `libayatana-appindicator3`（Nix 包的启动包装写进 `LD_LIBRARY_PATH`） | 已在 Nix 包里，真机会话启动验证通过 |
 | 4 | 内核的原生插件 require-builtin 不认 Electron 43.7.7 | `node-addon-require-builtin unsupported: … unsupported Electron runtime fingerprint: Node 24.21.0, V8 15.0.245.31-electron.0` | 补丁 `0002-accept-electron-43.7.7-runtime-fingerprint.patch`（白名单加一行） | 已入仓库，自测通过，实测通过 |
 | 5 | 同一插件里解码机器码的窗口不够（clang 版内核函数多存一次返回地址） | `Unsupported/no-getter (loong64 getter did not terminate with ret)` | 补丁 `0003-loong64-accept-electron-clang-getter-shape.patch`（龙芯加一档 64 字节窗口 + 真实字节用例） | 已入仓库，自测通过，实测通过 |
 | 6 | `@tailwindcss/oxide` 没有 loong64 原生模块 | 内核 `fatal load failure: Cannot find module '@tailwindcss/oxide-linux-loong64-gnu'` | 从 tailwindcss v4.3.3 源码编 `libtailwind_oxide.so`，按加载器认的名字 `tailwindcss-oxide.linux-loong64-gnu.node` 放进资源目录 | Nix 包 `tailwindcss-oxide-loongarch64`（源码 + 锁文件，离线可重建） |
@@ -61,7 +61,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 - `dsh-node-addon-loongarch/0001-native-add-LoongArch64-loong64-runtime-probing.patch`：早先已有的龙芯运行时探测补丁（上游 PR 内容）。
 - `dsh-node-addon-loongarch/0002-accept-electron-43.7.7-runtime-fingerprint.patch`：`packages/native/src/runtime_context/runtime_profile.cc` 的 Electron 白名单加 `{"43.7.7", 24, 21, 0, "15.0.245.31-electron.0"}`。
 - `dsh-node-addon-loongarch/0003-loong64-accept-electron-clang-getter-shape.patch`：`runtime_probe/` 的龙芯解码器窗口 32 → 64 字节（新增常量 `kLoong64GetterCodeWindowBytes`，三段式 16/32/64 逐级尝试），并把 Electron 里取到的真实字节加进 `test/getter_fixtures.inc` 与自测。
-- 插件源码：`github.com/deepseek-ai/dsh-node-addon-require-builtin` @ `a58d3599a2e551d7d706d1ff796c9fd4bbaff63c`。构建：打 0001–0003 后 `NARB_PRODUCT=require-builtin NARB_BACKEND=napi npx -y pnpm@9.15.9 build:native`（需要 node 头文件、python3；龙芯上 46 秒），产物 `packages/require-builtin/entry/build/napi/napi-v9-linux-loong64-gnu/require_builtin.node`，替换内核里的 `node_modules/node-addon-require-builtin-linux-loong64-gnu/prebuilt/linux-loong64-gnu-napi-v9.node`。
+- 插件源码：`github.com/deepseek-ai/dsh-node-addon-require-builtin` @ `a58d3599a2e551d7d706d1ff796c9fd4bbaff63c`。构建：三个龙芯补丁（本目录 0001–0003）+ 上游源码，Nix 输出 `node-addon-require-builtin-loongarch64`（`nixos/packages/node-addon-require-builtin-loongarch64/`）在沙箱里用 node-gyp 编；`install.sh` 是同一流程的手工脚本版，给不走 Nix 的机器用。2026-12-10 手工构建通过，2026-12-11 改为 Nix 构建并验证（Electron 节点模式与系统 Node 下 `dsh --version`、`plugin --help` 正常）。
 - 自测：`npx -y pnpm@9.15.9 test:decoder`（全部通过，新用例 `fixture loong64/electron-43.7.7-loong64 … stage=3 offset=0x1b8`）、`test:profile`（全部通过）。
 - oxide：`cargo build --release -p tailwind-oxide`（tailwindcss 4.3.3 源码根目录），产物 `target/release/libtailwind_oxide.so`（3.36MB），改名为 `tailwindcss-oxide.linux-loong64-gnu.node` 放进 `resources/node_modules/@tailwindcss/oxide/`。
 
@@ -82,7 +82,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 | 输出 | 内容 | 构建方式 |
 |---|---|---|
 | `tailwindcss-oxide-loongarch64` | @tailwindcss/oxide 4.3.3 的龙芯 N-API 模块 | 源码 + 仓库自带的 Cargo.lock，`buildRustPackage`，离线可重建 |
-| `dsh-core-loongarch64` | dsh 内核 = npm 包 `@deepseek-ai/dsh@0.2.3-alpha.2`（固定输出的 npm 安装，走 npmmirror）+ 两个龙芯原生平台包（`prebuilt/`，来源与构建方法见其 README） | `npm.nix` 是固定输出派生项；`default.nix` 是纯组装并核对预编译件哈希 |
+| `dsh-core-loongarch64` | dsh 内核 = npm 包 `@deepseek-ai/dsh@0.2.3-alpha.2`（按锁文件 `npm ci` 的固定输出，整棵 node_modules）+ 两个龙芯原生平台包（都从源码构建：`node-addon-require-builtin-loongarch64`、`node-addon-system-loongarch64`）+ node-pty 沙箱内编译 | `npm.nix` 固定输出；`default.nix` 纯组装；仓库里不再有入库二进制 |
 | `deepseek-harness-desktop` | Rust 宿主（源码 + 3 个龙芯补丁）+ Electron 43.7.7 运行时 + 官方离线包的清单/内置插件/捆绑 pnpm + 上面的内核与 oxide 模块；布局同官方离线包 | `buildRustPackage`，启动包装里补 `libGL` 等运行库与托盘图标库 |
 
 踩过的打包写法问题（都已修）：`env` 里的 `$` 不展开；flakes 里新文件要先 `git add -N`；`fetchgit` 不收 `shallow`；补丁路径相对 flake 根；`cargoLock.outputHashes` 的键是「包名-版本」；许可证要放开 unfree；路径字面量里不能有 `@`；GitHub 源码包用 `fetchzip`（哈希是解压后的 NAR 哈希）；固定输出里 node 要显式给 CA 证书包；属性名带连字符不能 `inherit`，包集要用 `rec`；GitHub 源码包的哈希以 fetchzip 实际产出为准；`cargoBuildHook` 的产物目录在源码根的 `target/` 下（不是构建顶目录）；固定输出里 node-gyp 编出来的 `.node` 带 RPATH（引用商店路径）→ 原生模块放到普通派生项里编；拷贝商店里的目录后要 `chmod -R u+w` 才能补文件；路径字面量引用的目录进商店后会改名，拷贝时目标名要写全；预编译包里不能有悬空软链；Nix 字符串里的注释不能带 `${…}`；官方离线包的桌面项文件名带空格（`DSH Tauri.desktop`），要按通配符取；rustc 1.99 在龙芯上偶发栈溢出崩溃，把 `RUST_MIN_STACK` 调到 64MB。
@@ -121,22 +121,29 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 
 - **配方改成带锁文件**：原来的 npm 固定输出没有锁文件、依赖是版本范围，当天下午能编的配方晚上就哈希对不上（有依赖发了新版）。现在 `nixos/packages/dsh-core-loong64/` 里带 `package.json` + `package-lock.json`（从已发布的树反推），`npm.nix` 用 `npm ci`（装出 684 个包）。
 - **随之暴露的布局问题（已修）**：`npm ci` 会把一部分依赖提升到 `node_modules` 顶层（`@deepseek-ai/cordis`、`node-addon-native-custom-loader`、`undici`、`zod` 等），原来的全局安装把所有依赖都放在 `dsh/node_modules` 下。内核包第一版只拷了 `@deepseek-ai/dsh` 一个目录，提升到顶层的依赖全丢，启动报 `Cannot find package '@deepseek-ai/cordis'`。现在整棵 `node_modules` 一起带走；两个龙芯原生平台包按「谁按名字 require 它」各放各的位置（require-builtin 平台包放顶层，system 平台包留在 `dsh/node_modules` 下）；node-pty 的重编译在带 package.json 与锁文件的临时工程目录里跑。内核包单独在 Electron 节点模式下用 `--version` / `plugin --help` 验证过（会走到之前报错的那条加载路径）。
-- **最终包**：`/nix/store/bhnc7kv91pnfqb43hz4046v2jdmjl0dp-deepseek-harness-desktop-0.34.0`（02:07 构建成功，宿主编译 17 分 23 秒）。包级冒烟通过：`Preinstall plugins installed successfully` → `Harness process spawned` → `dsh web: http://127.0.0.1:3080/…` → 主界面。
-- **已装进台式机**：02:13:37 `nixos-rebuild switch`（第 44 代）；应用菜单里 `deepseek-harness-desktop.desktop` → 新包；旧 Firefox 封装的菜单项已从系统里移除（agent-2 的提交 8ce3f56）。`running`，失败服务 0。
-- **已发布到 unstable 缓存**：02:15 台式机 `nix copy` 到笔记本（只传包本身 1.1GB）→ 笔记本签名写入（narinfo 796 → 800）→ rsync 到服务器，02:33:00 完成（服务器与本地字节数 4,015,812,324、NAR 数 789 一致）。
-- **端到端拉取验证**：03:00（笔记本）与 03:06（台式机）各做一次——以 unstable 公钥为信任锚，把包的整个闭包（264 个路径）从 `…/cache-unstable` 拉进一次性商店：`LOOKUP_RC=0`、`PULL_EXIT=0`、`nix store verify` `VERIFY_RC=0`。注意：发布刚完成的十几分钟里，台式机上用 nix 查这个新路径曾反复报「not valid」（curl 直接取 narinfo 却是 200），大约 25 分钟后自行恢复——疑似服务器一侧对 404 有短暂缓存。发布后若立刻验证失败，等几分钟再试，不要急着重发。
+- **最终包**：`/nix/store/qzzdl9a1ikpm415w7xravxj95dwxkhci-deepseek-harness-desktop-0.34.0`（03:50:46 构建成功，宿主编译 17 分 22 秒；dsh 内核里两个龙芯原生平台包都是沙箱从源码构建）。包级冒烟通过：`Preinstall plugins installed successfully` → `Harness process spawned` → `dsh web: http://127.0.0.1:3080/…` → 主界面。
+  - 在它之前的两版：`75skll6w…`（12-10 21:03，全局安装的内核树 + 入库预编译件）和 `bhnc7kv9…`（12-11 02:07，带锁文件的内核树 + 入库预编译件）也都冒烟通过并发布过；这一版只是把入库二进制换成源码构建，功能路径相同。
+- **已装进台式机**：03:54:54 `nixos-rebuild switch`（第 45 代）；与第 44 代相比只有桌面包本身变了（−141.7 KiB）。应用菜单里是 `deepseek-harness-desktop.desktop` → 新包；`running`，失败服务 0。
+- **已发布到 unstable 缓存**：03:56 台式机 `nix copy` 到笔记本（只传包本身 1.1GB）→ 笔记本签名写入独立缓存 → rsync 到服务器，04:10:00 完成（narinfo 801 条，服务器与本地字节数 4,333,136,364、NAR 数 790 一致）。
+- **端到端拉取验证**：以 unstable 公钥 `loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U=` 为信任锚，把包的整个闭包（264 个路径）从 `…/cache-unstable` 拉进一次性商店：笔记本 04:15:22 `LOOKUP_RC=0` / `PULL_EXIT=0` / `VERIFY_RC=0`（`nixos/scripts/dsh-desktop/verify-pull-on-laptop.sh`）；台式机上的同一验证受下一条的现象影响，等它自行恢复后再做。外部用户的使用前提：配方已推送 + 客户端信任该公钥。
+  - 一个没查清的现象（两次复现：02:34–03:04、04:11 起）：发布刚完成的半小时内，**台式机上**用 nix 查新路径立刻报「not valid」，而 curl 取同一个 narinfo 是 200（40 次独立连接全部 200，排除了服务器缓存 404）；同一时刻笔记本上拉取完全正常。04:16 用 strace 跟了台式机上的 `nix path-info --store <缓存地址> <新路径>`：进程启动后只枚举了一下网卡就报错，**根本没有发起网络请求**——是台式机这一侧的 nix 本地判定的，不是服务器问题。约 25–30 分钟后自行恢复。教训：发布后的端到端验证以笔记本（或任何另一台机器）的结果为准；台式机自己验证失败不要急着重发。
 - **踩过的写法问题（这一轮新增）**：注释不能插在 `wrapProgram … \` 的续行命令中间（会把命令拆断：`--suffix: command not found`）；从商店拷来的预编译件是只读的，跨设备 `mv` 前要再 `chmod -R u+w`；清理自己的测试进程只能按「root 用户 + 商店路径」匹配，按进程名会连用户正在用的窗口一起杀（01:48 实际发生过）。
 - 一个查看时的小坑：`readlink -f /run/current-system/sw/bin/xxx` 在 `xxx` 不存在时也会打印一个解析后的路径，判断「有没有这个命令」要用 `ls` 或 `test -e`。
 - **花屏与 GPU**（见 20.8 的上游材料）：Electron 43.7.7（龙芯社区版）的 GPU 进程在本机启动即崩，崩 3 次后退回软件渲染，退回后界面里的图片区域会花屏（Human 2026-12-10 23:08 实拍）。**Human 的决定（2026-12-11）：包保持 GPU 模式默认、先忍花屏，等 Electron 龙芯移植版修好 GPU 初始化**；包里不默认加 `--disable-gpu`（实测它能避开崩溃循环），临时的会话级规避已撤除。需要的人可以自己在会话环境里设 `TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu`。
 - 查清的一件事：DevTools 协议读到的页面自身像素是干净的，花屏出在 Electron 退回软件渲染之后的显示路径上；GNOME 不允许程序化截屏，屏幕上的效果只能人工目视确认。
 
+- **入库的二进制平台包已全部去掉（03:30，随最终包一起发布）**：两个龙芯原生平台包都改成 Nix 沙箱从源码构建的 flake 输出，`nixos/packages/dsh-core-loong64/prebuilt/` 目录已删除。
+  - `node-addon-require-builtin-loongarch64`（`nixos/packages/node-addon-require-builtin-loongarch64/`）：取上游源码（deepseek-ai/dsh-node-addon-require-builtin，提交 a58d359）+ 仓库里的三个龙芯补丁，用 npm 自带的 node-gyp 编 `require_builtin.node`；元数据从 x64 平台包照搬改架构名（上游仓库在这个提交里没有 linux-loong64-gnu 平台包目录）。只需要 node 头文件、node-addon-api 8.9.0（npm 上取，与上游 pnpm-lock 钉的版本一致）和 python3，不需要上游那套联网装整个工作区的 pnpm + tsx。验证：放进内核树，在 Electron 43.7.7 的节点模式与系统 Node 下 `dsh --version`、`dsh plugin --help` 都正常。
+  - `node-addon-system-loongarch64`（`nixos/packages/node-addon-system-loongarch64/`）：源码就是 dsh 的 npm 树里随入口包发布的 `src/flock.c`、`src/main.c`（BSD-3-Clause），编译参数与手工安装脚本逐字一致；flock 插件用 node 头文件编成 Node-API v8；Landlock 启动器用 nixpkgs 的 `glibc.static` 做静态链接（上游是 musl，nixpkgs 没有 loongarch64 的 musl 现成件）。验证（`nixos/scripts/dsh-desktop/verify-system-addon.mjs`）：`require.resolve` 到平台包、父进程拿到锁、子进程争用得到 `EAGAIN`、释放后子进程拿到锁；`launcherPath()` 指到新的 `landlock-run`，`probe()` 返回 `full`（`landlock-run --probe` → `fully enforced`）。
+  - `dsh-core-loongarch64` 经参数使用这两个输出；它自己不再带任何入库二进制。这一轮又踩的 Nix 写法坑：Nix 字符串里的 `${…}` 是 Nix 插值（引用派生项要放在 `let` 里，不是 shell 变量）；`''` 字符串里反斜杠只在 `$`、`'`、换行前才是转义符，写 `\\` 会原样给 shell 两个反斜杠；heredoc 不加引号时 README 里的反引号会被当命令执行；nix 的 base32 哈希转 SRI 时字节序要反过来（我手写的换算算错了，以 `nix build` 报的 `got:` 为准）。
+
 还没做完的（按顺序）：
 
 1. 显卡加速：Electron 43.7.7 的 GPU 进程为何在本机 IMMEDIATE_CRASH（需要带符号的构建或上游协助），或换更新的 Electron 龙芯移植版——修好之前花屏会一直在（Human 已知情并接受）。上游材料在 20.8。
-3. 本地 dsh 兼容问题的长期方案（上面 A / B 二选一）。
-3. 把 `prebuilt/` 的两个平台包改成 Nix 派生项（源码 + 补丁 + 工具链）。会改变包的哈希，需要重新发布、重新装进系统；建议在 Human 试用稳定之后做。
-4. 每次拉起内核后会记一条 `DSH_UPDATE_CHECK_FAILED … Unsupported platform`（联网查不到龙芯版 dsh 发行版，随即 `update check skipped`），无害；要清爽可给龙芯加「不做更新检查」的宿主补丁。
-5. 三个龙芯补丁（electron-rs 认识 loongarch64、Electron 版本用环境变量、龙芯默认目录型内核）与 node-addon 的两个补丁反馈上游。
+2. 本地 dsh 兼容问题的长期方案（上面 A / B 二选一）。
+3. 每次拉起内核后会记一条 `DSH_UPDATE_CHECK_FAILED … Unsupported platform`（联网查不到龙芯版 dsh 发行版，随即 `update check skipped`），无害；要清爽可给龙芯加「不做更新检查」的宿主补丁。
+4. 三个龙芯补丁（electron-rs 认识 loongarch64、Electron 版本用环境变量、龙芯默认目录型内核）与 node-addon 的两个补丁反馈上游。
+
 ## 20.8 已知问题与限制
 
 - Electron 只能到 43.7.7（官方桌面按 44.7.0 设计）；上游内核插件的 Electron 白名单需要打补丁跟进，以后龙芯社区出新版 Electron 还要再加一行并重跑两个自测。

@@ -4,7 +4,7 @@
 # npm 上的 @deepseek-ai/dsh 本体是纯 JS、龙芯能装，但它的两个原生依赖没有 loong64 平台包：
 #   - node-addon-require-builtin-linux-loong64-gnu（内核启动必需）
 #   - @deepseek-ai/node-addon-system-linux-loong64（会话写租约的 flock 插件、沙箱 Landlock 启动器）
-# 这两个平台包放在 ./prebuilt/ 里，来源与构建方法见 ./prebuilt/README.md。
+# 这两个平台包分别由同级输出 node-addon-require-builtin-loongarch64、node-addon-system-loongarch64 从源码构建，经参数传进来。
 #
 # 布局：$out/lib/node_modules 是一棵完整的 node_modules 树——入口是 node_modules/@deepseek-ai/dsh/lib/bin.js，
 # 它的依赖有的在 dsh/node_modules/ 下面，有的被 npm 提升到这一层（2026-12-11 实测：带锁文件安装后
@@ -19,6 +19,12 @@
   nodejs,
   python3,
   callPackage,
+  # dsh 内核启动必需的原生插件的龙芯平台包（flake 输出 node-addon-require-builtin-loongarch64，
+  # $out/node-addon-require-builtin-linux-loong64-gnu/）。属性名带连字符，调用方要显式按名字传。
+  node-addon-require-builtin-loongarch64,
+  # 会话写租约的 flock 插件 + Landlock 启动器的龙芯平台包（flake 输出 node-addon-system-loongarch64，
+  # $out/@deepseek-ai/node-addon-system-linux-loong64/）。同样要显式按名字传。
+  node-addon-system-loongarch64,
 }:
 
 stdenv.mkDerivation {
@@ -62,17 +68,13 @@ stdenv.mkDerivation {
     #   - node-addon-system 的平台包是被 dsh 自己按名字 require 的（它就在 dsh/node_modules 下），放回原位。
     rm -rf "$top/node-addon-require-builtin-linux-loong64-gnu" "$nm/node-addon-require-builtin-linux-loong64-gnu"
     rm -rf "$top/@deepseek-ai/node-addon-system-linux-loong64" "$nm/@deepseek-ai/node-addon-system-linux-loong64"
-    # 注意目标名要写全：用路径字面量引用的目录进了商店后会改名为「哈希-目录名」，直接 cp 进目标目录会得到带哈希前缀的名字
-    cp -a "${./prebuilt/node-addon-require-builtin-linux-loong64-gnu}" "$top/node-addon-require-builtin-linux-loong64-gnu"
-    # 路径字面量里不能有 @（Nix 把它当语法符号），所以这个目录要用字符串拼出来
-    cp -a "${./prebuilt + "/@deepseek-ai/node-addon-system-linux-loong64"}" "$nm/@deepseek-ai/node-addon-system-linux-loong64"
+    # 目标名要写全（cp 进目标目录时自己起名）
+    cp -a "${node-addon-require-builtin-loongarch64}/node-addon-require-builtin-linux-loong64-gnu" "$top/node-addon-require-builtin-linux-loong64-gnu"
+    cp -a "${node-addon-system-loongarch64}/@deepseek-ai/node-addon-system-linux-loong64" "$nm/@deepseek-ai/node-addon-system-linux-loong64"
     rmdir "$top/@deepseek-ai" 2>/dev/null || true
 
-    # 校验预编译件的哈希，防止仓库里的二进制被悄悄换掉
-    ( cd "$top/node-addon-require-builtin-linux-loong64-gnu/prebuilt" && printf '%s  %s\n' \
-        "0c2064ea8cbc81755ba0c1f37bf2b81c7c239d573aedba04d3fa504a91e92bd5" "linux-loong64-gnu-napi-v9.node" | sha256sum -c )
-    ( cd "$nm/@deepseek-ai/node-addon-system-linux-loong64/bin/glibc" && printf '%s  %s\n' \
-        "cb8a8e55356df2a73bcf9bc8f8de8c786559da506b252b5a3cf98f1d64539bbf" "system.node" | sha256sum -c )
+    test -f "$top/node-addon-require-builtin-linux-loong64-gnu/prebuilt/linux-loong64-gnu-napi-v9.node"  || { echo "require-builtin 平台包里没有 .node"; exit 1; }
+    test -f "$nm/@deepseek-ai/node-addon-system-linux-loong64/bin/glibc/system.node" || { echo "system 平台包里没有 system.node"; exit 1; }
 
     runHook postInstall
   '';
@@ -96,8 +98,7 @@ stdenv.mkDerivation {
     mv "$out/lib/node_modules" "$env/node_modules"
     ( cd "$env" && npm rebuild --no-audit --no-fund node-pty )
     mv "$env/node_modules" "$out/lib/node_modules"
-    test -f "$pty/build/Release/pty.node" \
-      || { echo "node-pty 没有编出 pty.node"; find "$pty/build" -maxdepth 2; exit 1; }
+    test -f "$pty/build/Release/pty.node"  || { echo "node-pty 没有编出 pty.node"; find "$pty/build" -maxdepth 2; exit 1; }
     # gyp 的构建记录带构建机路径，运行时用不到
     find "$pty" -type f \( -name "*.target.mk" -o -name "config.gypi" -o -path "*/build/Makefile" \) -delete
   '';
@@ -110,7 +111,6 @@ stdenv.mkDerivation {
     license = lib.licenses.unfreeRedistributable;
     sourceProvenance = with lib.sourceTypes; [
       binaryBytecode
-      binaryNativeCode
     ];
   };
 }

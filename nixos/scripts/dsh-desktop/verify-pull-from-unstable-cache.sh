@@ -2,7 +2,7 @@
 # #82：从 unstable 缓存把 deepseek-harness-desktop 的整个闭包拉进一个一次性商店，并校验签名与内容。
 # 相当于外部用户 `nix run github:…#deepseek-harness-desktop` 时的取包路径（前提：配方已推送、客户端信任 unstable 公钥）。
 set -u
-PKG=/nix/store/bhnc7kv91pnfqb43hz4046v2jdmjl0dp-deepseek-harness-desktop-0.34.0
+PKG=/nix/store/qzzdl9a1ikpm415w7xravxj95dwxkhci-deepseek-harness-desktop-0.34.0
 URL=https://loongarch64nix.homebrewloongarch64.site/cache-unstable
 export NIX_CONFIG="experimental-features = nix-command flakes
 extra-trusted-public-keys = loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U="

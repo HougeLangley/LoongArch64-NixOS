@@ -1,4 +1,0 @@
-{
-  "platform": "linux-loong64",
-  "binaries": [{"tool":"flock","kind":"node-api","napi":8,"libc":"glibc","path":"bin/glibc/system.node"},{"tool":"landlock-run","kind":"static-glibc","path":"bin/landlock-run"}]
-}

@@ -269,7 +269,15 @@
         # 构建：nix build .#deepseek-harness-desktop
         # （上游许可证是 MIT + 禁止商业性二次开发的附加条款，不是 OSI 开源许可证，所以用放开了 unfree 的包集）
         tailwindcss-oxide-loongarch64 = pkgs.callPackage ./packages/tailwindcss-oxide-loong64 { };
-        dsh-core-loongarch64 = unfree.callPackage ./packages/dsh-core-loong64 { };
+        # #82 后续：dsh 内核必需的 require-builtin 原生插件的龙芯平台包，从上游源码 + 三个龙芯补丁构建
+        # 与下面 system 平台包的说明见各包文件头；dsh-core-loongarch64 经参数使用它们（属性名带连字符，不能 inherit，要显式写）
+        node-addon-require-builtin-loongarch64 = pkgs.callPackage ./packages/node-addon-require-builtin-loongarch64 { };
+        # 同上：会话写租约的 flock 插件 + Landlock 启动器的龙芯平台包，从入口包随附的源码构建
+        node-addon-system-loongarch64 = unfree.callPackage ./packages/node-addon-system-loongarch64 { };
+        dsh-core-loongarch64 = unfree.callPackage ./packages/dsh-core-loong64 {
+          node-addon-require-builtin-loongarch64 = node-addon-require-builtin-loongarch64;
+          node-addon-system-loongarch64 = node-addon-system-loongarch64;
+        };
         deepseek-harness-desktop = unfree.callPackage ./packages/deepseek-harness-desktop {
           # 属性名带连字符，不能 inherit，要显式写
           dsh-core-loongarch64 = dsh-core-loongarch64;
