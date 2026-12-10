@@ -1,7 +1,7 @@
 # 20. 原生 DSH 桌面（deepseek-harness-desktop）的 LoongArch64 移植与打包（#82 第二项）
 
 > 读者：要继续把龙芯版原生 DSH 桌面做完（打成 Nix 包并发布）的人。
-> 状态（2026-12-10 21:15）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），沙箱构建通过、包级冒烟进主界面，并已签名写入 unstable 缓存同步到服务器；待 Human 在真机 GNOME 会话里试用。**
+> 状态（2026-12-10 21:50）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），沙箱构建通过、包级冒烟进主界面，已签名发布到 unstable 缓存并做了端到端拉取验证；已装进台式机系统（第 38 代）；待 Human 在真机 GNOME 会话里试用，配方待提交推送。**
 
 ## 20.1 目标
 
@@ -100,14 +100,17 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 直接运行包里的 `bin/deepseek-harness-desktop`（无头 Xvfb + 远程调试端口读页面）。通过标准：日志里
 `dsh = …/lib/DSH Tauri/resources/dsh`、`pnpm = …/resources/pnpm`、`Runtime files already present…`、`Harness process spawned`、
 `dsh web: http://127.0.0.1:3080/…`，页面在 `http://127.0.0.1:3080/?…dshDesktop=1` 且出现「新会话 / 插件 / 自动化任务」。
-首次启动到主界面约 80 秒（含首次安装内置插件约 65 秒）。
+耗时拆解（以最终包 21:04 那次为准，日志时间戳）：启动后约 5 秒窗口出现（`created window main`），约 9 秒内置插件装完（`Preinstall plugins installed successfully`，仅首次运行有这一步），随后**停在引导页等人点「跳过」**；点击后 1 秒内拉起内核（`Starting Harness process`），再约 13 秒 `dsh web` 就绪、主界面出现。也就是从双击到可用大约 20–30 秒；之前记的「约 80 秒」是把等点击的时间算进去了，已在 #82 Thread 更正。
 
 还没做完的（按顺序）：
 
 1. ~~布局与官方一致的这一版出包后重跑包级冒烟，截图存档。~~ ✅ 21:03 出包，21:04–21:07 冒烟通过。
-2. 发布到 unstable 缓存：21:09 台式机 `nix copy` 到笔记本（只传包本身 1.1GB，依赖笔记本都已有）→ 21:10 笔记本签名写入独立缓存（narinfo 776 → 796，3.0G → 3.4G）→ rsync 到服务器 `/cache-unstable/`（管线限速 450KB/s）。脚本：`nixos/scripts/dsh-desktop/publish-to-unstable-cache.sh`。核对结果见下文。
-3. 真机验证：在 Human 的 GNOME 会话里启动（显卡、托盘、文件选择器、创建工作区）。无头冒烟里见过「无法创建默认工作区」，要看真机上是否复现。
-4. 把 `prebuilt/` 的两个平台包改成 Nix 派生项（源码 + 补丁 + 工具链）。
+2. 发布到 unstable 缓存：21:09 台式机 `nix copy` 到笔记本（只传包本身 1.1GB，依赖笔记本都已有）→ 21:10 笔记本签名写入独立缓存（narinfo 776 → 796，3.0G → 3.4G）→ rsync 到服务器 `/cache-unstable/`（管线限速 450KB/s）。脚本：`nixos/scripts/dsh-desktop/publish-to-unstable-cache.sh`（21:41:43 同步完成，服务器与本地的缓存字节数、文件数一致；注意 rsync 有限速、耗时近 20 分钟，必须脱离登录会话运行——用 `systemd-run` 临时单元，并给 `PATH`、`HOME`）。
+3. 从缓存拉取的端到端验证 ✅（21:45–21:48，`nixos/scripts/dsh-desktop/verify-pull-from-unstable-cache.sh`）：以 unstable 公钥为信任锚，把包的整个闭包（264 个路径、2.86GB）从 `…/cache-unstable` 拉进一次性商店，`PULL_EXIT=0`、`nix store verify` `VERIFY_RC=0`。外部用户的使用前提：配方已推送 + 客户端把 `loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U=` 加入 `trusted-public-keys`。
+4. 已装进台式机系统（2026-12-10 21:2x，另一位执行成员做的切换：第 38 代，`environment.systemPackages` 里带入最终包，应用菜单里出现 `deepseek-harness-desktop`）。真机验证：在 Human 的 GNOME 会话里启动（显卡、托盘、文件选择器、创建工作区）。无头冒烟里见过「无法创建默认工作区」，要看真机上是否复现。
+5. 把 `prebuilt/` 的两个平台包改成 Nix 派生项（源码 + 补丁 + 工具链）。
+6. 每次拉起内核后会记一条 `DSH_UPDATE_CHECK_FAILED … Unsupported platform`（联网查不到龙芯版 dsh 发行版，随即 `update check skipped`），无害；要清爽可给龙芯加「不做更新检查」的宿主补丁。
+7. 三个龙芯补丁（electron-rs 认识 loongarch64、Electron 版本用环境变量、龙芯默认目录型内核）与 node-addon 的两个补丁反馈上游。
 
 ## 20.8 已知问题与限制
 

@@ -12,6 +12,7 @@
 | `cdp-inspect.mjs` | 通过 Electron 远程调试端口（9222）读页面文字、点按钮（node ≥ 22，自带 WebSocket） |
 | `smoke-test-nix-package.sh` | 直接运行 Nix 构建出来的包（`OUT=<商店路径>`），无头确认「随包内核」布局能进主界面 |
 | `publish-to-unstable-cache.sh` | 在笔记本打包机上把包的闭包签名写入 unstable 缓存并同步到服务器（手工发布路径，见脚本头） |
+| `verify-pull-from-unstable-cache.sh` | 以 unstable 公钥为信任锚，把包的闭包从服务器拉进一次性商店并校验（发布后的端到端验证） |
 | `build-nix-package.sh` | 用 Nix 沙箱构建 `.#deepseek-harness-desktop`（正式的打包路径，见 `packages/deepseek-harness-desktop/`） |
 
 `../kernel-build-chain.sh` 是另一条线（#83 内核）：先编内核包，成功后自动编系统闭包。
