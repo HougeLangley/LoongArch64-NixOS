@@ -285,7 +285,12 @@ rustPlatform.buildRustPackage {
   postFixup = ''
     # 显卡栈由系统会话提供（/run/opengl-driver），这里只把 Electron 会按需 dlopen 的几类库
     # 和宿主的托盘图标库放进搜索路径
-    wrapProgram "$out/bin/deepseek-harness-desktop" \
+    #
+    # 不在这里默认加 --disable-gpu（2026-12-11 Human 决定：要保留 GPU 模式）。背景：Electron 43.7.7（龙芯社区版）的
+    # GPU 进程在本机启动即崩（gdb 看到的是 Chromium 的 IMMEDIATE_CRASH 宏，amswap.w $zero,$ra,$zero；7.3.7 旧内核上同样崩，
+    # 与内核无关），Chromium 会崩 3 次后退回软件渲染，功能可用，但退回后界面里的图片区域可能花屏（Human 2026-12-10 23:08
+    # 实拍：文字正常、插图是噪点）。实测 `--disable-gpu` 能避开崩溃循环，但 Human 选择先保留 GPU 模式、忍花屏，
+    # 等 Electron（龙芯移植版）修好 GPU 初始化。需要时用户可在会话环境里设 TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu 自行规避。
       --suffix LD_LIBRARY_PATH : ${lib.makeLibraryPath ([
         libGL
         libgbm

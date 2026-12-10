@@ -1,7 +1,7 @@
 # 20. 原生 DSH 桌面（deepseek-harness-desktop）的 LoongArch64 移植与打包（#82 第二项）
 
 > 读者：要继续把龙芯版原生 DSH 桌面做完（打成 Nix 包并发布）的人。
-> 状态（2026-12-10 21:50）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），沙箱构建通过、包级冒烟进主界面，已签名发布到 unstable 缓存并做了端到端拉取验证；已装进台式机系统（第 38 代）；待 Human 在真机 GNOME 会话里试用，配方待提交推送。**
+> 状态（2026-12-11 00:55）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），已发布并在 Human 的真实 GNOME 会话里跑进主界面。真机上暴露两个问题：有本地 dsh 时启动失败（已处理）、Electron GPU 进程崩溃导致花屏（根因在 Electron 龙芯移植版，Human 决定先忍、等上游修复）。配方已改成带锁文件的可复现写法，新版包在重编、重发布、重装中。**
 
 ## 20.1 目标
 
@@ -102,16 +102,34 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 `dsh web: http://127.0.0.1:3080/…`，页面在 `http://127.0.0.1:3080/?…dshDesktop=1` 且出现「新会话 / 插件 / 自动化任务」。
 耗时拆解（以最终包 21:04 那次为准，日志时间戳）：启动后约 5 秒窗口出现（`created window main`），约 9 秒内置插件装完（`Preinstall plugins installed successfully`，仅首次运行有这一步），随后**停在引导页等人点「跳过」**；点击后 1 秒内拉起内核（`Starting Harness process`），再约 13 秒 `dsh web` 就绪、主界面出现。也就是从双击到可用大约 20–30 秒；之前记的「约 80 秒」是把等点击的时间算进去了，已在 #82 Thread 更正。
 
+发布与安装（都已完成）：
+
+- 发布到 unstable 缓存：21:09 台式机 `nix copy` 到笔记本（依赖笔记本都已有，只传包本身 1.1GB）→ 21:10 笔记本用 unstable 密钥签名写入独立缓存（narinfo 776 → 796，3.0G → 3.4G）→ rsync 到服务器 `/cache-unstable/`，21:41:43 完成（服务器与本地字节数、文件数一致）。脚本 `nixos/scripts/dsh-desktop/publish-to-unstable-cache.sh`。rsync 受管线限速（450KB/s）要跑近 20 分钟，必须脱离登录会话运行（`systemd-run` 临时单元，并给 `PATH`、`HOME`），否则会话一断就被杀。
+- 从缓存拉取的端到端验证（`nixos/scripts/dsh-desktop/verify-pull-from-unstable-cache.sh`）：以 unstable 公钥 `loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U=` 为信任锚，把包的整个闭包（264 个路径、2.86GB）拉进一次性商店，`PULL_EXIT=0`、`nix store verify` `VERIFY_RC=0`。外部用户的使用前提：配方已推送 + 客户端信任该公钥。
+- 已装进台式机系统：接入位是 `nixos/flake.nix` 里 `mkSystem` 的 `dsh-desktop = self.packages.${system}.deepseek-harness-desktop;`（heavy-apps 模块把它放进 `environment.systemPackages`），应用菜单里出现 `deepseek-harness-desktop`。**插曲**：21:50 有人把部署树的这一行还原成 `null` 并切换了系统（第 39 代），图标随之消失；22:53 接回去并切换（第 40 代），22:56 补了 7.3.7 内核的回滚启动项（第 41 代）后重新切回（第 42 代）。教训：这一行必须随仓库提交，否则谁用旧版 flake 切一次系统，桌面上就没有它了。
+
+真机实测（2026-12-10 22:59–23:14，以桌面账户、在座位上的 Wayland 会话里启动，通过远程调试端口读页面）：
+
+- 应用正常进入主界面（`dsh web: http://127.0.0.1:3080/…`，页面标题「DeepSeek Harness」）。它用的是**本机已有的本地 dsh**（`~/.local/lib/node_modules/@deepseek-ai/dsh`，0.2.3-alpha.2）和已有数据——宿主的规则是「本机找得到 dsh 就优先用本地内核」，随包内核排在后面。
+- **有本地 dsh 时首次启动会失败**：`node-addon-require-builtin unsupported: unsupported Electron runtime fingerprint: Node 24.21.0 … (supported Electron versions: 43.0.0, 44.0.0, 44.7.0, 45…)`。本地 dsh 的龙芯版 require-builtin 插件是 12-01 的旧构建，白名单里没有 Electron 43.7.7；它在系统 Node 下正常（终端 `dsh`、旧的浏览器版启动器都不受影响），在 Electron 的节点模式下拒绝加载。
+  - 本次处理：把本地 dsh 里的 `node_modules/node-addon-require-builtin-linux-loong64-gnu/prebuilt/linux-loong64-gnu-napi-v9.node` 换成带三个龙芯补丁的同版本构建（Nix 包里用的那个），原文件备份为 `*.bak-20261201`。验证：系统 Node 下 `dsh --version`、Electron 节点模式下同一份 dsh 都返回 `0.2.3-alpha.2`，桌面正常启动。
+  - 长期方案二选一（待定）：A. 单独发布带补丁的 require-builtin 平台包供替换；B. 给宿主打补丁，本地内核启动失败时自动改用随包内核（更彻底，需重编宿主）。
+- **显卡加速不可用**：Electron 的 GPU 进程启动即崩（`exit_code=132`，SIGILL），3 次后退回软件渲染，页面里 WebGL 不可用。**7.3.7 旧内核上同样崩 3 次**（见 docs/19 §19.7 的 A/B），与内核无关，是 Electron 43.7.7（龙芯社区版）+ RX580 + Mesa 26.3.1 的既有问题。`--disable-gpu-sandbox`、`--disable-features=Vulkan`、`--use-angle=gl` 无效；`--in-process-gpu` 会让主进程自己崩。应用靠软件渲染可用，但界面动画和滚动会吃 CPU。
+- 「无法创建默认工作区」在真机上不出现：应用用 `xdg-user-dir DOCUMENTS` 找「文档」目录，真机上返回 `~/文档`（存在、可写）；无头环境里那条提示是临时主目录没有 XDG 配置造成的。
+
+2026-12-11 凌晨的两处修正：
+
+- **配方改成带锁文件**：原来的 npm 固定输出没有锁文件、依赖是版本范围，当天下午能编的配方晚上就哈希对不上（有依赖发了新版）。现在 `nixos/packages/dsh-core-loong64/` 里带 `package.json` + `package-lock.json`（从已发布的树反推），`npm.nix` 用 `npm ci`。新树 684 个包（原 694），所以内核包、桌面包都是新的一份。
+- **花屏与 GPU**：Electron 43.7.7（龙芯社区版）的 GPU 进程在本机（RX580 + Mesa）启动即崩——gdb 看到的是 Chromium 的 IMMEDIATE_CRASH 宏（`amswap.w $zero,$ra,$zero`，栈全在 Electron 自己的 GPU 初始化代码里），7.3.7 旧内核上同样崩，与内核无关。Chromium 会崩 3 次后退回软件渲染，功能可用，但退回后界面里的图片区域会花屏（Human 2026-12-10 23:08 实拍：文字正常、插图是噪点；DevTools 协议读到的页面自身像素是干净的，问题在退回后的显示路径）。实测 `--disable-gpu` 能避开崩溃循环，`--disable-gpu-sandbox`、`--disable-features=Vulkan`、`--use-angle=gl` 无效，`--in-process-gpu` 会让主进程自己崩。**Human 的决定（2026-12-11）：包保持 GPU 模式默认、先忍花屏，等 Electron 龙芯移植版修好 GPU 初始化**；期间不默认加 `--disable-gpu`，临时的会话级规避已撤除。需要的人可以自己在会话环境里设 `TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu`。
+- 查清的一件事：DevTools 协议读到的页面自身像素是干净的，花屏出在 Electron 退回软件渲染之后的显示路径上；GNOME 不允许程序化截屏，屏幕上的效果只能人工目视确认。
+
 还没做完的（按顺序）：
 
-1. ~~布局与官方一致的这一版出包后重跑包级冒烟，截图存档。~~ ✅ 21:03 出包，21:04–21:07 冒烟通过。
-2. 发布到 unstable 缓存：21:09 台式机 `nix copy` 到笔记本（只传包本身 1.1GB，依赖笔记本都已有）→ 21:10 笔记本签名写入独立缓存（narinfo 776 → 796，3.0G → 3.4G）→ rsync 到服务器 `/cache-unstable/`（管线限速 450KB/s）。脚本：`nixos/scripts/dsh-desktop/publish-to-unstable-cache.sh`（21:41:43 同步完成，服务器与本地的缓存字节数、文件数一致；注意 rsync 有限速、耗时近 20 分钟，必须脱离登录会话运行——用 `systemd-run` 临时单元，并给 `PATH`、`HOME`）。
-3. 从缓存拉取的端到端验证 ✅（21:45–21:48，`nixos/scripts/dsh-desktop/verify-pull-from-unstable-cache.sh`）：以 unstable 公钥为信任锚，把包的整个闭包（264 个路径、2.86GB）从 `…/cache-unstable` 拉进一次性商店，`PULL_EXIT=0`、`nix store verify` `VERIFY_RC=0`。外部用户的使用前提：配方已推送 + 客户端把 `loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U=` 加入 `trusted-public-keys`。
-4. 已装进台式机系统：接入位是 `nixos/flake.nix` 里 `mkSystem` 的 `dsh-desktop = self.packages.${system}.deepseek-harness-desktop;`（heavy-apps 模块把它放进 `environment.systemPackages`），应用菜单里出现 `deepseek-harness-desktop`。**插曲**：21:50 有人把部署树的这一行还原成 `null` 并切换了系统（第 39 代），图标随之消失；22:53 我把它接回去并切换（第 40 代），22:56 又补了一个 7.3.7 内核的回滚启动项（第 41 代）后重新切回（第 42 代，当前）。教训：这一行必须随仓库提交，否则谁用旧版 flake 切一次系统，桌面上就没有它了。真机验证：在 Human 的 GNOME 会话里启动（显卡、托盘、文件选择器、创建工作区）。无头冒烟里见过「无法创建默认工作区」，要看真机上是否复现。
-5. 把 `prebuilt/` 的两个平台包改成 Nix 派生项（源码 + 补丁 + 工具链）。
-6. 每次拉起内核后会记一条 `DSH_UPDATE_CHECK_FAILED … Unsupported platform`（联网查不到龙芯版 dsh 发行版，随即 `update check skipped`），无害；要清爽可给龙芯加「不做更新检查」的宿主补丁。
-7. 三个龙芯补丁（electron-rs 认识 loongarch64、Electron 版本用环境变量、龙芯默认目录型内核）与 node-addon 的两个补丁反馈上游。
-
+1. 显卡加速：Electron 43.7.7 的 GPU 进程为何在本机 IMMEDIATE_CRASH（需要带符号的构建或上游协助），或换更新的 Electron 龙芯移植版——修好之前花屏会一直在（Human 已知情并接受）。
+3. 本地 dsh 兼容问题的长期方案（上面 A / B 二选一）。
+3. 把 `prebuilt/` 的两个平台包改成 Nix 派生项（源码 + 补丁 + 工具链）。会改变包的哈希，需要重新发布、重新装进系统；建议在 Human 试用稳定之后做。
+4. 每次拉起内核后会记一条 `DSH_UPDATE_CHECK_FAILED … Unsupported platform`（联网查不到龙芯版 dsh 发行版，随即 `update check skipped`），无害；要清爽可给龙芯加「不做更新检查」的宿主补丁。
+5. 三个龙芯补丁（electron-rs 认识 loongarch64、Electron 版本用环境变量、龙芯默认目录型内核）与 node-addon 的两个补丁反馈上游。
 ## 20.8 已知问题与限制
 
 - Electron 只能到 43.7.7（官方桌面按 44.7.0 设计）；上游内核插件的 Electron 白名单需要打补丁跟进，以后龙芯社区出新版 Electron 还要再加一行并重跑两个自测。
