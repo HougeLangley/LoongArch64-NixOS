@@ -1,0 +1,10 @@
+--- a/pkgs/applications/networking/browsers/chromium/common.nix	2026-12-04 15:50:59.265361102 +0800
++++ b/pkgs/applications/networking/browsers/chromium/common.nix	2026-12-04 15:50:59.269368892 +0800
+@@ -351,6 +351,7 @@
+           "i686" = "x86";
+           "arm" = "arm";
+           "aarch64" = "arm64";
++          "loongarch64" = "loong64";
+         }
+         .${platform.parsed.cpu.name} or (throw "no chromium Rosetta Stone entry for cpu: ${name}")
+       );

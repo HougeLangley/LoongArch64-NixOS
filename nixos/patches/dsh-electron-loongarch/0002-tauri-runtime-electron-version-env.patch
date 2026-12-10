@@ -1,0 +1,15 @@
+--- a/crates/tauri-runtime-electron/build.rs
++++ b/crates/tauri-runtime-electron/build.rs
+@@ -16,7 +16,11 @@
+   for key in ["CARGO_TARGET_DIR", "INIT_CWD", "PWD", "TAURI_CONFIG"] {
+     println!("cargo:rerun-if-env-changed={key}");
+   }
+-  let mut builder = electron_rs::ElectronBuilder::new(electron_rs::DEFAULT_VERSION);
++  // LoongArch64 has no official Electron release; ELECTRON_RS_VERSION selects the version of the
++  // community build (or an exact upstream version) to acquire.
++  println!("cargo:rerun-if-env-changed=ELECTRON_RS_VERSION");
++  let version = env::var("ELECTRON_RS_VERSION").unwrap_or_else(|_| electron_rs::DEFAULT_VERSION.to_string());
++  let mut builder = electron_rs::ElectronBuilder::new(version);
+   let directory = builder.directory().map_err(|error| error.to_string())?;
+   let target_root = directory.parent().and_then(|path| path.parent()).ok_or("Electron output has no Cargo target root")?;
+   let output_root = directory.parent().ok_or("Electron output has no parent")?;

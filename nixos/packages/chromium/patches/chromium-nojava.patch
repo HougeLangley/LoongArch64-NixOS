@@ -1,0 +1,11 @@
+--- a/pkgs/applications/networking/browsers/chromium/common.nix	2026-12-04 15:59:49.605973885 +0800
++++ b/pkgs/applications/networking/browsers/chromium/common.nix	2026-12-04 15:59:49.610037052 +0800
+@@ -1050,7 +1050,7 @@
+         # Link to our own Node.js and Java (required during the build):
+         mkdir -p third_party/node/linux/node-linux-x64/bin${lib.optionalString ungoogled " third_party/jdk/current/bin/"}
+         ln -sf "${pkgsBuildHost.nodejs}/bin/node" third_party/node/linux/node-linux-x64/bin/node
+-        ln -s "${pkgsBuildHost.jdk17_headless}/bin/java" third_party/jdk/current/bin/
++        # jdk skipped on loongarch64 (no bootstrap JDK; chromium builds without java per AOSC)
+ 
+         # Allow building against system libraries in official builds
+         sed -i 's/OFFICIAL_BUILD/GOOGLE_CHROME_BUILD/' tools/generate_shim_headers/generate_shim_headers.py

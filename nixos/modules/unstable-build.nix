@@ -37,6 +37,14 @@ let
     set -uo pipefail
     ${builtins.readFile ../unstable-build/rev-check.sh}
   '';
+  notify = pkgs.writeShellScript "loongarch64nix-unstable-notify" ''
+    export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
+    export UNSTABLE_BASE=${cfg.base}
+    export UNSTABLE_ALERT_WEBHOOK=${cfg.alertWebhook}
+    export UNSTABLE_ALERT_WEBHOOK_FILE=${cfg.alertWebhookFile}
+    set -uo pipefail
+    ${builtins.readFile ../unstable-build/notify-failure.sh}
+  '';
 in
 {
   options.services.loongarch64nix-unstable = {
@@ -60,6 +68,16 @@ in
       type = lib.types.str;
       default = "*-*-* 00:30:00";
       description = "rev-check 定时器时间（应在 01:00 构建之前）";
+    };
+    alertWebhook = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "失败告警 webhook URL（ntfy/Telegram/通用；建议放文件而不是直接写配置）";
+    };
+    alertWebhookFile = lib.mkOption {
+      type = lib.types.str;
+      default = "/etc/nix/loongarch64nix-unstable-webhook";
+      description = "webhook URL 文件（0600，可含 token；环境变量未设置时读取）";
     };
     base = lib.mkOption {
       type = lib.types.str;
@@ -102,7 +120,12 @@ in
         TimeoutStartSec = "5h";
       };
       script = ''
-        set -euo pipefail
+        set -Eeuo pipefail
+        export UNSTABLE_NOTIFY=${notify}
+        export UNSTABLE_ALERT_WEBHOOK=${cfg.alertWebhook}
+        export UNSTABLE_ALERT_WEBHOOK_FILE=${cfg.alertWebhookFile}
+        STEP=build
+        trap 'rc=$?; ${notify} --stage "''${STEP:-service}" --error "service step failed (exit $rc)" --exit "$rc" || true; exit $rc' ERR
         install -d -m755 ${cfg.base} ${cfg.base}/logs ${cfg.cacheDir}
         install -m644 ${queue} ${cfg.base}/queue.jsonl
         REV="$(${revResolve})"
@@ -119,7 +142,9 @@ in
         UNSTABLE_CACHE=${cfg.cacheDir} \
         UNSTABLE_KEY=${cfg.keyFile} \
           python3 ${runPy} --rev "$REV"
+        STEP=publish
         ${publish}
+        STEP=retention
         python3 ${retentionPy} \
           --state ${cfg.base}/state.jsonl \
           --cache ${cfg.cacheDir} \

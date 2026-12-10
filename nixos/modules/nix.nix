@@ -28,12 +28,17 @@
       # 本项目自己的二进制缓存（龙芯笔记本 3A6000 打包机签名构建，经分发服务器 HTTPS 提供；docs/13）
       # 排在上游之后：先问上游有没有，再问我们。上游没有的（LibreOffice、telegram、工具链、系统装配等）从这里拿。
       "https://loongarch64nix.homebrewloongarch64.site/cache"
+      # 本项目的 unstable 源（#67/#84）：loong-master 滚动包与自定义产物（chromium/内核/DSH 等）的先行源，
+      # 独立签名密钥、可与 stable 分别吊销；台式机零本地编译拉取即时更新产物走这里（docs/15、docs/20）。
+      "https://loongarch64nix.homebrewloongarch64.site/cache-unstable"
     ];
     # 缓存签名公钥。只认 -2：Nix4Loong 于 2026-11-10 轮换了密钥，旧的 -1 已作废。
     extra-trusted-public-keys = [
       "cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk="
       # 本项目缓存的签名公钥（私钥只在笔记本打包机上；docs/13 §13.1）
       "loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I="
+      # unstable 源的签名公钥（与 stable 独立；docs/15 §15.5）
+      "loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U="
     ];
   };
 

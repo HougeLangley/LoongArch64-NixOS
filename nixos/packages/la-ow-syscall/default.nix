@@ -25,6 +25,10 @@ stdenv.mkDerivation {
 
   nativeBuildInputs = kernel.moduleBuildDependencies; # 新版 nixpkgs 的名字（旧版叫 moduleBuildInputs）
 
+  # #83：内核换成 full-LTO 之后，.o 都是 LLVM 位码，上游 Kbuild 里「用 objdump 看 feat_test.o 的符号表来
+  # 探测内核特性」这一步会报 "The file was not recognized as a valid object file"；让这个探测对象单独不做 LTO
+  patches = [ ./0001-build-feat_test-probe-without-LTO.patch ];
+
   # 不用 kernel.makeFlags：那是通用构建器配合 O= 构建目录用的，拼进自定义 make 会报 "empty variable name"
   KDIR = "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build";
 

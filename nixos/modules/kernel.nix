@@ -32,7 +32,38 @@
   # 加载时只会有 "module verification failed" 的 taint 提示，不影响使用。卸载：modprobe -r la_ow_syscall。
   # 回滚：systemd-boot 菜单选回旧代次即可（旧代次没有这个模块）。
   boot.extraModulePackages = [ la-ow-syscall ];
-  boot.kernelModules = [ "la_ow_syscall" ];
+
+  # #83（2026-12-10 真机实测）：内核改成 full-LTO 之后，不能再用 boot.kernelModules 直接加载这个模块。
+  # 它初始化时靠「注册 kprobe 的过程中内核内部会调用 kallsyms_lookup_name」来摸出这个函数的地址；
+  # LTO 会把 kallsyms_lookup_name 内联进调用它的地方，探测永远摸不到，插入就返回 EINVAL，而且模块只在
+  # 调试级日志里报错——表现是模块静默加载失败、微信 / QQ 起不来。改用模块自带的回退口（上游说明：
+  # kprobe 找不到地址时提供地址）：启动时从 /proc/kallsyms 读出运行期地址，通过模块参数传进去。
+  systemd.services.la-ow-syscall = {
+    description = "Load la_ow_syscall with the runtime address of kallsyms_lookup_name";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "systemd-modules-load.service" ];
+    # 要赶在显示管理器和用户会话起来之前（国产应用在用户会话里启动）
+    before = [
+      "display-manager.service"
+      "systemd-user-sessions.service"
+    ];
+    # 服务环境里没有默认 PATH，脚本用到的工具都要显式带上。注意 path 是 NixOS 单元的顶层选项（按包取 bin 目录），
+    # 要写在 serviceConfig 外面；写进 serviceConfig（无论大小写）都会变成 systemd 自己的 Path= 设置、要填目录，
+    # 结果 awk 找不到、服务以 127 退出（2026-12-10 实测踩了两次）。
+    path = [
+      pkgs.kmod
+      pkgs.gawk
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      addr="$(awk '$3 == "kallsyms_lookup_name" { print "0x" $1; exit }' /proc/kallsyms)"
+      [ -n "$addr" ] || { echo "la-ow-syscall: /proc/kallsyms 里找不到 kallsyms_lookup_name" >&2; exit 1; }
+      modprobe la_ow_syscall kallsyms_lookup_name_addr="$addr"
+    '';
+  };
 
   # 龙芯 7.3.6 内核 vm.mmap_rnd_bits 上限实测为 18（19/20 → EINVAL）；nixpkgs 的
   # ASLR 加固默认 55-nixos-aslr-entropy.conf 写 20（x86 取值）会使 systemd-sysctl

@@ -1,0 +1,19 @@
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -3,6 +3,16 @@
+ # Makefile for the linux kernel.
+ #
+ 
++# LoongArch has no asm/syscall_wrapper.h, so COND_SYSCALL() in kernel/sys_ni.c falls back to
++# the generic cond_syscall(): module-level `.weak sys_xxx` + `.set sys_xxx, sys_ni_syscall`.
++# With CONFIG_LTO_CLANG_FULL every built-in object is merged into one codegen unit, and the
++# linker's integrated assembler then sees the same symbol as a code-generated global
++# definition (the real syscall) and as the weak module-asm alias:
++#   ld: error: <unknown>:0: sys_capget changed binding to STB_GLOBAL
++# Build this one object without LTO, so its weak aliases stay in a separate object file.
++# (x86/arm64/riscv are not affected: their COND_SYSCALL is a C weak function, not inline asm.)
++CFLAGS_REMOVE_sys_ni.o += $(CC_FLAGS_LTO)
++
+ obj-y     = fork.o exec_domain.o exec_state.o panic.o \
+ 	    cpu.o exit.o softirq.o resource.o \
+ 	    sysctl.o capability.o ptrace.o user.o \

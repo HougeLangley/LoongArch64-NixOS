@@ -1,0 +1,11 @@
+--- a/pkgs/applications/networking/browsers/chromium/common.nix	2026-12-04 17:08:41.016375002 +0800
++++ b/pkgs/applications/networking/browsers/chromium/common.nix	2026-12-04 17:08:41.020591177 +0800
+@@ -1152,6 +1152,8 @@
+         target_cpu = chromiumRosettaStone.cpu stdenv.hostPlatform;
+         v8_target_cpu = chromiumRosettaStone.cpu stdenv.hostPlatform;
+         target_os = chromiumRosettaStone.os stdenv.hostPlatform;
++        # loongarch64: swiftshader LLVM-10 has no LoongArch backend → disable (software GL via GPU only)
++        enable_swiftshader = false;
+ 
+         # Build Chromium using the system toolchain (for Linux distributions):
+         #

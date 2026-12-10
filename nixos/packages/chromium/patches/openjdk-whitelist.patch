@@ -1,0 +1,10 @@
+--- a/pkgs/development/compilers/openjdk/generic.nix	2026-12-04 15:56:44.355870368 +0800
++++ b/pkgs/development/compilers/openjdk/generic.nix	2026-12-04 15:56:44.359843293 +0800
+@@ -139,6 +139,7 @@
+   supportedPlatforms = [
+     "i686-linux"
+     "x86_64-linux"
++    "loongarch64-linux"
+     "aarch64-linux"
+   ]
+   ++ lib.optionals atLeast11 [

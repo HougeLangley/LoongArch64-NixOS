@@ -1195,3 +1195,77 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
 - 本轮只有 telegram 一项有更新；「其余巡检项」的构建发布要等它们真正出新版本。
 - 构建耗时约 8675.2 s（2h24m35s）（含 wallet-engine 重建与全量 unwrapped 编译；3A6000 上 Rust/C++ 混合工程的正常成本）。
 - **台式机离线**：02:20–07:13 因 R13 现场回退离线，恢复后 07:16 补测 COPY_EXIT=0；期间以笔记本隔离 store 的等价命令先行验证源与签名正确性。
+
+## 15.19 失败发现与及时干预机制（#81，2026-12-04）
+
+**结论**：unstable 管线补上「失败主动告警 + 标准处理流程」：
+构建失败的每个包、发布/保留/服务级失败，都会写结构化失败台账（`failures.jsonl` + `failures.md`）并输出
+`ALERT` 到 journal；配置 webhook 后同时推送（ntfy/Telegram/通用 HTTP）；失败台账随 `publish.sh` 发布到状态页。
+处理流程固化为 `nixos/unstable-build/RUNBOOK.md`（发现→诊断→修复→switch→定向重跑→验证→发布），
+并用「故意注入错误表达式」的模拟验证了告警触发与恢复。
+
+### 15.19.1 告警链路
+
+| 触发点 | 实现 | 内容 |
+|---|---|---|
+| 单个包构建失败 | `run.py` 每次 `status=fail` 后调用 `notify-failure.sh --stage build` | 包名、错误首行、退出码、rev、日志路径、状态页链接 |
+| publish 失败 | 服务脚本 `set -E` + `trap ERR` → `notify-failure.sh --stage publish` | 阶段、错误、退出码 |
+| retention 失败 | 同上（`--stage retention`） | 阶段、错误、退出码 |
+| 服务其它失败 | 同上（`--stage service`） | 阶段、错误、退出码 |
+| 无 webhook 配置 | 仍写 journal（`ALERT ...`）+ 台账 | 不会静默丢失 |
+
+- 落盘：`/srv/unstable-build/failures.jsonl`（追加，结构化）、`/srv/unstable-build/failures.md`（最近 20 条表格）；
+- 状态页：`https://loongarch64nix.homebrewloongarch64.site/status/unstable-failures.md`（`publish.sh` 同步）；
+- webhook：`UNSTABLE_ALERT_WEBHOOK` 或 0600 文件 `/etc/nix/loongarch64nix-unstable-webhook`；POST JSON
+  `{text,stage,pkg,error,exit,rev,status_url}`；超时 10s，失败只记录不阻断构建。
+
+### 15.19.2 配置（选最可靠易维护的通道）
+
+- **默认（零配置）**：journal + 状态页 + 台账——任何失败都能查到，无需外部依赖；
+- **手机推送**：写 ntfy topic URL 到 `/etc/nix/loongarch64nix-unstable-webhook`（0600）；
+- **Telegram bot**：模块选项 `services.loongarch64nix-unstable.alertWebhook` 指向 sendMessage API
+  （token 不入库；也可用本地转发脚本）；
+- 模块选项：`alertWebhook`（字符串）、`alertWebhookFile`（默认 `/etc/nix/loongarch64nix-unstable-webhook`）。
+
+### 15.19.3 标准处理流程（Runbook）
+
+完整版见 **`nixos/unstable-build/RUNBOOK.md`**，五步：
+
+1. **发现**：告警（journal/状态页/webhook）→ 看 `failures.jsonl` 最新一条（阶段/包/错误/日志）；
+2. **诊断**：`tail -50 logs/<pkg>-<rev8>.log` + journal，区分 eval / build / 发布层；
+3. **修复**：改 `queue.jsonl` 的 `expr` 或补丁/版本（参考 §15.18.2 的 Rust/wallet-engine 例子）；
+4. **部署**：`nixos-rebuild switch`（queue 由模块 readFile 嵌 store，不 switch 则 nightly 用旧表达式）；
+5. **定向重跑**：`run.py --only <pkg> --force --retry --max-attempts 5` → 验证（signed/逐字节/客户端命中）→ 发布。
+   常见错误速查表见 RUNBOOK §4。
+
+### 15.19.4 模拟实测
+
+在隔离 base `/tmp/alertsim`（不碰生产台账/缓存）用本地 webhook 接收器实测：
+
+1. **注入错误表达式**：`{"pkg":"failtest","expr":"throw (\"injected failure (#81 simulation)\")"}` →
+   run.py `[fail]` → `failures.jsonl` 一条（`stage=build`、包名、`error: … while calling the 'throw' builtin`、exit=1、
+   rev、日志路径、状态页），`failures.md` 表格生成，webhook 收到 JSON（`ALERT_WEBHOOK_OK`）；
+2. **发布阶段告警**：`notify-failure.sh --stage publish --error "模拟：publish 超配额被拒绝" --exit 1` →
+   `failures.jsonl` 第二条（`stage=publish`）、webhook 第二条；
+3. **恢复**：把 failtest 表达式改为 `pkgs.hello` → `run.py --only failtest --force --retry` → `[ok] 1.9s`
+   （恢复路径走通，不再告警）；
+4. 实测后清理隔离 base 与 webhook 接收器；生产 `failures.jsonl` 未被写入。
+
+### 15.19.5 边界
+
+- 告警通道依赖 webhook 可用性；不可用时仍有 journal + 台账（`ALERT_WEBHOOK_FAIL` 会写进 stderr/台账）；
+- `failures.md` 只展示最近 20 条，`failures.jsonl` 追加不删（审计）；
+- 服务级 trap 依赖 bash `set -E`（已启用）；run.py 内部单包失败不会中断整轮构建（继续处理后续包）；
+- 告警不是「失败即重启」：不自动重试修复，必须按 Runbook 人工/代理介入（避免坏表达式反复重建）。
+
+## 15.20 自定义产物的发布出口（#84，2026-12-10）
+
+unstable 队列（queue.jsonl + run.py）只管 nixpkgs loong-master 的普通包。chromium、内核变体、
+electron/DSH 等**专项构建产物**不进队列，统一走通用发布脚本：
+
+- 发布：`nixos/cache-node/publish-artifact.sh`（签名 → stable/unstable/双缓存 → rsync VPS → 公网 narinfo 逐路径验证；
+  复用本文的 20G 配额闸门与 #81 失败告警钩子）；
+- 客户端验证：`nixos/cache-node/verify-pull.sh`（narinfo + path-info + 可选 --pull；`--system-config` 验证机器
+  nix.conf 是否已够用）；
+- 台式机双源固化：`nixos/modules/nix.nix` 已加入 unstable 源 substituter 与公钥，部署与实测记录见
+  **`docs/20-instant-update.md`**。

@@ -1,0 +1,12 @@
+--- a/third_party/dawn/tools/python/cipd_deps.py
++++ b/third_party/dawn/tools/python/cipd_deps.py
+@@ -78,5 +78,9 @@
+     native_riscv64 = platform.machine().lower() in ('riscv64', )
+     if native_riscv64:
+         return 'riscv64'
+ 
++    native_loongarch64 = platform.machine().lower() in ("loongarch64", "loong64")
++    if native_loongarch64:
++        return "linux-loongarch64"
++
+     raise ValueError('Unable to determine architecture')

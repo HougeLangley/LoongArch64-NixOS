@@ -108,9 +108,16 @@ def attempts(pkg, rev, state):
 
 
 def first_error(text):
-    for line in text.splitlines():
+    # 取「error:」行；若该行只有 "error:"（nix 把详情放下一行），补上第一条非空内容
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
         s = line.strip()
-        if s.startswith("error:"):
+        if s == "error:":
+            for nxt in lines[i + 1:]:
+                t = nxt.strip()
+                if t:
+                    return (s + " " + t)[:300]
+        elif s.startswith("error:"):
             return s[:300]
     return ""
 
@@ -287,6 +294,20 @@ def main():
         }
         append_state(rec)
         state.append(rec)
+        # 失败告警（#81）：调用部署的 notify-failure.sh（经 UNSTABLE_NOTIFY 指定；未配置则跳过）
+        if status == "fail":
+            notify = os.environ.get("UNSTABLE_NOTIFY", "")
+            if notify and os.path.exists(notify):
+                try:
+                    env = dict(os.environ)
+                    env["UNSTABLE_BASE"] = BASE
+                    subprocess.run(
+                        [notify, "--stage", "build", "--pkg", pkg,
+                         "--error", (err or f"exit {proc.returncode}")[:220],
+                         "--exit", str(proc.returncode), "--rev", rev, "--log", logf],
+                        env=env, capture_output=True, text=True, timeout=30)
+                except Exception as e:  # 告警失败不影响构建主流程
+                    print(f"[warn] 告警调用失败：{e}")
         print(f"[{status}] {pkg} exit={proc.returncode} {dur}s {err}"
               + (f" signed={signed}({sign_s}s){' ' + sign_err if sign_err else ''}" if status == "ok" else ""))
         processed += 1

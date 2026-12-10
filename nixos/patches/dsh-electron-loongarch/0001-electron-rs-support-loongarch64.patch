@@ -1,0 +1,61 @@
+--- a/crates/electron-rs/src/acquisition.rs
++++ b/crates/electron-rs/src/acquisition.rs
+@@ -60,10 +60,12 @@
+       "aarch64" => "arm64",
+       "i686" | "i586" | "i386" => "ia32",
+       "armv7" => "armv7l",
++      // LoongArch64 (Loongson): community-built Electron distributions use the "loong64" name.
++      "loongarch64" => "loong64",
+       _ => return Err(format!("unsupported Electron target architecture: {triple}").into()),
+     };
+     if !matches!((platform, arch),
+-      ("win32", "x64" | "arm64" | "ia32") | ("linux", "x64" | "arm64" | "armv7l") | ("darwin", "x64" | "arm64"))
++      ("win32", "x64" | "arm64" | "ia32") | ("linux", "x64" | "arm64" | "armv7l" | "loong64") | ("darwin", "x64" | "arm64"))
+     {
+       return Err(format!("unsupported Electron distribution target: {triple}").into());
+     }
+@@ -114,6 +116,7 @@
+     "aarch64" => "arm64",
+     "i686" | "i586" | "i386" => "ia32",
+     "armv7" => "armv7l",
++    "loongarch64" => "loong64",
+     other => other,
+   }.into()
+ }
+@@ -196,6 +199,8 @@
+       (2, 62) => "x64",
+       (2, 183) => "arm64",
+       (1, 40) => "armv7l",
++      // EM_LOONGARCH (258), 64-bit.
++      (2, 258) => "loong64",
+       _ => return Err(invalid_header("unsupported or inconsistent ELF class and machine")),
+     };
+     if header[4] == 2 { read_at::<64>(file, 0, length)?; }
+@@ -573,7 +578,7 @@
+ /// Download and unpack only at build time, verifying before publishing the cache.
+ pub(crate) fn download(version: &str, target: &DistributionTarget) -> Result<PathBuf, Error> {
+   let cache = cache_root().ok_or("no cache directory")?;
+-  let base = format!("https://github.com/electron/electron/releases/download/v{version}");
++  let base = release_base(version, target);
+   let name = artifact(version, target);
+   fs::create_dir_all(&cache).map_err(|error| Error::with_source(format!("create {}", cache.display()), error))?;
+   let _lock = lock_cache(&cache)?;
+@@ -623,6 +628,18 @@
+   result
+ }
+ 
++/// Base URL of the release that publishes this target's Electron archives.
++///
++/// Electron has no official LoongArch64 build. The community port
++/// (darkyzhou/electron-loong64) publishes `electron-v<version>-linux-loong64.zip`
++/// and `SHASUMS256.txt` under the same release layout as upstream.
++fn release_base(version: &str, target: &DistributionTarget) -> String {
++  if target.arch == "loong64" {
++    return format!("https://github.com/darkyzhou/electron-loong64/releases/download/v{version}");
++  }
++  format!("https://github.com/electron/electron/releases/download/v{version}")
++}
++
+ /// `SHASUMS256.txt` is a list of `<digest> *<file>` lines.
+ fn expected_digest(url: &str, name: &str) -> Result<String, Error> {
+   let output = Command::new("curl").args(["-fsSL", "--max-time", "60", url]).output()

@@ -13,6 +13,8 @@
 | `retention.py` | 7 天保留清理（#74）：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛） |
 | `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」 |
 | `classify_eval.py` | 全量评估分类（#76）：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |
+| `notify-failure.sh` | 失败告警（#81）：写 `failures.jsonl/md` + journal + 可选 webhook；构建/发布/保留失败统一入口 |
+| `RUNBOOK.md` | 失败处理标准流程（#81）：发现→诊断→修复→switch→定向重跑→验证→发布 + 常见错误速查 |
 | `rollback.sh` | 回退预案（#77）：`--batch <name> [--dry-run] [--yes] [--sync]`，按 batch 撤销发布；引用保护（References 归一为裸哈希）+ VPS 删除安全门槛。注意：回退后 `run.py` 仍视为已完成（看 store 路径），需 `--retry`（或 `--retry-permanent`）重新构建签名 |
 | `rev-check.sh` | rev 自动跟随（#78）：查 GitHub loong-master head → 校验 40 hex → 原子写 `/etc/nix/loongarch64nix-unstable-rev`（0600）+ `rev.json`；失败保持旧值 |
 | `rev-resolve.sh` | 打印生效 rev（合法文件值，否则钉死 `0ff1aae…` 回退） |
@@ -109,6 +111,14 @@ location /cache-unstable/ {
 `/srv/unstable-build/rev.json` 记录**最新一次** bump/same/warn（历史在 journal；如需长期历史可改为追加写）。
 GitHub API 用匿名调用（60 次/小时）每天 1 次足够，**不需要 token**。想临时钉住某 rev：直接改该文件
 （rev-check 次日会再按 head 更新，属设计行为）。测试：`./test-rev.sh`（7 情形/10 断言）。
+
+## 失败告警与处理（#81，重要）
+
+- 构建失败：`run.py` 每包 `status=fail` 后调用 `notify-failure.sh` → `/srv/unstable-build/failures.jsonl|md` + journal `ALERT`
+  +（若配置）webhook；发布/保留/服务失败由服务脚本 `trap ERR` 走同一入口。
+- 状态页：`https://loongarch64nix.homebrewloongarch64.site/status/unstable-failures.md`（`publish.sh` 同步）。
+- webhook 配置：`UNSTABLE_ALERT_WEBHOOK` 或 0600 文件 `/etc/nix/loongarch64nix-unstable-webhook`（ntfy/Telegram/通用 HTTP）。
+- 处理流程：见 **`nixos/unstable-build/RUNBOOK.md`**（发现→诊断→修复→switch→`--only --force` 重跑→验证→发布）。
 
 ## 队列更新（声明式，重要）
 

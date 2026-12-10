@@ -111,7 +111,7 @@
       # 属性名不能带点（nix 会把 linux-7.3 当成嵌套路径 linux-7 → 3），所以叫 linux-kernel-org
       # 用 import 而不是 callPackage：NixOS 的 boot.kernelPackages 会对 kernel 调 .override（传 features/randstructSeed），
       # callPackage 的 .override 只认本文件的参数，会报 "unexpected argument 'features'"；import 返回的仍是 generic.nix 的 override
-      linux-kernel-org = import ./packages/linux-kernel-org { inherit (pkgs) lib linuxPackages_latest fetchurl; };
+      linux-kernel-org = import ./packages/linux-kernel-org { inherit (pkgs) lib linuxPackages_latest fetchurl pkgs; };
       linuxPackages-kernel-org = pkgs.linuxPackagesFor linux-kernel-org;
       # telegram-desktop 7.4.4 在龙芯上的三处修正（#30 / #34 实测）：
       #  ① tlottie 有两个"渲染须在帧预算内完成"的计时类单测在龙芯上失败（240 通过 / 2 失败），关 checkPhase；
@@ -230,7 +230,7 @@
         ./modules/unstable-build.nix
       ];
 
-      packages.${system} = {
+      packages.${system} = rec {
         # 默认输出 = 整个系统闭包
         default = nixosSystem.config.system.build.toplevel;
 
@@ -261,6 +261,17 @@
         # 包重打包，经 liblol 加载器启动）、telegram-desktop（gcc15 + 关 tlottie 计时单测）
         # #39：DSH 桌面启动器（独立 Firefox 应用窗口 + .desktop），主系统 apps.nix 也装入
         dsh-launcher = pkgs.callPackage ./packages/dsh-launcher { firefox = pkgs.callPackage ./packages/firefox-zh-cn { }; };
+        # #82 第二项：原生 DSH 桌面（LoongArch64：Rust 宿主从源码构建 + 龙芯社区 Electron 43.7.7 + 官方同版本
+        # 离线包资源 + 龙芯版 dsh 内核），安装布局与官方离线包一致；来源、哈希与取舍见各目录说明，整体说明见 docs/20。
+        # 构建：nix build .#deepseek-harness-desktop
+        # （上游许可证是 MIT + 禁止商业性二次开发的附加条款，不是 OSI 开源许可证，所以用放开了 unfree 的包集）
+        tailwindcss-oxide-loongarch64 = pkgs.callPackage ./packages/tailwindcss-oxide-loong64 { };
+        dsh-core-loongarch64 = unfree.callPackage ./packages/dsh-core-loong64 { };
+        deepseek-harness-desktop = unfree.callPackage ./packages/deepseek-harness-desktop {
+          # 属性名带连字符，不能 inherit，要显式写
+          dsh-core-loongarch64 = dsh-core-loongarch64;
+          tailwindcss-oxide-loongarch64 = tailwindcss-oxide-loongarch64;
+        };
         inherit
           la-ow-syscall
           liblol

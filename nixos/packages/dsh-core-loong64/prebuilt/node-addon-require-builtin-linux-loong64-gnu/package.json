@@ -1,0 +1,36 @@
+{
+  "name": "node-addon-require-builtin-linux-loong64-gnu",
+  "version": "0.1.10",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/dsh-node-addon-require-builtin.git",
+    "directory": "packages/require-builtin/linux-loong64-gnu"
+  },
+  "description": "Prebuilt linux-loong64-gnu native addon package for node-addon-require-builtin.",
+  "main": "./index.js",
+  "publishConfig": {
+    "access": "public"
+  },
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "loong64"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "index.js",
+    "README.md",
+    "prebuilds.json",
+    "prebuilt/"
+  ],
+  "dependencies": {
+    "node-addon-native-custom-loader": "workspace:*"
+  },
+  "license": "MIT",
+  "libc": [
+    "glibc"
+  ]
+}

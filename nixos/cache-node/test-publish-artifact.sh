@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# publish-artifact.sh / verify-pull.sh 的纯本地夹具测试（不访问网络、不需要 nix/VPS/私钥）。
+set -uo pipefail
+
+REPO=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+PUB=$REPO/nixos/cache-node/publish-artifact.sh
+VER=$REPO/nixos/cache-node/verify-pull.sh
+T=$(mktemp -d /tmp/pubart-test.XXXXXX)
+trap 'rm -rf "$T"' EXIT
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS+1)); echo "ok $((PASS+FAIL)) - $1"; }
+bad() { FAIL=$((FAIL+1)); echo "FAIL - $1"; }
+run() { bash -c "$1" >/dev/null 2>&1; }
+chk() { if run "$2"; then ok "$1"; else bad "$1"; fi; }
+
+mkdir -p "$T/bin" "$T/cache-stable" "$T/cache-unstable" "$T/store" "$T/base"
+printf 'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 40\n' > "$T/cache-stable/nix-cache-info"
+cp "$T/cache-stable/nix-cache-info" "$T/cache-unstable/nix-cache-info"
+echo "fake-stable-key" > "$T/stable.secret";   chmod 600 "$T/stable.secret"
+echo "fake-unstable-key" > "$T/unstable.secret"; chmod 600 "$T/unstable.secret"
+mkdir -p "$T/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-linux-7.3.8" "$T/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-chromium-unwrapped-158"
+P1="$T/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-linux-7.3.8"
+P2="$T/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-chromium-unwrapped-158"
+
+cat > "$T/bin/nix" <<'EOF'
+#!/usr/bin/env bash
+echo "NIX $*" >> "$FIXTURE_CALLS"
+exit 0
+EOF
+cat > "$T/bin/rsync" <<'EOF'
+#!/usr/bin/env bash
+echo "RSYNC $*" >> "$FIXTURE_CALLS"
+exit 0
+EOF
+cat > "$T/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""; code="200"; url=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w) shift 2 ;;
+    --max-time) shift 2 ;;
+    -sS|-fsS|-s) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+echo "CURL $url" >> "$FIXTURE_CALLS"
+[ "${FIXTURE_CURL_404:-0}" = "1" ] && code="404"
+if [ -n "$out" ]; then
+  if [[ "$url" == *cache-unstable* ]]; then sig="loongarch64nix-unstable-cache-1"; else sig="loongarch64nix-cache-1"; fi
+  printf 'StorePath: /nix/store/x\nURL: nar/x.nar.zst\nSig: %s:fake\n' "$sig" > "$out"
+  [ "${FIXTURE_BAD_SIG:-0}" = "1" ] && printf 'Sig: wrong-key-1:fake\n' > "$out"
+fi
+echo "$code"
+exit 0
+EOF
+chmod +x "$T/bin/"*
+
+export FIXTURE_CALLS="$T/calls.log"
+BASEENV="PATH=$T/bin:/usr/bin:/bin STORE_PREFIX=$T/store \
+STABLE_CACHE=$T/cache-stable UNSTABLE_CACHE=$T/cache-unstable \
+STABLE_KEY=$T/stable.secret UNSTABLE_KEY=$T/unstable.secret \
+VPS=fakevps STABLE_VPS_DIR=/srv/http/cache/ UNSTABLE_VPS_DIR=/srv/http/cache-unstable/ \
+STABLE_URL=https://example.test/cache UNSTABLE_URL=https://example.test/cache-unstable \
+UNSTABLE_BASE=$T/base FIXTURE_CALLS=$T/calls.log"
+
+# 1. 参数校验
+chk "--cache 非法值 rc=2" "env $BASEENV $PUB --cache bogus $P1; [ \$? = 2 ]"
+chk "无路径 rc=2" "env $BASEENV $PUB; [ \$? = 2 ]"
+chk "非 store 路径 rc=2" "env $BASEENV $PUB /etc/hostname; [ \$? = 2 ]"
+chk "不存在路径 rc=2" "env $BASEENV $PUB $T/store/cccccccccccccccccccccccccccccccc-missing; [ \$? = 2 ]"
+
+# 2. dry-run
+chk "dry-run rc=0 且不调 nix/rsync/curl" ": > $FIXTURE_CALLS; env $BASEENV $PUB --cache both --dry-run $P1 $P2 > $T/dry.out 2>&1 && [ \$(grep -c 'dry-run.*rsync' $T/dry.out) -eq 2 ] && [ ! -s $FIXTURE_CALLS ]"
+
+# 3. 全量夹具 both
+chk "全量发布 both rc=0" ": > $FIXTURE_CALLS; env $BASEENV $PUB --cache both --bw 300 $P1 $P2 > $T/full.out 2>&1"
+chk "nix copy 两条腿" "[ \$(grep -c '^NIX copy --to' $FIXTURE_CALLS) -eq 2 ]"
+chk "stable 腿缓存+密钥" "grep -q 'file://$T/cache-stable?compression=zstd&compression-level=5&secret-key=$T/stable.secret' $FIXTURE_CALLS"
+chk "unstable 腿缓存+密钥" "grep -q 'file://$T/cache-unstable?compression=zstd&compression-level=5&secret-key=$T/unstable.secret' $FIXTURE_CALLS"
+chk "nix copy 带全部顶层路径" "grep '^NIX copy --to' $FIXTURE_CALLS | grep -q '$P1 $P2\$'"
+chk "rsync stable 目标" "grep -q '^RSYNC -aW --partial --bwlimit=300 $T/cache-stable/ fakevps:/srv/http/cache/\$' $FIXTURE_CALLS"
+chk "rsync unstable 目标" "grep -q '^RSYNC -aW --partial --bwlimit=300 $T/cache-unstable/ fakevps:/srv/http/cache-unstable/\$' $FIXTURE_CALLS"
+chk "公网验证 4 次 curl（2 缓存×2 路径）" "[ \$(grep -c '^CURL ' $FIXTURE_CALLS) -eq 4 ]"
+chk "narinfo hash 提取正确" "grep -q 'example.test/cache-unstable/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo' $FIXTURE_CALLS && grep -q 'example.test/cache/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.narinfo' $FIXTURE_CALLS"
+chk "验证日志 4 条签名核对" "[ \$(grep -c 'HTTP 200，签名' $T/full.out) -eq 4 ]"
+
+# 4. 配额闸门
+chk "超配额 rc=13 且未 rsync" ": > $FIXTURE_CALLS; env $BASEENV UNSTABLE_MAX_BYTES=1 $PUB --cache unstable $P1 > $T/quota.out 2>&1; [ \$? = 13 ] && ! grep -q '^RSYNC' $FIXTURE_CALLS"
+chk "配额闸门触发 #81 告警钩子（真 notify 脚本写台账）" "[ -s $T/base/failures.jsonl ] && grep -q '\"stage\":\"publish\"' $T/base/failures.jsonl && grep -q 'publish-artifact' $T/base/failures.jsonl"
+chk "UNSTABLE_FORCE=1 越过配额" ": > $FIXTURE_CALLS; env $BASEENV UNSTABLE_MAX_BYTES=1 UNSTABLE_FORCE=1 $PUB --cache unstable $P1 >/dev/null 2>&1 && grep -q '^RSYNC' $FIXTURE_CALLS"
+
+# 5. 签名行不符
+chk "签名行错误 rc=14" ": > $FIXTURE_CALLS; env $BASEENV FIXTURE_BAD_SIG=1 $PUB --cache stable $P1 >/dev/null 2>&1; [ \$? = 14 ]"
+
+# 6. verify-pull.sh
+chk "verify-pull both --pull rc=0" ": > $FIXTURE_CALLS; env $BASEENV VERIFY_PULL_ROOT=$T/isostore $VER --cache both --pull $P1 > $T/ver.out 2>&1"
+chk "默认带钥：path-info 带 trusted-public-keys" "grep -q '^NIX path-info --store https://example.test/cache --option trusted-public-keys ' $FIXTURE_CALLS"
+chk "默认带钥：拉进隔离 store（--to local?root=，任何用户可用）" "grep -q '^NIX copy --from https://example.test/cache --to local?root=$T/isostore --option trusted-public-keys ' $FIXTURE_CALLS"
+chk "默认带钥：verify 用同一隔离 store" "grep -q '^NIX store verify --store local?root=$T/isostore --no-trust' $FIXTURE_CALLS"
+chk "--system-config：进 daemon store（无 --to 无 --option）" ": > $FIXTURE_CALLS; env $BASEENV $VER --cache stable --pull --system-config $P1 >/dev/null 2>&1 && grep -q '^NIX copy --from https://example.test/cache $P1\$' $FIXTURE_CALLS && ! grep '^NIX' $FIXTURE_CALLS | grep -q -- '--option' && grep -q '^NIX store verify --no-trust $P1\$' $FIXTURE_CALLS"
+chk "两缓存 404 → FAIL rc=1" ": > $FIXTURE_CALLS; env $BASEENV FIXTURE_CURL_404=1 $VER --cache both $P1 > $T/ver404.out 2>&1; [ \$? = 1 ] && grep -q 'VERIFY-PULL FAIL' $T/ver404.out"
+chk "verify-pull 无路径 rc=2" "env $BASEENV $VER; [ \$? = 2 ]"
+
+echo
+echo "===== 夹具结果：$PASS 过 / $FAIL 失败 ====="
+[ "$FAIL" = "0" ]

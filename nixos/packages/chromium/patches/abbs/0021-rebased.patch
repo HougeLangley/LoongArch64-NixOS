@@ -1,0 +1,427 @@
+From 82306093680431c87bbf6f83c31867909f027faf Mon Sep 17 00:00:00 2001
+From: darkyzhou <me@zqy.io>
+Date: Mon, 7 Apr 2025 22:26:39 +0800
+Subject: [PATCH 21/21] AOSCOS: feat: introduce miscellaneous LoongArch support
+
+Link: https://github.com/AOSC-Dev/chromium-loongarch64/blob/chromium-148.0.7778.180-1/chromium/chromium-148.0.7778.180.4009-loongarch64.diff
+Co-authored-by: Jiajie Chen <c@jia.je>
+Signed-off-by: Mingcong Bai <jeffbai@aosc.io>
+---
+ base/system/sys_info.cc                       |  2 +
+ build/config/loongarch64.gni                  | 13 ++-
+ .../runtime/chrome_runtime_api_delegate.cc    |  4 +
+ .../embedder_support/user_agent_utils.cc      |  2 +
+ .../metrics/debug/metrics_internals_utils.cc  |  2 +
+ components/variations/proto/study.proto       |  2 +
+ .../service/variations_field_trial_creator.cc |  3 +
+ extensions/common/api/runtime.json            |  6 +-
+ .../loongarch64/webgl_image_conversion_lsx.h  | 88 +++++++++----------
+ .../boringssl/src/include/openssl/target.h    |  2 +
+ .../src/common/dwarf_cfi_to_module.cc         | 15 ++++
+ .../breakpad/src/common/dwarf_cfi_to_module.h |  3 +
+ .../breakpad/src/common/linux/dump_symbols.cc | 10 +++
+ .../src/common/linux/memory_mapped_file.cc    |  3 +-
+ .../config/linux/loongarch/vpx_config.h       |  2 +-
+ third_party/skia/src/opts/SkOpts_SetTarget.h  |  3 +-
+ 17 files changed, 35 insertions(+), 8 deletions(-)
+
+diff --git a/base/system/sys_info.cc b/base/system/sys_info.cc
+index c7f98b6..e54d7ab 100644
+--- a/base/system/sys_info.cc
++++ b/base/system/sys_info.cc
+@@ -273,6 +273,8 @@ std::string SysInfo::ProcessCPUArchitecture() {
+   return "ARM_64";
+ #elif defined(ARCH_CPU_RISCV64)
+   return "RISCV_64";
++#elif defined(ARCH_CPU_LOONGARCH64)
++  return "LOONGARCH_64";
+ #else
+   return std::string();
+ #endif
+diff --git a/build/config/loongarch64.gni b/build/config/loongarch64.gni
+index 9a95ec9..d0e2d5e 100644
+--- a/build/config/loongarch64.gni
++++ b/build/config/loongarch64.gni
+@@ -6,8 +6,17 @@ import("//build/config/v8_target_cpu.gni")
+ 
+ if (current_cpu == "loong64") {
+   declare_args() {
+-    # LOONGARCH64 SIMD Arch compilation flag.
+-    loongarch64_use_lsx = false
++    # LoongArch64 LSX baseline switch.
++    #
++    # Chromium LoongArch64 builds in this tree target desktop/server
++    # LoongArch64 and assume LSX (128-bit SIMD) as the default baseline.
++    # Keep this enabled for supported Electron builds. Setting this to false
++    # is only intended for bring-up and diagnostics, and is not expected to
++    # produce a fully supported build.
++    loongarch64_use_lsx = true
++
++    # LASX (256-bit SIMD) is not part of the baseline. Libraries may use it
++    # only behind their own compile-time and runtime dispatch gates.
+     loongarch64_use_lasx = false
+   }
+ }
+diff --git a/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc b/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc
+index 8e1f0a8..4a3fa00 100644
+--- a/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc
++++ b/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc
+@@ -347,6 +347,8 @@ extensions::api::runtime::PlatformNaclArch GetPlatformInfoNaClArch() {
+   return extensions::api::runtime::PlatformNaclArch::kMips;
+ #elif defined(ARCH_CPU_MIPS64EL)
+   return extensions::api::runtime::PlatformNaclArch::kMips64;
++#elif defined(ARCH_CPU_LOONGARCH64)
++  return extensions::api::runtime::PlatformNaclArch::kLoongarch64;
+ #else
+   // NOTE: Other architectures did not support extensions at the time
+   // of NaCl removal.
+@@ -388,6 +390,8 @@ bool ChromeRuntimeAPIDelegate::GetPlatformInfo(PlatformInfo* info) {
+     info->arch = extensions::api::runtime::PlatformArch::kMips64;
+   } else if (arch == "riscv64") {
+     info->arch = extensions::api::runtime::PlatformArch::kRiscv64;
++  } else if (arch == "loongarch64") {
++    info->arch = extensions::api::runtime::PlatformArch::kLoongarch64;
+   } else {
+     NOTREACHED();
+   }
+diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
+index 557eadb..98f16a1 100644
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -744,6 +744,8 @@ std::string GetCpuArchitecture() {
+               cpu_info.substr(2, 2) == "86") ||
+              base::StartsWith(cpu_info, "x86")) {
+     return "x86";
++  } else if (base::StartsWith(cpu_info, "loong")) {
++    return "loongarch";
+   }
+ #elif BUILDFLAG(IS_FUCHSIA)
+   std::string cpu_arch = base::SysInfo::ProcessCPUArchitecture();
+diff --git a/components/metrics/debug/metrics_internals_utils.cc b/components/metrics/debug/metrics_internals_utils.cc
+index 2a758fb..451d5cf 100644
+--- a/components/metrics/debug/metrics_internals_utils.cc
++++ b/components/metrics/debug/metrics_internals_utils.cc
+@@ -76,6 +76,8 @@ std::string CpuArchitectureToString(
+       return "arm32";
+     case variations::Study::TRANSLATED_X86_64:
+       return "translated_x86_64";
++    case variations::Study::LOONGARCH64:
++      return "loongarch64";
+   }
+   NOTREACHED();
+ }
+diff --git a/components/variations/proto/study.proto b/components/variations/proto/study.proto
+index 7a5b63e..3cf8c0a 100644
+--- a/components/variations/proto/study.proto
++++ b/components/variations/proto/study.proto
+@@ -294,6 +294,8 @@ message Study {
+     // A Mac-only value, indicating an x86-64 binary running on an arm64 host
+     // via "Rosetta 2" binary translation.
+     TRANSLATED_X86_64 = 4;
++
++    LOONGARCH64 = 5;
+   }
+ 
+   // Possible states of the policy restriction filter.
+diff --git a/components/variations/service/variations_field_trial_creator.cc b/components/variations/service/variations_field_trial_creator.cc
+index 2c19f76..fba8c8c 100644
+--- a/components/variations/service/variations_field_trial_creator.cc
++++ b/components/variations/service/variations_field_trial_creator.cc
+@@ -101,6 +101,9 @@ Study::CpuArchitecture GetCurrentCpuArchitecture() {
+   if (process_arch == "x86") {
+     return Study::X86_32;
+   }
++  if (process_arch == "LOONGARCH_64") {
++    return Study::LOONGARCH64;
++  }
+   if (process_arch == "x86_64") {
+     std::string os_arch = base::SysInfo::OperatingSystemArchitecture();
+     if (base::StartsWith(os_arch, "arm",
+diff --git a/extensions/common/api/runtime.json b/extensions/common/api/runtime.json
+index 10ef79c..329a9cd 100644
+--- a/extensions/common/api/runtime.json
++++ b/extensions/common/api/runtime.json
+@@ -98,7 +98,8 @@
+             {"name": "x86-64", "description": "Specifies the processer architecture as x86-64."},
+             {"name": "mips", "description": "Specifies the processer architecture as mips."},
+             {"name": "mips64", "description": "Specifies the processer architecture as mips64."},
+-            {"name": "riscv64", "description": "Specifies the processer architecture as riscv64."}
++            {"name": "riscv64", "description": "Specifies the processer architecture as riscv64."},
++            {"name": "loongarch64", "description": "Specifies the processer architecture as loongarch64."}
+          ],
+         "description": "The machine's processor architecture."
+       },
+@@ -111,7 +112,8 @@
+           {"name": "x86-32", "description": "Specifies the native client architecture as x86-32."},
+           {"name": "x86-64", "description": "Specifies the native client architecture as x86-64."},
+           {"name": "mips", "description": "Specifies the native client architecture as mips."},
+-          {"name": "mips64", "description": "Specifies the native client architecture as mips64."}
++          {"name": "mips64", "description": "Specifies the native client architecture as mips64."},
++          {"name": "loongarch64", "description": "Specifies the native client architecture as loongarch64."}
+         ]
+       },
+       {
+diff --git a/third_party/blink/renderer/platform/graphics/cpu/loongarch64/webgl_image_conversion_lsx.h b/third_party/blink/renderer/platform/graphics/cpu/loongarch64/webgl_image_conversion_lsx.h
+index 114f3c1..1e2096f 100644
+--- a/third_party/blink/renderer/platform/graphics/cpu/loongarch64/webgl_image_conversion_lsx.h
++++ b/third_party/blink/renderer/platform/graphics/cpu/loongarch64/webgl_image_conversion_lsx.h
+@@ -91,19 +91,19 @@ ALWAYS_INLINE void PackOneRowOfRGBA8LittleToRA8(const uint8_t*& source,
+   v4f32 mask_falpha = __lsx_vffint_s_w(mask_lalpha);
+   v16u8 ra_index = {0,19, 4,23, 8,27, 12,31};
+   for (unsigned i = 0; i < pixels_per_row_trunc; i += 4) {
+-    v16u8 bgra = *((__m128i*)(source));
++    __m128i bgra = *((__m128i*)(source));
+     //if A !=0, A=0; else A=0xFF
+-    v4f32 alpha_factor = __lsx_vseq_b(bgra, mask_zero);
++    __m128i alpha_factor = __lsx_vseq_b(bgra, mask_zero);
+     //if A!=0, A=A; else A=0xFF
+     alpha_factor = __lsx_vor_v(bgra, alpha_factor);
+     alpha_factor = __lsx_vsrli_w(alpha_factor, 24);
+-    alpha_factor = __lsx_vffint_s_w(alpha_factor);
+-    alpha_factor = __lsx_vfdiv_s(mask_falpha, alpha_factor);
++    alpha_factor = (__m128i) __lsx_vffint_s_w(alpha_factor);
++    alpha_factor = (__m128i) __lsx_vfdiv_s((__m128) mask_falpha, (__m128) alpha_factor);
+ 
+-    v16u8 component_r = __lsx_vand_v(bgra, mask_lalpha);
+-    component_r = __lsx_vffint_s_w(component_r);
+-    component_r = __lsx_vfmul_s(component_r, alpha_factor);
+-    component_r = __lsx_vftintrz_w_s(component_r);
++    __m128i component_r = __lsx_vand_v(bgra, mask_lalpha);
++    component_r = (__m128i) __lsx_vffint_s_w(component_r);
++    component_r = (__m128i) __lsx_vfmul_s((__m128) component_r, (__m128) alpha_factor);
++    component_r = __lsx_vftintrz_w_s((__m128) component_r);
+ 
+     v2u64 ra = __lsx_vshuf_b(bgra, component_r, ra_index);
+     __lsx_vstelm_d(ra, destination, 0, 0);
+@@ -138,19 +138,19 @@ ALWAYS_INLINE void PackOneRowOfRGBA8LittleToR8(const uint8_t*& source,
+   v4u32 mask_lalpha = __lsx_vreplgr2vr_w(0x0ff);
+   v4f32 mask_falpha = __lsx_vffint_s_w(mask_lalpha);
+   for (unsigned i = 0; i < pixels_per_row_trunc; i += 4) {
+-    v16u8 bgra = *((__m128i*)(source));
++    __m128i bgra = *((__m128i*)(source));
+     //if A !=0, A=0; else A=0xFF
+-    v4f32 alpha_factor = __lsx_vseq_b(bgra, mask_zero);
++    __m128i alpha_factor = __lsx_vseq_b(bgra, mask_zero);
+     //if A!=0, A=A; else A=0xFF
+     alpha_factor = __lsx_vor_v(bgra, alpha_factor);
+     alpha_factor = __lsx_vsrli_w(alpha_factor, 24);
+-    alpha_factor = __lsx_vffint_s_w(alpha_factor);
+-    alpha_factor = __lsx_vfdiv_s(mask_falpha, alpha_factor);
++    alpha_factor = (__m128i) __lsx_vffint_s_w(alpha_factor);
++    alpha_factor = (__m128i) __lsx_vfdiv_s((__m128) mask_falpha, (__m128) alpha_factor);
+ 
+-    v16u8 component_r = __lsx_vand_v(bgra, mask_lalpha);
+-    component_r = __lsx_vffint_s_w(component_r);
+-    component_r = __lsx_vfmul_s(component_r, alpha_factor);
+-    component_r = __lsx_vftintrz_w_s(component_r);
++    __m128i component_r = __lsx_vand_v(bgra, mask_lalpha);
++    component_r = (__m128i) __lsx_vffint_s_w(component_r);
++    component_r = (__m128i) __lsx_vfmul_s((__m128) component_r, (__m128) alpha_factor);
++    component_r = __lsx_vftintrz_w_s((__m128) component_r);
+ 
+     component_r = __lsx_vpickev_b(component_r, component_r);
+     component_r = __lsx_vpickev_b(component_r, component_r);
+@@ -172,41 +172,41 @@ ALWAYS_INLINE void PackOneRowOfRGBA8LittleToRGBA8(const uint8_t*& source,
+   v4f32 mask_falpha = __lsx_vffint_s_w(mask_lalpha);
+   v16u8 rgba_index = {0,1,2,19, 4,5,6,23, 8,9,10,27, 12,13,14,31};
+   for (unsigned i = 0; i < pixels_per_row_trunc; i += 4) {
+-    v16u8 bgra = *((__m128i*)(source));
++    __m128i bgra = *((__m128i*)(source));
+     //if A !=0, A=0; else A=0xFF
+-    v4f32 alpha_factor = __lsx_vseq_b(bgra, mask_zero);
++    __m128i alpha_factor = __lsx_vseq_b(bgra, mask_zero);
+     //if A!=0, A=A; else A=0xFF
+     alpha_factor = __lsx_vor_v(bgra, alpha_factor);
+     alpha_factor = __lsx_vsrli_w(alpha_factor, 24);
+-    alpha_factor = __lsx_vffint_s_w(alpha_factor);
+-    alpha_factor = __lsx_vfdiv_s(mask_falpha, alpha_factor);
++    alpha_factor = (__m128i) __lsx_vffint_s_w(alpha_factor);
++    alpha_factor = (__m128i) __lsx_vfdiv_s((__m128) mask_falpha, (__m128) alpha_factor);
+ 
+     v16u8 bgra_01 = __lsx_vilvl_b(mask_zero, bgra);
+     v16u8 bgra_23 = __lsx_vilvh_b(mask_zero, bgra);
+-    v16u8 bgra_0 = __lsx_vilvl_b(mask_zero, bgra_01);
+-    v16u8 bgra_1 = __lsx_vilvh_b(mask_zero, bgra_01);
+-    v16u8 bgra_2 = __lsx_vilvl_b(mask_zero, bgra_23);
+-    v16u8 bgra_3 = __lsx_vilvh_b(mask_zero, bgra_23);
+-
+-    bgra_0 = __lsx_vffint_s_w(bgra_0);
+-    bgra_1 = __lsx_vffint_s_w(bgra_1);
+-    bgra_2 = __lsx_vffint_s_w(bgra_2);
+-    bgra_3 = __lsx_vffint_s_w(bgra_3);
+-
+-    v4f32 alpha_factor_0 = __lsx_vreplvei_w(alpha_factor, 0);
+-    v4f32 alpha_factor_1 = __lsx_vreplvei_w(alpha_factor, 1);
+-    v4f32 alpha_factor_2 = __lsx_vreplvei_w(alpha_factor, 2);
+-    v4f32 alpha_factor_3 = __lsx_vreplvei_w(alpha_factor, 3);
+-
+-    bgra_0 = __lsx_vfmul_s(alpha_factor_0, bgra_0);
+-    bgra_1 = __lsx_vfmul_s(alpha_factor_1, bgra_1);
+-    bgra_2 = __lsx_vfmul_s(alpha_factor_2, bgra_2);
+-    bgra_3 = __lsx_vfmul_s(alpha_factor_3, bgra_3);
+-
+-    bgra_0 = __lsx_vftintrz_w_s(bgra_0);
+-    bgra_1 = __lsx_vftintrz_w_s(bgra_1);
+-    bgra_2 = __lsx_vftintrz_w_s(bgra_2);
+-    bgra_3 = __lsx_vftintrz_w_s(bgra_3);
++    __m128i bgra_0 = __lsx_vilvl_b(mask_zero, bgra_01);
++    __m128i bgra_1 = __lsx_vilvh_b(mask_zero, bgra_01);
++    __m128i bgra_2 = __lsx_vilvl_b(mask_zero, bgra_23);
++    __m128i bgra_3 = __lsx_vilvh_b(mask_zero, bgra_23);
++
++    bgra_0 = (__m128i) __lsx_vffint_s_w(bgra_0);
++    bgra_1 = (__m128i) __lsx_vffint_s_w(bgra_1);
++    bgra_2 = (__m128i) __lsx_vffint_s_w(bgra_2);
++    bgra_3 = (__m128i) __lsx_vffint_s_w(bgra_3);
++
++    __m128i alpha_factor_0 = __lsx_vreplvei_w(alpha_factor, 0);
++    __m128i alpha_factor_1 = __lsx_vreplvei_w(alpha_factor, 1);
++    __m128i alpha_factor_2 = __lsx_vreplvei_w(alpha_factor, 2);
++    __m128i alpha_factor_3 = __lsx_vreplvei_w(alpha_factor, 3);
++
++    bgra_0 = (__m128i) __lsx_vfmul_s((__m128) alpha_factor_0, (__m128) bgra_0);
++    bgra_1 = (__m128i) __lsx_vfmul_s((__m128) alpha_factor_1, (__m128) bgra_1);
++    bgra_2 = (__m128i) __lsx_vfmul_s((__m128) alpha_factor_2, (__m128) bgra_2);
++    bgra_3 = (__m128i) __lsx_vfmul_s((__m128) alpha_factor_3, (__m128) bgra_3);
++
++    bgra_0 = __lsx_vftintrz_w_s((__m128) bgra_0);
++    bgra_1 = __lsx_vftintrz_w_s((__m128) bgra_1);
++    bgra_2 = __lsx_vftintrz_w_s((__m128) bgra_2);
++    bgra_3 = __lsx_vftintrz_w_s((__m128) bgra_3);
+ 
+     bgra_01 = __lsx_vpickev_b(bgra_1, bgra_0);
+     bgra_23 = __lsx_vpickev_b(bgra_3, bgra_2);
+diff --git a/third_party/boringssl/src/include/openssl/target.h b/third_party/boringssl/src/include/openssl/target.h
+index 2c03389..d4bcf37 100644
+--- a/third_party/boringssl/src/include/openssl/target.h
++++ b/third_party/boringssl/src/include/openssl/target.h
+@@ -56,6 +56,8 @@
+ #define OPENSSL_32_BIT
+ #elif defined(__myriad2__)
+ #define OPENSSL_32_BIT
++#elif defined(__loongarch__) && __SIZEOF_POINTER__ == 8
++#define OPENSSL_64_BIT
+ #else
+ // The list above enumerates the platforms that BoringSSL supports. For these
+ // platforms we keep a reasonable bar of not breaking them: automated test
+diff --git a/third_party/breakpad/breakpad/src/common/dwarf_cfi_to_module.cc b/third_party/breakpad/breakpad/src/common/dwarf_cfi_to_module.cc
+index c9f4707..397442c 100644
+--- a/third_party/breakpad/breakpad/src/common/dwarf_cfi_to_module.cc
++++ b/third_party/breakpad/breakpad/src/common/dwarf_cfi_to_module.cc
+@@ -172,6 +172,21 @@ vector<std::string> DwarfCFIToModule::RegisterNames::RISCV() {
+   return MakeVector(names, sizeof(names) / sizeof(names[0]));
+ }
+ 
++vector<std::string> DwarfCFIToModule::RegisterNames::LOONG64() {
++  static const char *const names[] = {
++    "$r0",  "$r1",  "$r2",  "$r3",  "$r4",  "$r5",  "$r6",  "$r7",
++    "$r8",  "$r9",  "$r10", "$r11", "$r12", "$r13", "$r14", "$r15",
++    "$r16", "$r17", "$r18", "$r19", "$r20", "$r21", "$r22", "$r23",
++    "$r24", "$r25", "$r26", "$r27", "$r28", "$r29", "$r30", "$r31",
++    "$f0",  "$f1",  "$f2",  "$f3",  "$f4",  "$f5",  "$f6",  "$f7",
++    "$f8",  "$f9",  "$f10", "$f11", "$f12", "$f13", "$f14", "$f15",
++    "$f16", "$f17", "$f18", "$f19", "$f20", "$f21", "$f22", "$f23",
++    "$f24", "$f25", "$f26", "$f27", "$f28", "$f29", "$f30", "$f31"
++  };
++
++  return MakeVector(names, sizeof(names) / sizeof(names[0]));
++}
++
+ bool DwarfCFIToModule::Entry(size_t offset, uint64_t address, uint64_t length,
+                              uint8_t version, const std::string& augmentation,
+                              unsigned return_address) {
+diff --git a/third_party/breakpad/breakpad/src/common/dwarf_cfi_to_module.h b/third_party/breakpad/breakpad/src/common/dwarf_cfi_to_module.h
+index 3fdef9f..dc39e86 100644
+--- a/third_party/breakpad/breakpad/src/common/dwarf_cfi_to_module.h
++++ b/third_party/breakpad/breakpad/src/common/dwarf_cfi_to_module.h
+@@ -116,6 +116,9 @@ class DwarfCFIToModule: public CallFrameInfo::Handler {
+     // RISC-V.
+     static vector<std::string> RISCV();
+ 
++    // LoongArch64.
++    static vector<std::string> LOONG64();
++
+    private:
+     // Given STRINGS, an array of C strings with SIZE elements, return an
+     // equivalent vector<std::string>.
+diff --git a/third_party/breakpad/breakpad/src/common/linux/dump_symbols.cc b/third_party/breakpad/breakpad/src/common/linux/dump_symbols.cc
+index 0056bc1..db1da00 100644
+--- a/third_party/breakpad/breakpad/src/common/linux/dump_symbols.cc
++++ b/third_party/breakpad/breakpad/src/common/linux/dump_symbols.cc
+@@ -110,6 +110,12 @@ using google_breakpad::wasteful_vector;
+ #define EM_AARCH64      183
+ #endif
+ 
++// Define LoongArch ELF architecture if host machine does not include this
++// define.
++#ifndef EM_LOONGARCH
++#define EM_LOONGARCH    258
++#endif
++
+ // Define ZStd compression if host machine does not include this define.
+ #ifndef ELFCOMPRESS_ZSTD
+ #define ELFCOMPRESS_ZSTD 2
+@@ -535,6 +541,9 @@ bool DwarfCFIRegisterNames(const typename ElfClass::Ehdr* elf_header,
+     case EM_RISCV:
+       *register_names = DwarfCFIToModule::RegisterNames::RISCV();
+       return true;
++    case EM_LOONGARCH:
++      *register_names = DwarfCFIToModule::RegisterNames::LOONG64();
++      return true;
+     default:
+       return false;
+   }
+@@ -1099,6 +1108,7 @@ const char* ElfArchitecture(const typename ElfClass::Ehdr* elf_header) {
+     case EM_SPARCV9:    return "sparcv9";
+     case EM_X86_64:     return "x86_64";
+     case EM_RISCV:      return "riscv";
++    case EM_LOONGARCH:  return "loong64";
+     case EM_NDS32:      return "nds32";
+     default: return nullptr;
+   }
+diff --git a/third_party/breakpad/breakpad/src/common/linux/memory_mapped_file.cc b/third_party/breakpad/breakpad/src/common/linux/memory_mapped_file.cc
+index 5e54aca..980a581 100644
+--- a/third_party/breakpad/breakpad/src/common/linux/memory_mapped_file.cc
++++ b/third_party/breakpad/breakpad/src/common/linux/memory_mapped_file.cc
+@@ -72,7 +72,8 @@ bool MemoryMappedFile::Map(const char* path, size_t offset) {
+ 
+ #if defined(__x86_64__) || defined(__aarch64__) || \
+    (defined(__mips__) && _MIPS_SIM == _ABI64) || \
+-   (defined(__riscv) && __riscv_xlen == 64)
++   (defined(__riscv) && __riscv_xlen == 64) || \
++   defined(__loongarch_lp64)
+ 
+   struct kernel_stat st;
+   if (sys_fstat(fd, &st) == -1 || st.st_size < 0) {
+diff --git a/third_party/libvpx/source/config/linux/loongarch/vpx_config.h b/third_party/libvpx/source/config/linux/loongarch/vpx_config.h
+index 41238ab..58b7379 100644
+--- a/third_party/libvpx/source/config/linux/loongarch/vpx_config.h
++++ b/third_party/libvpx/source/config/linux/loongarch/vpx_config.h
+@@ -47,7 +47,7 @@
+ #define HAVE_VSX 0
+ #define HAVE_MMI 0
+ #define HAVE_LSX 1
+-#define HAVE_LASX 1
++#define HAVE_LASX 0
+ #define HAVE_VPX_PORTS 1
+ #define HAVE_PTHREAD_H 1
+ #define HAVE_PTHREAD_SETNAME_NP 1
+diff --git a/third_party/skia/src/opts/SkOpts_SetTarget.h b/third_party/skia/src/opts/SkOpts_SetTarget.h
+index 1c4b503..e36f67a 100644
+--- a/third_party/skia/src/opts/SkOpts_SetTarget.h
++++ b/third_party/skia/src/opts/SkOpts_SetTarget.h
+@@ -136,9 +136,10 @@
+         #define SK_OPTS_NS lasx
+         // The intrinsic from lasxintrin.h is wrapped by the __loongarch_asx macro, so we need to define it.
+         #define __loongarch_asx
++        #define __loongarch_sx
+ 
+         #if defined(__clang__)
+-          #pragma clang attribute push(__attribute__((target("lasx"))), apply_to=function)
++          #pragma clang attribute push(__attribute__((target("lsx,lasx"))), apply_to=function)
+         #endif
+ 
+     #else
+-- 
+2.54.0
+

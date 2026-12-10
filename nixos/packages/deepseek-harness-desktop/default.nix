@@ -1,0 +1,321 @@
+# deepseek-harness-desktop —— DSH 桌面（dsh-tauri）的 LoongArch64 原生包（#82 第二项）
+#
+# 安装布局与官方离线包（Deepseek.Harness.Desktop_Bundle_*.deb）完全一致：宿主按「可执行文件上一级的
+# lib/DSH Tauri/」找资源与运行时（见上游 config/manifest.rs 与 tauri-runtime-electron/src/runtime.rs）：
+#   $out/bin/deepseek-harness-desktop            Rust 宿主：从源码（v0.34.0）构建，带三个龙芯补丁
+#   $out/lib/DSH Tauri/runtime/linux-loong64/    Electron 43.7.7（龙芯社区预编译包）+ electron-rs 桥接脚本；
+#                                                构建期由上游构建脚本完成品牌化（主程序改名「DSH Tauri」）
+#   $out/lib/DSH Tauri/resources/                清单 + 内置插件（node_modules）+ 捆绑 pnpm：取自官方同版本离线包
+#   $out/lib/DSH Tauri/resources/dsh/            dsh 内核（清单的托管根 $Resources/dsh）：dsh-core-loongarch64
+#   $out/lib/DSH Tauri/icons、$out/share/...     图标与桌面项（同上，来自官方包）
+#
+# 哪些东西不从源码重建、为什么（详见 docs/20）：
+#   1. Electron：上游 Electron 没有 loongarch64 发行包，用龙芯社区移植版（darkyzhou/electron-loong64）。
+#   2. resources 里的内置插件：前端完整构建（vite）在龙芯上还卡在 @tailwindcss/oxide 的原生模块；
+#      这部分是与架构无关的 JS，官方包里就是同一提交（27f9236 / v0.34.0）的构建产物。
+#   3. prebuilt/shell.mjs：应用在编译期用 include_str! 内嵌的壳层脚本，由 `pnpm build:shell` 产出
+#      （2026-12-10 从同一提交构建，sha256 见 shell.mjsSha256）。
+#   4. 官方离线包里带的 x64 asar 内核不能用，换成 dsh-core-loongarch64（纯 JS 的 npm 包 + 两个龙芯原生平台包）。
+#
+# 三个龙芯补丁（nixos/patches/）：electron-rs 认识 loongarch64；构建脚本的 Electron 版本可用环境变量指定；
+# 宿主在龙芯上默认用「目录型」内核（官方没有龙芯的 asar 内核，默认 asar 会让启动把目录型内核退役掉）。
+{
+  lib,
+  stdenv,
+  rustPlatform,
+  fetchgit,
+  fetchurl,
+  autoPatchelfHook,
+  makeWrapper,
+  dpkg,
+  unzip,
+  xz,
+  pkg-config,
+  # ---- Rust 宿主：编译期经 pkg-config 找到的库 ----
+  glib,
+  gtk3,
+  openssl,
+  libx11,
+  libxcb,
+  libxtst,
+  libxrandr,
+  # ---- Electron 运行时需要的系统库（清单与 nixpkgs 的 electron 包一致）+ 托盘图标库 ----
+  alsa-lib,
+  at-spi2-atk,
+  cairo,
+  cups,
+  dbus,
+  expat,
+  gdk-pixbuf,
+  gtk4,
+  nss,
+  nspr,
+  libxcomposite,
+  libxdamage,
+  libxext,
+  libxfixes,
+  libxkbfile,
+  pango,
+  pciutils,
+  systemd,
+  libnotify,
+  pipewire,
+  libsecret,
+  libpulseaudio,
+  speechd-minimal,
+  libdrm,
+  libgbm,
+  libxkbcommon,
+  libxshmfence,
+  libGL,
+  vulkan-loader,
+  libayatana-appindicator,
+  # ---- 龙芯专有件 ----
+  dsh-core-loongarch64,
+  tailwindcss-oxide-loongarch64,
+}:
+
+let
+  version = "0.34.0";
+  # 上游标签 v0.34.0 对应的提交
+  rev = "27f92361eaa0d4109adbaefcb8ca71a6d9bf21bf";
+  electronVersion = "43.7.7";
+  productName = "DSH Tauri";
+  # Rust 工程所在子目录（仓库根目录没有 Cargo.toml）
+  cargoRoot = "apps/desktop/src-tauri";
+  rustTarget = stdenv.hostPlatform.rust.rustcTarget;
+  # 解压后 shell.mjs 的 sha256（校验 prebuilt/shell.mjs.xz）
+  shell.mjsSha256 = "291679421e0f7933857f5fae7f2c7abfb46f7be7221340b647bdabdb4a821d74";
+
+  # 仓库带 4 个子模块（crates/electron-rs、crates/tauri-runtime-electron 等都是子模块），必须一起取。
+  src = fetchgit {
+    url = "https://github.com/dsh-tauri/deepseek-harness-desktop";
+    inherit rev;
+    fetchSubmodules = true;
+    hash = "sha256-+EVcnVN6lc+Z2PN9Vk30oRkwhFquESi0OfKTJ80g1sw=";
+  };
+
+  # 龙芯社区移植的 Electron（与上游发行包同一目录结构）
+  electronZip = fetchurl {
+    url = "https://github.com/darkyzhou/electron-loong64/releases/download/v${electronVersion}/electron-v${electronVersion}-linux-loong64.zip";
+    hash = "sha256-zdZPsTZbqWXDYFViL07srW4w+4H1o7KoHspJlajviHU=";
+  };
+
+  # 官方同版本「离线包」：清单（内核托管根指向 $Resources/dsh、捆绑 pnpm）、内置插件、图标、桌面项。
+  # 只取这些与架构无关的内容；它自带的 x64 asar 内核不用。
+  officialBundle = fetchurl {
+    url = "https://github.com/dsh-tauri/deepseek-harness-desktop/releases/download/v${version}/Deepseek.Harness.Desktop_Bundle_${version}.deb";
+    hash = "sha256-YN0qaKZzFgWTlUs2sGkuwQx/qf1wQ3OeO1eXqsOLmMU=";
+  };
+
+  electronRuntimeLibs = [
+    alsa-lib
+    at-spi2-atk
+    cairo
+    cups
+    dbus
+    expat
+    gdk-pixbuf
+    gtk3
+    gtk4
+    nss
+    nspr
+    libx11
+    libxcb
+    libxcomposite
+    libxdamage
+    libxext
+    libxfixes
+    libxrandr
+    libxkbfile
+    pango
+    pciutils
+    stdenv.cc.cc
+    systemd
+    libnotify
+    pipewire
+    libsecret
+    libpulseaudio
+    speechd-minimal
+    libdrm
+    libgbm
+    libxkbcommon
+    libxshmfence
+    libGL
+    vulkan-loader
+  ];
+in
+rustPlatform.buildRustPackage {
+  pname = "deepseek-harness-desktop";
+  inherit version cargoRoot;
+
+  inherit src;
+  # 构建时进入 Rust 工程子目录（cargoRoot 只用于取依赖与核对锁文件）
+  buildAndTestSubdir = cargoRoot;
+  cargoLock = {
+    lockFile = "${src}/${cargoRoot}/Cargo.lock";
+    outputHashes = {
+      # 键是 Cargo.lock 里该依赖的「包名-版本」（本 nixpkgs 的 importCargoLock 约定）
+      "fix-path-env-0.0.0" = "sha256-UygkxJZoiJlsgp8PLf1zaSVsJZx1GGdQyTXqaFv3oGk=";
+    };
+  };
+
+  # 三个龙芯补丁（相对仓库根目录）
+  patches = [
+    ../../patches/dsh-electron-loongarch/0001-electron-rs-support-loongarch64.patch
+    ../../patches/dsh-electron-loongarch/0002-tauri-runtime-electron-version-env.patch
+    ../../patches/dsh-electron-loongarch/0003-tauri-default-directory-core-on-loongarch64.patch
+  ];
+
+  nativeBuildInputs = [
+    pkg-config
+    autoPatchelfHook
+    makeWrapper
+    dpkg
+    unzip
+    xz
+  ];
+
+  buildInputs = [
+    glib
+    gtk3
+    openssl
+    libx11
+    libxcb
+    libxtst
+    libxrandr
+    # 宿主运行时用 dlopen 加载托盘图标库（libappindicator-sys），缺失会直接 panic
+    libayatana-appindicator
+  ]
+  ++ electronRuntimeLibs;
+
+  env = {
+    # 纯字符串可以直接放 env；带 shell 变量的值要放到 preBuild 里 export（env 里的 $ 不会被展开，
+    # 第一次沙箱构建就是栽在这上面：XDG_CACHE_HOME 变成字面量 "$NIX_BUILD_TOP/xdg-cache"，不是绝对路径）
+    ELECTRON_RS_VERSION = electronVersion;
+    # rustc 1.99 在龙芯上编某些 crate 会偶发栈溢出崩溃（"you can increase rustc's stack size by setting
+    # RUST_MIN_STACK=…"；2026-12-10 同一份代码先在 png 0.18 上崩、设 64MB 后又在 pxfm 0.1.30 上崩），
+    # 把编译线程栈放大到 256MB（只是虚拟地址预留，按需提交）
+    RUST_MIN_STACK = "268435456";
+  };
+
+  postUnpack = ''
+    app="$sourceRoot/apps/desktop"
+    # ① 编译期内嵌的壳层脚本（见文件头第 3 点）
+    mkdir -p "$app/dist.shell"
+    xz -dc "${./prebuilt/shell.mjs.xz}" > "$app/dist.shell/shell.mjs"
+    ( cd "$app/dist.shell" && printf '%s  %s\n' '${shell.mjsSha256}' shell.mjs | sha256sum -c )
+    # ② tauri.conf.json 的 build.frontendDist 指向 ../dist：release 构建只要求目录存在，
+    #    界面资源运行时取自 resources/（dsh 内核提供），所以放一个占位文件
+    mkdir -p "$app/dist"
+    echo '<!doctype html><title>DSH</title>' > "$app/dist/index.html"
+  '';
+
+  preBuild = ''
+    # cargoBuildHook 在子目录里构建，Cargo 产物目录是 <源码根>/target（源码根 = 构建顶目录下的 /build/<包名>-<提交>）
+    targetRoot="$(pwd)/target"
+
+    # ③ 预置 Electron 缓存：electron-rs 约定 <XDG_CACHE_HOME>/electron/<平台>-<架构>/<版本>/
+    export XDG_CACHE_HOME="$NIX_BUILD_TOP/xdg-cache"
+    dist="$XDG_CACHE_HOME/electron/linux-loong64/${electronVersion}"
+    mkdir -p "$dist"
+    unzip -q "${electronZip}" -d "$dist"
+
+    # 应用清单把 target/electron 当资源（相对 Rust 工程目录），构建脚本会检查它是否存在；
+    # 内容随后由 tauri-runtime-electron 的构建脚本（品牌化 + 桥接脚本）写到 <targetRoot>/electron/。
+    # 这里先建一个空目录并把两处连起来，避免两个构建脚本并行时抢跑。
+    mkdir -p "$targetRoot/electron/linux-loong64"
+    mkdir -p "$cargoRoot/target"
+    ln -sfn "$targetRoot/electron" "$cargoRoot/target/electron"
+  '';
+
+  doCheck = false;
+  # Electron 自带的二进制保持官方原样（不剥离调试段），由 autoPatchelf 补 RPATH
+  dontStrip = true;
+
+  installPhase = ''
+    runHook preInstall
+
+    # cargoBuildHook 把产物放在 <源码根>/target（源码根 = /build/<包名>-<提交>，不是构建顶目录）
+    target="$(pwd)/target/${rustTarget}/release"
+    test -x "$target/deepseek-harness-desktop" || { echo "宿主二进制不存在: $target"; find "$NIX_BUILD_TOP/target" -maxdepth 3 -name 'deepseek-harness-desktop*' >&2; exit 1; }
+    runtime="$(pwd)/target/electron/linux-loong64"
+    test -x "$runtime/${productName}" || { echo "品牌化 Electron 不存在: $runtime"; ls -la "$runtime" >&2; exit 1; }
+    test -f "$runtime/main.cjs" || { echo "桥接脚本 main.cjs 不存在" >&2; exit 1; }
+
+    app="$out/lib/${productName}"
+    official="$NIX_BUILD_TOP/official"
+    dpkg-deb -x "${officialBundle}" "$official"
+    ores="$official/usr/lib/${productName}/resources"
+    for f in manifest.jsonc pnpm node_modules; do
+      test -e "$ores/$f" || { echo "官方离线包里没有 resources/$f" >&2; exit 1; }
+    done
+    test -f "${dsh-core-loongarch64}/lib/node_modules/@deepseek-ai/dsh/lib/bin.js" || { echo "龙芯内核入口缺失" >&2; exit 1; }
+
+    mkdir -p "$out/bin" "$app" "$out/share/applications"
+    cp -a "$target/deepseek-harness-desktop" "$out/bin/"
+    # 运行时按官方安装布局放在 runtime/linux-<架构>/ 下（与官方 deb 一致；宿主找不到平台子目录时才会退回 runtime/ 本身）
+    mkdir -p "$app/runtime"
+    cp -a "$runtime" "$app/runtime/linux-loong64"
+
+    # 资源：清单（内核托管根 $Resources/dsh、捆绑 pnpm）+ 内置插件；不带官方包里的 x64 asar 内核
+    cp -a "$ores/." "$app/resources/"
+    rm -rf "$app/resources/dsh"
+    mkdir -p "$app/resources/dsh"
+    cp -a "${dsh-core-loongarch64}/lib/." "$app/resources/dsh/"
+
+    # 龙芯的 @tailwindcss/oxide 原生模块（内置插件 dsh-taiwind 依赖）
+    install -Dm555 "${tailwindcss-oxide-loongarch64}/tailwindcss-oxide.linux-loong64-gnu.node" \
+      "$app/resources/node_modules/@tailwindcss/oxide/tailwindcss-oxide.linux-loong64-gnu.node"
+
+    cp -a "$official/usr/lib/${productName}/icons" "$app/icons"
+    # 官方包里的桌面项文件名带空格（"DSH Tauri.desktop"）；这里统一改成应用名，并把启动命令换成包内绝对路径
+    mkdir -p "$out/share/applications"
+    for f in "$official"/usr/share/applications/*.desktop; do
+      [ -f "$f" ] || { echo "官方离线包里没有桌面项" >&2; exit 1; }
+      install -Dm644 "$f" "$out/share/applications/deepseek-harness-desktop.desktop"
+    done
+    substituteInPlace "$out/share/applications/deepseek-harness-desktop.desktop" \
+      --replace-fail "Exec=deepseek-harness-desktop" "Exec=$out/bin/deepseek-harness-desktop"
+    cp -a "$official/usr/share/icons/." "$out/share/icons/"
+
+    runHook postInstall
+  '';
+
+  postFixup = ''
+    # 显卡栈由系统会话提供（/run/opengl-driver），这里只把 Electron 会按需 dlopen 的几类库
+    # 和宿主的托盘图标库放进搜索路径
+    wrapProgram "$out/bin/deepseek-harness-desktop" \
+      --suffix LD_LIBRARY_PATH : ${lib.makeLibraryPath ([
+        libGL
+        libgbm
+        libdrm
+        vulkan-loader
+        libxkbcommon
+        alsa-lib
+        pipewire
+        libpulseaudio
+      ] ++ [ libayatana-appindicator ])}
+  '';
+
+  meta = {
+    description = "Desktop application for DeepSeek Harness (dsh) — LoongArch64 native build";
+    homepage = "https://github.com/dsh-tauri/deepseek-harness-desktop";
+    mainProgram = "deepseek-harness-desktop";
+    platforms = [ "loongarch64-linux" ];
+    sourceProvenance = with lib.sourceTypes; [
+      fromSource
+      binaryNativeCode
+      binaryBytecode
+    ];
+    license = {
+      # 上游是 MIT 加一条附加条款（LICENSE.details）：禁止用于商业性的二次开发；直接使用（含商业使用）不受限。
+      # 不是 OSI 认可的开源许可证，所以按「非自由但可再分发」登记，在 flake 里用放开了 unfree 的包集实例化。
+      shortName = "dsh-mit-ncsd";
+      fullName = "MIT with Additional Terms — No Commercial Secondary Development (LICENSE + LICENSE.details)";
+      url = "https://github.com/dsh-tauri/deepseek-harness-desktop/blob/v${version}/LICENSE.details";
+      free = false;
+      redistributable = true;
+    };
+  };
+}

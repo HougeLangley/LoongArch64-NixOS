@@ -1,0 +1,183 @@
+--- a/packages/native/src/runtime_probe/getter_decoder.h
++++ b/packages/native/src/runtime_probe/getter_decoder.h
+@@ -49,6 +49,18 @@
+ // bodies get their own opt-in window instead.
+ constexpr size_t kHardenedGetterCodeWindowBytes = 32;
+ 
++// LoongArch64 gets one more opt-in stage. Node itself (GCC) emits an 8-instruction
++// accessor that fits the hardened window above, but the LoongArch64 Electron build
++// (clang, Chromium toolchain) also saves and restores $ra:
++//
++//   addi.d $sp, $sp, -16; st.d $ra, $sp, 8; st.d $fp, $sp, 0; addi.d $fp, $sp, 16;
++//   ld.d   $a0, $a0, <off>; ld.d $fp, $sp, 0; ld.d $ra, $sp, 8; addi.d $sp, $sp, 16; ret
++//
++// Nine instructions (36 bytes) — four bytes past the hardened window. The matcher
++// still fails closed on anything it does not recognize and stops at the first `ret`,
++// so the extra bytes only ever extend the readable range confirmed by the caller.
++constexpr size_t kLoong64GetterCodeWindowBytes = 64;
++
+ // The builtin_module_require getter is a tiny accessor that loads a pointer
+ // field from `this` (the Realm) at a fixed offset and returns it. Rather than
+ // comparing a fixed run of raw opcode bytes, each architecture decodes the
+--- a/packages/native/src/runtime_probe/getter_decoder.cc
++++ b/packages/native/src/runtime_probe/getter_decoder.cc
+@@ -512,6 +512,12 @@
+ //   ld.d   $fp, $sp, 8;    ld.d $a0, $a0, <off>; addi.d $sp, $sp, 16;
+ //   or     $tX, $zero, $zero; ret
+ //
++// Electron 43.7.7 for LoongArch64 (clang, Chromium toolchain) saves $ra as well:
++//
++//   addi.d $sp, $sp, -16; st.d $ra, $sp, 8;    st.d $fp, $sp, 0;
++//   addi.d $fp, $sp, 16;  ld.d   $a0, $a0, <off>; ld.d $fp, $sp, 0;
++//   ld.d   $ra, $sp, 8;   addi.d $sp, $sp, 16; ret
++//
+ // Everything else fails closed.
+ // ---------------------------------------------------------------------------
+ bool DecodeLoong64FieldLoad(uint32_t insn, size_t* offset) {
+@@ -766,13 +772,15 @@
+ Result<GetterPattern> MatchLoong64FieldGetter(void* getter,
+                                                  std::string_view platform_tag,
+                                                  size_t window_bytes) {
+-  if (window_bytes > kHardenedGetterCodeWindowBytes) {
+-    window_bytes = kHardenedGetterCodeWindowBytes;
++  // The LoongArch64 Electron build needs 36 bytes (see
++  // kLoong64GetterCodeWindowBytes); other shapes resolve in the first two stages.
++  if (window_bytes > kLoong64GetterCodeWindowBytes) {
++    window_bytes = kLoong64GetterCodeWindowBytes;
+   }
+   const size_t words = window_bytes / sizeof(uint32_t);
+   if (words == 0) return Failure("loong64 getter window is too small to decode");
+ 
+-  std::array<uint32_t, kHardenedGetterCodeWindowBytes / sizeof(uint32_t)> code{};
++  std::array<uint32_t, kLoong64GetterCodeWindowBytes / sizeof(uint32_t)> code{};
+   std::memcpy(code.data(), getter, words * sizeof(code[0]));
+ 
+   bool found_load = false;
+--- a/packages/native/src/runtime_probe/linux_loong64.cc
++++ b/packages/native/src/runtime_probe/linux_loong64.cc
+@@ -3,16 +3,51 @@
+ #include "getter_decoder.h"
+ #include "helper.h"
+ 
++#include "../debug_trace.h"
++#include "../native_types.h"
++#include "platform.h"
++
+ namespace esplus::node::require_builtin {
+ 
+ Result<GetterPattern> ParseLinuxLoong64BuiltinModuleRequireGetterOffset(
+     void* getter) {
+-  // LoongArch64 LP64D: `this` in $a0, result in $a0. Node built with GCC on
+-  // loongarch64 (nixpkgs 24.22.3, GCC 16) emits an 8-instruction body with a
+-  // frame record (32 bytes), so the field load sits past the standard window
+-  // and is reached by the wide-window retry, exactly like hardened x86-64.
+-  return DecodeGetterWithWideWindowRetry(getter, "linux-loong64",
+-                                        MatchLoong64FieldGetter);
++  // LoongArch64 LP64D: `this` in $a0, result in $a0.
++  //
++  // Stage 1 (16 bytes) resolves nothing here. Stage 2 (the 32-byte hardened
++  // window) resolves Node built with GCC (nixpkgs 24.22.3, GCC 16): an
++  // 8-instruction body with a frame record. Stage 3 (the LoongArch64-only
++  // 64-byte window) resolves the LoongArch64 Electron build (clang, Chromium
++  // toolchain), which also saves $ra and so needs 36 bytes.
++  auto standard = MatchLoong64FieldGetter(getter, "linux-loong64",
++                                          kGetterCodeWindowBytes);
++  if (standard.ok()) return standard;
++
++  if (!IsPlatformReadableRange(getter, kHardenedGetterCodeWindowBytes)) {
++    DebugTrace("loong64 hardened-window retry skipped: %zu bytes at %s are not readable",
++               kHardenedGetterCodeWindowBytes,
++               Hex(reinterpret_cast<uintptr_t>(getter)).c_str());
++    return standard;
++  }
++  auto hardened = MatchLoong64FieldGetter(getter, "linux-loong64",
++                                          kHardenedGetterCodeWindowBytes);
++  if (hardened.ok()) return hardened;
++
++  if (!IsPlatformReadableRange(getter, kLoong64GetterCodeWindowBytes)) {
++    DebugTrace("loong64 wide-window retry skipped: %zu bytes at %s are not readable",
++               kLoong64GetterCodeWindowBytes,
++               Hex(reinterpret_cast<uintptr_t>(getter)).c_str());
++    return hardened;
++  }
++  auto wide = MatchLoong64FieldGetter(getter, "linux-loong64",
++                                      kLoong64GetterCodeWindowBytes);
++  if (wide.ok()) return wide;
++
++  std::string combined = hardened.status().message();
++  combined += " (wide-window retry: ";
++  combined += wide.status().message();
++  combined += ')';
++  return Result<GetterPattern>::Failure(
++      Status::Failure(hardened.status().code(), combined));
+ }
+ 
+ }  // namespace esplus::node::require_builtin
+--- a/test/getter_fixtures.inc
++++ b/test/getter_fixtures.inc
+@@ -383,6 +383,20 @@
+     0x0e, 0x00, 0x15, 0x00, 0x20, 0x00, 0x00, 0x4c,
+ };
+ 
++// loong64 / Electron 43.7.7 for LoongArch64 (darkyzhou/electron-loong64, clang,
++// Chromium toolchain): the same accessor also saves and restores $ra, so the body
++// is nine instructions (36 bytes) and `ret` sits past the 32-byte hardened window.
++//   addi.d $sp, $sp, -16; st.d $ra, $sp, 8; st.d $fp, $sp, 0; addi.d $fp, $sp, 16;
++//   ld.d   $a0, $a0, 440; ld.d $fp, $sp, 0; ld.d $ra, $sp, 8; addi.d $sp, $sp, 16;
++//   ret
++const unsigned char kFx_loong64_electron_43_7_7[] = {
++    0x63, 0xc0, 0xff, 0x02, 0x61, 0x20, 0xc0, 0x29,
++    0x76, 0x00, 0xc0, 0x29, 0x76, 0x40, 0xc0, 0x02,
++    0x84, 0xe0, 0xc6, 0x28, 0x76, 0x00, 0xc0, 0x28,
++    0x61, 0x20, 0xc0, 0x28, 0x63, 0x40, 0xc0, 0x02,
++    0x20, 0x00, 0x00, 0x4c,
++};
++
+ const GetterFixture kGetterFixtures[] = {
+     {"arm64", "apple-clang-21", "-O0 (+5 more)", kFx_arm64_apple_clang_21_0, 32, 0, false},
+     {"arm64", "apple-clang-21", "-O0 -mbranch-protection=standard (+2 more)", kFx_arm64_apple_clang_21_1, 36, 0, false},
+@@ -415,4 +429,5 @@
+     {"arm64", "official-nodejs-org", "real binary", kFx_arm64_official_nodejs_org_1, 12, 520, true},
+     {"x64", "fedora44-libnode", "real binary", kFx_x64_fedora44_libnode_0, 12, 512, true},
+     {"loong64", "nixpkgs-node-24.22.3", "real binary (gcc-16 -O2)", kFx_loong64_nixpkgs_node_24_22_3, 32, 512, true},
++    {"loong64", "electron-43.7.7-loong64", "real binary (clang, Chromium toolchain)", kFx_loong64_electron_43_7_7, 36, 440, true},
+ };
+--- a/test/getter_decoder_selftest.cc
++++ b/test/getter_decoder_selftest.cc
+@@ -25,6 +25,7 @@
+ 
+ using esplus::node::require_builtin::kGetterCodeWindowBytes;
+ using esplus::node::require_builtin::kHardenedGetterCodeWindowBytes;
++using esplus::node::require_builtin::kLoong64GetterCodeWindowBytes;
+ 
+ #include "getter_fixtures.inc"
+ 
+@@ -773,6 +774,17 @@
+     uint32_t implausible[3] = {0x28c80084u, 0x28c80084u, 0x4c000020u};
+     ExpectReject("loong64 two field loads",
+                  MatchLoong64FieldGetter(implausible, "fx", sizeof(implausible)));
++
++    // Electron 43.7.7 for LoongArch64 (clang) saves $ra too: 36 bytes, so only the
++    // LoongArch64-only 64-byte window reaches `ret`.
++    const unsigned char* fx_e = kFx_loong64_electron_43_7_7;
++    ExpectReject("loong64 clang frame record beyond hardened window",
++                 MatchLoong64FieldGetter(const_cast<unsigned char*>(fx_e), "fx",
++                                         kHardenedGetterCodeWindowBytes));
++    ExpectPattern("loong64 clang frame record via loong64 wide window",
++                  MatchLoong64FieldGetter(const_cast<unsigned char*>(fx_e), "fx",
++                                          kLoong64GetterCodeWindowBytes),
++                  440, "fx frame-ld.d-a0-[this-a0]-ret");
+   }
+ 
+   for (const GetterFixture& fx : kGetterFixtures) {
+@@ -797,6 +809,10 @@
+       stage = 2;
+       result = match(kHardenedGetterCodeWindowBytes);
+     }
++    if (!result.ok() && is_loong64) {
++      stage = 3;
++      result = match(kLoong64GetterCodeWindowBytes);
++    }
+ 
+     char name[192];
+     std::snprintf(name, sizeof(name), "fixture %s/%s %s", fx.arch, fx.source,

@@ -1,0 +1,14 @@
+--- a/Kbuild
++++ b/Kbuild
+@@ -10,6 +10,11 @@
+ obj-$(CONFIG_LOONGARCH_OW_SYSCALL) += la_ow_syscall.o
+ la_ow_syscall-y += fsstat.o la_ow_syscall_main.o signal.o systable.o
+ targets += feat_test.o
++# feat_test.o is only compiled to be inspected with $(OBJDUMP) (which symbols the kernel
++# headers expose). With CONFIG_LTO_CLANG_FULL/THIN the compiler emits LLVM bitcode for .o
++# files, which objdump cannot read ("The file was not recognized as a valid object file").
++# Build just this probe object without LTO so it stays a plain ELF object.
++CFLAGS_feat_test.o += -fno-lto
+ 
+ $(obj)/kernel_feature.h: $(obj)/feat_test.syms
+ 	@$(kecho) '  GEN     $@'

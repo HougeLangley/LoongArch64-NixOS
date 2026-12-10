@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# 自定义产物通用发布（#84）：把 chromium / 内核 / electron / DSH 等「非 unstable 队列包」的
+# store 路径签名写入 stable / unstable 文件缓存并同步到 VPS。
+#
+# 背景：本脚本把 #82 的 ch82-publish.sh（chromium 双缓存发布）与 publish-kernel-demo.sh
+# （内核签名发布）的做法通用化：产物构建成功后，一条命令完成「签名 → 写缓存 → 同步 VPS →
+# 公网 narinfo 验证」。unstable 队列包（nixpkgs loong-master）仍走 unstable-build/run.py，
+# 本脚本只管仓库/专项卡构建出的自定义产物。
+#
+# 用法：
+#   publish-artifact.sh [--cache stable|unstable|both] [--bw KBPS] [--dry-run] [--no-verify] PATH...
+#   publish-artifact.sh --cache both --paths-file /root/paths.txt
+#
+# 参数：
+#   --cache        目标缓存：stable（/srv/http/cache）、unstable（/srv/http/cache-unstable）、
+#                  both（默认，先 stable 后 unstable——chromium 先例）
+#   --bw           rsync 限速 KB/s（默认 450；VPS 入站带宽实测 ~0.4–0.5 MB/s，docs/13 §13.4）
+#   --paths-file   从文件读路径清单（一行一个 store 路径，# 开头为注释）
+#   --dry-run      只做校验并打印执行计划，不签名、不同步（测试/演练用）
+#   --no-verify    跳过发布后的公网 narinfo 验证（离线演练用）
+#   PATH...        要发布的 store 路径（/nix/store/<hash>-<name>，可为 result 符号链接）
+#
+# 注意（内核等多输出包）：nix copy 只带给定路径的运行时闭包，modules/dev 等非运行时引用
+# 的输出必须显式逐个列出（见 publish-kernel-demo.sh 的教训）。
+#
+# 前置：在持有签名私钥的机器上运行（正常为笔记本 192.168.50.244；两个私钥均 0600）。
+# 环境变量覆盖（测试用）：STABLE_CACHE / UNSTABLE_CACHE / STABLE_KEY / UNSTABLE_KEY /
+#   VPS / STABLE_VPS_DIR / UNSTABLE_VPS_DIR / STABLE_URL / UNSTABLE_URL /
+#   UNSTABLE_MAX_BYTES / UNSTABLE_FORCE=1（超配额强制）/ PUBLISH_ARTIFACT_NO_NOTIFY=1（关告警钩子）
+set -euo pipefail
+
+STABLE_CACHE=${STABLE_CACHE:-/srv/loongarch64nix-cache}
+UNSTABLE_CACHE=${UNSTABLE_CACHE:-/srv/loongarch64nix-cache-unstable}
+STABLE_KEY=${STABLE_KEY:-/etc/nix/loongarch64nix.secret}
+UNSTABLE_KEY=${UNSTABLE_KEY:-/etc/nix/loongarch64nix-unstable.secret}
+STABLE_KEYNAME=${STABLE_KEYNAME:-loongarch64nix-cache-1}
+UNSTABLE_KEYNAME=${UNSTABLE_KEYNAME:-loongarch64nix-unstable-cache-1}
+VPS=${VPS:-root@43.132.149.98}
+STABLE_VPS_DIR=${STABLE_VPS_DIR:-/srv/http/cache/}
+UNSTABLE_VPS_DIR=${UNSTABLE_VPS_DIR:-/srv/http/cache-unstable/}
+STABLE_URL=${STABLE_URL:-https://loongarch64nix.homebrewloongarch64.site/cache}
+UNSTABLE_URL=${UNSTABLE_URL:-https://loongarch64nix.homebrewloongarch64.site/cache-unstable}
+UNSTABLE_MAX_BYTES=${UNSTABLE_MAX_BYTES:-21474836480}   # 20 GiB 配额（#77 纪律）
+STORE_PREFIX=${STORE_PREFIX:-/nix/store}   # store 前缀校验（夹具测试可覆盖；真实运行勿改）
+BW=450
+TARGET=both
+DO_VERIFY=1
+DRY_RUN=0
+PATHS_FILE=""
+
+log() { echo "[$(date -u +%FT%TZ)] $*"; }
+
+# 失败告警钩子：复用 #81 的统一入口（存在才调，绝不因告警失败而掩盖原始错误）
+notify() { # notify <错误首行> <退出码>
+  [ "${PUBLISH_ARTIFACT_NO_NOTIFY:-0}" = "1" ] && return 0
+  local nf=""
+  for c in "$(dirname "$(readlink -f "$0")")/../unstable-build/notify-failure.sh" /srv/unstable-build/notify-failure.sh; do
+    [ -x "$c" ] && nf="$c" && break
+  done
+  [ -n "$nf" ] || return 0
+  UNSTABLE_BASE=${UNSTABLE_BASE:-/srv/unstable-build} "$nf" --stage publish --pkg publish-artifact \
+    --error "$1" --exit "$2" || true
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --cache) TARGET="${2:-}"; shift 2 ;;
+    --bw) BW="${2:-}"; shift 2 ;;
+    --paths-file) PATHS_FILE="${2:-}"; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --no-verify) DO_VERIFY=0; shift ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    --*) echo "未知参数：$1" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+
+case "$TARGET" in stable|unstable|both) ;; *) echo "--cache 只接受 stable|unstable|both：$TARGET" >&2; exit 2 ;; esac
+[[ "$BW" =~ ^[0-9]+$ ]] || { echo "--bw 必须是整数 KB/s：$BW" >&2; exit 2; }
+
+# 收集路径清单（位置参数 + --paths-file），解引用符号链接，去重
+declare -a RAW_PATHS=("$@")
+if [ -n "$PATHS_FILE" ]; then
+  [ -r "$PATHS_FILE" ] || { echo "paths-file 不可读：$PATHS_FILE" >&2; exit 2; }
+  while IFS= read -r line; do
+    line="${line%%#*}"; line="$(echo "$line" | xargs)"
+    [ -n "$line" ] && RAW_PATHS+=("$line")
+  done < "$PATHS_FILE"
+fi
+[ "${#RAW_PATHS[@]}" -gt 0 ] || { echo "没有要发布的路径（PATH... 或 --paths-file）" >&2; exit 2; }
+
+declare -a PATHS=()
+declare -A SEEN=()
+for p in "${RAW_PATHS[@]}"; do
+  rp=$(readlink -f "$p")
+  case "$rp" in
+    "$STORE_PREFIX"/*) ;;
+    *) echo "不是 store 路径：$p（解析后 $rp，期望前缀 $STORE_PREFIX）" >&2; exit 2 ;;
+  esac
+  if [ "$DRY_RUN" = "0" ]; then
+    [ -e "$rp" ] || { echo "路径不存在于本机 store：$rp" >&2; exit 2; }
+  fi
+  [ -n "${SEEN[$rp]:-}" ] || { SEEN[$rp]=1; PATHS+=("$rp"); }
+done
+
+log "发布计划：目标=$TARGET 路径数=${#PATHS[@]} bwlimit=${BW}KB/s dry_run=$DRY_RUN"
+for p in "${PATHS[@]}"; do log "  路径: $p"; done
+
+# 单条缓存的发布腿：sign_leg <stable|unstable>
+sign_leg() {
+  local leg="$1"
+  local cache key keyname vpsdir url
+  case "$leg" in
+    stable)   cache="$STABLE_CACHE";   key="$STABLE_KEY";   keyname="$STABLE_KEYNAME";   vpsdir="$STABLE_VPS_DIR";   url="$STABLE_URL" ;;
+    unstable) cache="$UNSTABLE_CACHE"; key="$UNSTABLE_KEY"; keyname="$UNSTABLE_KEYNAME"; vpsdir="$UNSTABLE_VPS_DIR"; url="$UNSTABLE_URL" ;;
+  esac
+
+  if [ "$DRY_RUN" = "0" ]; then
+    [ -s "$key" ] || { log "[$leg] 缺少签名私钥 $key"; return 11; }
+    [ -d "$cache" ] || { log "[$leg] 缓存目录不存在：$cache"; return 12; }
+    [ -f "$cache/nix-cache-info" ] || { log "[$leg] 缓存目录缺 nix-cache-info：$cache"; return 12; }
+  fi
+
+  log "[$leg] ① 签名写入 $cache（key=$keyname，完整闭包）"
+  if [ "$DRY_RUN" = "0" ]; then
+    nix copy --to "file://$cache?compression=zstd&compression-level=5&secret-key=$key" "${PATHS[@]}"
+    find "$cache" ! -perm -o=r -exec chmod a+r {} +
+  else
+    log "[$leg]   (dry-run) nix copy --to file://$cache?…&secret-key=$key ${PATHS[*]}"
+  fi
+
+  # 配额闸门：unstable 20 GiB（#77；签名后、同步前检查，超限拒绝发布）
+  if [ "$leg" = "unstable" ] && [ "$DRY_RUN" = "0" ]; then
+    local bytes
+    bytes=$(du -sb "$cache" | cut -f1)
+    log "[$leg] 缓存容量：$((bytes/1024/1024)) MiB / 上限 $((UNSTABLE_MAX_BYTES/1024/1024)) MiB"
+    if [ "$bytes" -gt "$UNSTABLE_MAX_BYTES" ] && [ "${UNSTABLE_FORCE:-0}" != "1" ]; then
+      log "[$leg] 超出 20G 配额，拒绝同步；先跑 retention.py 或设 UNSTABLE_FORCE=1"
+      return 13
+    fi
+  fi
+
+  log "[$leg] ② rsync → $VPS:$vpsdir（bwlimit ${BW}KB/s，只增不删）"
+  if [ "$DRY_RUN" = "0" ]; then
+    rsync -aW --partial --bwlimit="$BW" "$cache/" "$VPS:$vpsdir"
+  else
+    log "[$leg]   (dry-run) rsync -aW --partial --bwlimit=$BW $cache/ $VPS:$vpsdir"
+  fi
+
+  # ③ 公网验证：每个顶层路径的 narinfo 必须 HTTP 200 且带本缓存密钥的签名行
+  if [ "$DO_VERIFY" = "1" ]; then
+    local h rc body
+    for p in "${PATHS[@]}"; do
+      h=$(basename "$p" | cut -d- -f1)
+      if [ "$DRY_RUN" = "1" ]; then
+        log "[$leg]   (dry-run) curl $url/$h.narinfo 期望 200 + Sig: $keyname"
+        continue
+      fi
+      rc=$(curl -sS -o /tmp/pubart-narinfo.$$ -w '%{http_code}' --max-time 30 "$url/$h.narinfo" || true)
+      if [ "$rc" != "200" ]; then
+        rm -f /tmp/pubart-narinfo.$$
+        log "[$leg] 验证失败：$url/$h.narinfo HTTP $rc（rsync 大文件可能仍在途中，可稍后重跑本脚本只验证）"
+        return 14
+      fi
+      body=$(cat /tmp/pubart-narinfo.$$); rm -f /tmp/pubart-narinfo.$$
+      echo "$body" | grep -q "^Sig: $keyname:" || { log "[$leg] 验证失败：$h.narinfo 缺少 $keyname 签名行"; return 14; }
+      log "[$leg]   ✓ $h.narinfo HTTP 200，签名 $keyname"
+    done
+  fi
+  log "[$leg] 完成：$(ls "$cache"/*.narinfo 2>/dev/null | wc -l) narinfo"
+  return 0
+}
+
+rc=0
+case "$TARGET" in
+  stable)   sign_leg stable   || rc=$? ;;
+  unstable) sign_leg unstable || rc=$? ;;
+  both)     sign_leg stable   || rc=$?
+            if [ "$rc" = "0" ]; then sign_leg unstable || rc=$?; else log "stable 腿失败（rc=$rc），跳过 unstable 腿"; fi ;;
+esac
+
+if [ "$rc" != "0" ]; then
+  log "发布失败：rc=$rc"
+  notify "publish-artifact 目标=$TARGET 路径数=${#PATHS[@]} 失败" "$rc"
+  exit "$rc"
+fi
+log "全部完成：目标=$TARGET，${#PATHS[@]} 个顶层路径已发布并验证"

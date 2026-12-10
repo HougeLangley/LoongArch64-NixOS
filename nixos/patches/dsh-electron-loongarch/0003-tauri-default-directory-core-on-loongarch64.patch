@@ -1,0 +1,30 @@
+--- a/apps/desktop/src-tauri/src/config/setting.rs
++++ b/apps/desktop/src-tauri/src/config/setting.rs
+@@ -142,8 +142,13 @@
+ }
+ 
+ /// 核心引擎默认以 asar 归档分发：归档体积更小、解压更快，也是既有的安装形态。
++///
++/// LoongArch64 例外：官方不为它发布 asar 归档内核（`dsh_pkg_asset_stem` 对该架构直接报
++/// 「不支持的平台」，归档文件名无从得出），龙芯上只有目录型内核可用。默认仍是 asar 的话，
++/// 启动时 `retire_directory_core` 会把目录型内核当成「格式不符的残留」退役、把依赖根改指到一个
++/// 空目录，随后联网下载必然失败（Unsupported platform），应用永远停在启动失败页。
+ pub fn default_core_asar() -> bool {
+-    true
++    !cfg!(target_arch = "loongarch64")
+ }
+ 
+ /// 把外部或旧存储中的关闭行为收敛到白名单，未知值一律回落到默认行为。
+@@ -735,9 +740,10 @@
+             "language": "zh-CN"
+         }))
+         .expect("legacy setting should deserialize");
+-        assert!(
++        assert_eq!(
+             legacy.core_asar,
+-            "旧配置缺失 core_asar 时应回落默认的 asar 核心，不能把老用户静默切到目录核心"
++            default_core_asar(),
++            "旧配置缺失 core_asar 时应回落平台默认值（龙芯为目录核心，其余为 asar），不能被静默改写"
+         );
+ 
+         let current = Setting {

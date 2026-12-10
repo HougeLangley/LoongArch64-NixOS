@@ -31,4 +31,7 @@ rsync -aW --partial --bwlimit="$BW" "$CACHE/" "$VPS:$VPS_CACHE"
 # 状态页（与 stable 的 /status/ 同目录，文件名区分）
 [ -f "$BASE/progress.md" ] && rsync -a "$BASE/progress.md" "$VPS:$VPS_STATUS/unstable-build.md"
 [ -f "$BASE/status.json" ] && rsync -a "$BASE/status.json" "$VPS:$VPS_STATUS/unstable-build.json"
+# 失败台账（#81）：告警页与原始记录也发布到状态目录
+[ -f "$BASE/failures.md" ] && rsync -a "$BASE/failures.md" "$VPS:$VPS_STATUS/unstable-failures.md"
+[ -f "$BASE/failures.jsonl" ] && rsync -a "$BASE/failures.jsonl" "$VPS:$VPS_STATUS/unstable-failures.jsonl"
 echo "== 完成 =="

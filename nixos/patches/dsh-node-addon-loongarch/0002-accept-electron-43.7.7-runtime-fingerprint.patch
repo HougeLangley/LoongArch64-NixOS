@@ -1,0 +1,17 @@
+--- a/packages/native/src/runtime_context/runtime_profile.cc
++++ b/packages/native/src/runtime_context/runtime_profile.cc
+@@ -17,9 +17,13 @@
+   const char* diagnostic_name;
+ };
+ 
+-constexpr std::array<ElectronProfileSpec, 4> kElectronProfiles = {{
++constexpr std::array<ElectronProfileSpec, 5> kElectronProfiles = {{
+     {"43.0.0", 24, 17, 0, "15.0.245.13-electron.0",
+      "electron-43 tagged default=0"},
++    // LoongArch64 has no official Electron; the community build (darkyzhou/electron-loong64)
++    // at 43.7.7 is the newest one. It is the same V8 15.0 branch as 43.0.0 (tagged ABI, tag 0).
++    {"43.7.7", 24, 21, 0, "15.0.245.31-electron.0",
++     "electron-43.7 tagged default=0"},
+     {"44.0.0", 24, 18, 1, "15.2.124.13-electron.0",
+      "electron-44 tagged default=0"},
+     {"44.7.0", 24, 21, 0, "15.2.124.28-electron.0",

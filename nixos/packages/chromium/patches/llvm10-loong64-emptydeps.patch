@@ -1,0 +1,11 @@
+--- a/third_party/swiftshader/third_party/llvm-10.0/BUILD.gn	2026-12-04 17:23:51.065077136 +0800
++++ b/third_party/swiftshader/third_party/llvm-10.0/BUILD.gn	2026-12-04 17:24:21.043822856 +0800
+@@ -161,6 +161,8 @@
+     deps += [ ":swiftshader_llvm_riscv64" ]
+   } else if (current_cpu == "x86" || current_cpu == "x64") {
+     deps += [ ":swiftshader_llvm_x86" ]
++  } else if (current_cpu == "loong64") {
++    deps += []
+   } else {
+     assert(false, "Unsupported current_cpu")
+   }
