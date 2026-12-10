@@ -131,3 +131,27 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 - stable 源：`nix path-info --store https://loongarch64nix.homebrewloongarch64.site/cache <路径>` 命中；`nix copy --from …` → PULL_EXIT=0；`nix store verify --no-trust` → VERIFY_RC=0；下载后的二进制直接运行输出 `Chromium 158.0.8127.107`。
 - unstable 源：narinfo HTTP 200；`nix path-info --store https://loongarch64nix.homebrewloongarch64.site/cache-unstable <路径>` 命中。
 - 说明：两套源的签名密钥不同（stable `loongarch64nix-cache-1`、unstable `loongarch64nix-unstable-cache-1`）；stable 源已在台式机可信公钥里，unstable 源需客户端主动加入（docs/15 §15.5）。
+
+## 18.8 Google 账户登录变体（#85，2026-12-11 设计定稿）
+
+目标：chromium 支持「Google 账户登录」（同步书签/扩展等）。无凭证的 stock 构建登录 Google 账户会被拒
+（同步禁用）。机制结论（全部 eval 级实测）：
+
+- nixpkgs 的 chromium 表达式（common.nix）已内置 `google_api_key`（标注「NixOS 专用，自己的发行版请自申请」），
+  但**没有** `google_default_client_id` / `google_default_client_secret`——缺这两个就过不了 OAuth 登录。
+- 注入点：`mkGnFlags` 的最后一步合并 `extraAttrs.gnFlags`；最终派生项的 `gnFlags` 是字符串，
+  `overrideAttrs` 追加键值即生效。**drvPath 差检实证**（laptop /root/ch82-test）：
+  基线 `xhqqgjid…-chromium-unwrapped-158.0.8127.107.drv`；追加
+  `google_default_client_id="TESTID" google_default_client_secret="TESTSECRET"` 后 →
+  `1hdbd6v1…-chromium-unwrapped-158.0.8127.107.drv`，且追加内容以正确带引号格式出现在 gnFlags 串里。
+- 凭证来源（Human 操作，约 15 分钟，官方流程）：Google 账号订阅 chromium-dev 组（不订阅看不到
+  Chrome Sync API）→ Cloud Console 建项目 → 启用 Chrome Sync API → 创建 OAuth 客户端（桌面应用类型）
+  + API key。凭证编译进公开发布的二进制即半公开（Google 允许随发行版分发），但**原文不进公开仓库**：
+  构建机本地 `/etc/nix/chromium-google-api.json`（0600），配方经 `--impure` + `CHROMIUM_GOOGLE_API_FILE`
+  环境变量读取。
+- 配方：flake 新增输出 `chromiumGoogle`（在 chromiumLoong 上追加 gnFlags；`api_key` 可选覆盖）。
+- 构建：保留树 `/root/ch82-work/src/out/Release` 仍在——gn 参数变化触发增量重建（google_apis/signin
+  相关目标 + 最终 LTO 链接），预计数小时而非 40 小时全量。构建后先查 `out/Release/args.gn` 确认三个键生效，
+  再做 `chrome://sync-internals` 级验证（需 Human 真机登录一次），最后 `publish-artifact.sh` 发布（#84）。
+- 免构建退路（如 Human 选择）：Chromium 运行时读 `GOOGLE_API_KEY` / `GOOGLE_DEFAULT_CLIENT_ID` /
+  `GOOGLE_DEFAULT_CLIENT_SECRET` 环境变量——给桌面启动器注入即可，当天可用；但交付物以构建变体为准。

@@ -1269,3 +1269,38 @@ electron/DSH 等**专项构建产物**不进队列，统一走通用发布脚本
   nix.conf 是否已够用）；
 - 台式机双源固化：`nixos/modules/nix.nix` 已加入 unstable 源 substituter 与公钥，部署与实测记录见
   **`docs/20-instant-update.md`**。
+
+## 15.21 clang-23 泳道与 rev 68877f09 全量更新（#85，2026-12-11）
+
+### 15.21.1 rev 68877f09 全量更新（进行中）
+
+- 00:34 rev-check 自动 bump：`75ff1aea…` → `68877f09…`；01:02 nightly 批构起跑，70 包在新 rev 下全量重建
+  （done_ok 按 (pkg, rev) 键，旧 rev 的 ok 不计入）。早期样本：cmake/neovim/ffmpeg/mpv 均 ok，
+  新版本可见 ffmpeg 9.0.2 等。完整结果与失败处置补记于本节。
+- 管线机制不变：每包 ok 即签名入 unstable 缓存 → publish 增量 rsync → 台式机 verify-pull 验证（#84 工具）。
+
+### 15.21.2 clang-23 泳道（编译器优化延续至全包）
+
+设计（2026-12-11 定稿，eval 级验证已做）：
+
+- **机制**：queue.jsonl 新增 `-clang23` 命名条目，`expr` 用 `(pkgs.<包>.override { stdenv = pkgs.llvmPackages_23.stdenv; })`。
+  pkg 名不同 → done_ok 键不与 gcc 版冲突；批次字段 `batch=clang23-1` 隔离台账；复用现有断点续跑/签名/告警全部机制。
+- **语义（如实标注）**：`stdenv` 覆盖只换**该包自身**的编译工具链（clang 23.1.5），其依赖保持默认 gcc 构建
+  （nixpkgs 在 Linux 上 clang stdenv 仍用 libstdc++，C++ ABI 兼容）。「全包 clang-23」的彻底形态
+  （stdenv 全局替换、全部依赖重建）是另一个量级的大工程，不在本轮。
+- **第一批 8 包**（C/C++ 占比高、单包编译时间可控）：ffmpeg / qemu / gimp / python3 / openssl / sqlite / xz / zstd。
+  telegram-desktop / firefox / mpv（wrapper 结构）留到第二批（单包 2.5h+，需占满整个夜间窗口）。
+  第二批表达式已 eval 验证（rev 68877f09）：mpv 要把 clang 打进 `mpv-unwrapped`
+  （`(pkgs.mpv.override { youtubeSupport = false; mpv-unwrapped = pkgs.mpv-unwrapped.override { stdenv = pkgs.llvmPackages_23.stdenv; }; })`）；
+  firefox 的 `pkgs.firefox.override` 不接 browser/unwrapped 参数，要重新 wrap
+  （`(pkgs.wrapFirefox (pkgs.firefox-unwrapped.override { stdenv = pkgs.llvmPackages_23.stdenv; }) { })`，
+  实测 drvPath 可得，firefox 在该 rev 已升至 162.0）；telegram 沿用 7.4.7 uplift 表达式、clang 打进 uw 的
+  callPackage 层，wave-2 开工时先 eval 再入队。
+- **容量纪律**：clang 变体全部是本地真编译（任何缓存都没有这些路径），8 包估计 2.5–3.5 小时，
+  在 5h TimeoutStartSec 窗口内；超时由下一夜续跑（done_ok 保住已完成项）。
+- **eval 验证（rev 68877f09）**：8 条 expr 全部 tryEval 成功且 drvPath 与 stock 不同
+  （ffmpeg 9.0.2 / gimp 3.2.8 / openssl 3.5.9 / python3 3.14.10 / qemu 11.1.2 / sqlite 3.54.0 / xz 5.8.4 / zstd 1.5.7）。
+- **部署顺序（关键）**：queue.jsonl 由模块 readFile 嵌 store，switch 会让变了的服务重启——
+  **必须等当夜 gcc 波次跑完再 switch 笔记本**，否则杀掉进行中的构建。switch 后
+  `run.py --only ffmpeg-clang23,qemu-clang23,… --rev $(cat /etc/nix/loongarch64nix-unstable-rev)` 定向跑泳道，
+  或随次夜 nightly 自动处理。

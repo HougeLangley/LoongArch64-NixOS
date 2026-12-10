@@ -68,3 +68,11 @@
 {"pkg": "black", "wave": "P4", "order": 68, "batch": "p4-curated1"}
 {"pkg": "openssl", "wave": "P4", "order": 69, "batch": "p4-curated1"}
 {"pkg": "gnutls", "wave": "P4", "order": 70, "batch": "p4-curated1"}
+{"pkg": "ffmpeg-clang23", "wave": "C1", "order": 71, "batch": "clang23-1", "expr": "(pkgs.ffmpeg.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
+{"pkg": "qemu-clang23", "wave": "C1", "order": 72, "batch": "clang23-1", "expr": "(pkgs.qemu.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
+{"pkg": "gimp-clang23", "wave": "C1", "order": 73, "batch": "clang23-1", "expr": "(pkgs.gimp.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
+{"pkg": "python3-clang23", "wave": "C1", "order": 74, "batch": "clang23-1", "expr": "(pkgs.python3.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
+{"pkg": "openssl-clang23", "wave": "C1", "order": 75, "batch": "clang23-1", "expr": "(pkgs.openssl.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
+{"pkg": "sqlite-clang23", "wave": "C1", "order": 76, "batch": "clang23-1", "expr": "(pkgs.sqlite.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
+{"pkg": "xz-clang23", "wave": "C1", "order": 77, "batch": "clang23-1", "expr": "(pkgs.xz.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
+{"pkg": "zstd-clang23", "wave": "C1", "order": 78, "batch": "clang23-1", "expr": "(pkgs.zstd.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}

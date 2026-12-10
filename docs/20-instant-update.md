@@ -138,6 +138,17 @@ telegram-desktop 7.4.7（`y64ji56v…`，只发布了 unstable 源；本地事�
 # --system-config --pull（daemon store）：nix copy 被拒并给出明确提示 → VERIFY-PULL FAIL（预期，固化前）
 ```
 
+**固化部署后复测（#84 登记项 C，2026-12-11 01:35 闭环）**：nix.nix 双源配置随 #83/桌面切换在 12-10 晚
+部署生效（台式机 `/etc/nix/nix.conf` 实测已含 cache-unstable substituter 与 unstable 公钥）。同一
+日常普通用户、同一路径、daemon store 事先仍无此路径：
+
+```
+# --system-config --pull --cache unstable（机器当前 nix.conf，零 CLI 覆盖）：
+[unstable] narinfo HTTP 200 ✓ / path-info 命中 ✓ / 拉取（daemon store）+ nix store verify ✓ → VERIFY-PULL OK
+```
+
+即：固化部署后**普通用户在 daemon store 直接拉取 unstable 产物**已实测通过——「零本地编译」链路全通。
+
 这组对照就是「零本地编译」现状的完整事实：产物本身任何用户都能验证可拉（隔离 store 模式）；
 **装进系统**（daemon store）在固化部署前只有 root 能做，固化部署后普通用户也直接命中。
 
