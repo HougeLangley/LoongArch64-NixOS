@@ -5,7 +5,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S="$HERE/apply-local-chromium-google-entry.sh"
-T="$(mktemp -d)"; trap 'rm -rf "$T"; $FAKE' EXIT
+T="$(mktemp -d)"; trap 'rm -rf "$T"; [ -z "$FAKE" ] || $FAKE' EXIT
 pass=0; fail=0
 ok()  { pass=$((pass+1)); echo "  ✓ $1"; }
 bad() { fail=$((fail+1)); echo "  ✗ $1"; }
@@ -30,12 +30,21 @@ h32() { printf '%s%s' "$(printf 'a%.0s' $(seq 1 $((32 - ${#1}))))" "$1"; }   # 3
 G="/nix/store/$(h32 0)-chromium-unwrapped-158.0.8127.107"
 SB="/nix/store/$(h32 1)-chromium-unwrapped-158.0.8127.107-sandbox"
 N="$T/repo/nixos"; MOD="$N/modules/local-chromium-google.nix"
-# 本机有可写的 /nix/store（台式机、笔记本）就建替身目录；没有（工作机）就设开关让脚本跳过存在性检查
-FAKE=":"
+# 替身路径必须「名字足够长」：清理命令只认这三个确切路径，这里先确认它们确实是完整的商店路径
+for p in "$G" "$SB"; do
+  case "$p" in
+    /nix/store/*-chromium-unwrapped-*.*.*|/nix/store/*-chromium-unwrapped-*.*.*-sandbox) ;;
+    *) echo "夹具内部错误：替身路径不像完整的商店路径，中止（不执行任何清理）：$p"; trap - EXIT; rm -rf "$T"; exit 1;;
+  esac
+done
+# 清理只删「本夹具自己建的那几个确切的替身路径」，绝不由变量去推导父目录：2026-12-11 的教训——曾写成
+# rm -rf ${SB%/*}，对一个只有一层名字的商店路径来说它等于 rm -rf /nix/store。当时没出事纯属侥幸（那一串被当成了
+# 一个不存在的命令名，而且台式机的商店是只读挂载）。FAKE 里只允许出现确切路径，并且只作为一条 rm 命令的参数。
+FAKE=""
 if mkdir -p "$G/libexec/chromium" "$SB/bin" 2>/dev/null; then
   : > "$G/libexec/chromium/chromium"; chmod +x "$G/libexec/chromium/chromium"
   : > "$SB/bin/__chromium-suid-sandbox"; chmod +x "$SB/bin/__chromium-suid-sandbox"
-  FAKE="rm -rf $G ${SB%/*}"
+  FAKE="rm -rf -- \"$G\" \"$SB\""
 else
   export CHROMIUM_ENTRY_SKIP_EXIST_CHECK=1
   # 没有 /nix/store 时，setuid 助手用一个假文件代替（脚本读它的内容做 base64）
@@ -126,7 +135,8 @@ run "$G" "$SB" >/dev/null 2>&1; b="$(cat "$MOD" "$N/configuration.nix" "$T/repo/
 [ "$(grep -c "K100-GUARD" "$T/repo/.git/hooks/pre-commit")" = 1 ] && ok "钩子里的守卫没有重复追加" || bad "钩子里的守卫重复了"
 
 echo "== T5 换了带凭证包的路径：模块跟着更新，--check 认新的"
-G2="/nix/store/$(h32 2)-chromium-unwrapped-158.0.8127.108"; mkdir -p "$G2/libexec/chromium" 2>/dev/null && : > "$G2/libexec/chromium/chromium"; FAKE="$FAKE; rm -rf ${G2%/*}"
+G2="/nix/store/$(h32 2)-chromium-unwrapped-158.0.8127.108"
+if mkdir -p "$G2/libexec/chromium" 2>/dev/null; then : > "$G2/libexec/chromium/chromium"; FAKE="${FAKE:+$FAKE \"$G2\"}"; [ -n "$FAKE" ] || FAKE="rm -rf -- \"$G2\""; fi
 run "$G" "$SB" --check >/dev/null 2>&1; check "旧路径时" 0 "$?"
 run "$G2" "$SB" >/dev/null 2>&1; check "换成新路径执行" 0 "$?"
 run "$G2" "$SB" --check >/dev/null 2>&1; check "新路径检查通过" 0 "$?"
