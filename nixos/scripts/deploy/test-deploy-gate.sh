@@ -40,9 +40,20 @@ aud "action=switch.*result=refused_no_release"
 echo "== T2 登记放行：演练不写记录，正式写"
 out="$("$GATE" release --closure "$A" --operator 甲 --note 演练 --dry-run 2>&1)"; rc=$?
 check "演练登记" 0 "$rc"; [ -e "$DEPLOY_DIR/smoke-ok.txt" ] && bad "演练却写了记录" || ok "演练没有写记录"
-"$GATE" release --closure "$A" --operator 甲 --note "试启动通过：日志见 #90" --evidence "/root/k83-evidence/x.log" >/dev/null 2>&1; check "正式登记" 0 "$?"
+printf '试启动日志（%s）：进程 deepseek-harness-desktop 正常运行 40 秒\n' "$A" > "$T/trial-a.log"
+"$GATE" release --closure "$A" --operator 甲 --note "试启动通过" --evidence "$T/trial-a.log" >/dev/null 2>&1; check "正式登记" 0 "$?"
 out="$("$GATE" status 2>/dev/null)"; echo "$out" | grep -q "ACTIVE" && ok "状态里能看到可用记录" || bad "状态里看不到记录"
 "$GATE" release --closure "/etc/hostname" --operator 甲 >/dev/null 2>&1; check "不是系统闭包路径会被拒" 2 "$?"
+echo "== T2.5 试启动证据核验（2026-12-11 加）"
+out="$("$GATE" release --closure "$B" --operator 甲 --evidence "$T/no-such-trial.log" --note x 2>&1)"; rc=$?
+check "证据文件不存在被拒" 2 "$rc"; has "$out" "试启动证据文件不存在——$T/no-such-trial.log" "拒绝原因写明缺失的文件"
+: > "$T/empty-trial.log"
+out="$("$GATE" release --closure "$B" --operator 甲 --evidence "$T/empty-trial.log" --note x 2>&1)"; rc=$?
+check "证据文件为空被拒" 2 "$rc"; has "$out" "试启动证据文件为空" "拒绝原因写明空文件"
+printf '试启动日志（不含闭包路径）：应用运行正常\n' > "$T/trial-nohash.log"
+"$GATE" release --closure "$B" --operator 甲 --note 试启动通过 --evidence "$T/trial-nohash.log" >/dev/null 2>&1; check "存在且非空的证据照常放行" 0 "$?"
+grep -q "证据中未发现目标闭包路径" "$DEPLOY_DIR/smoke-ok.txt" && ok "无哈希证据如实标注「未发现目标闭包路径」" || bad "记录缺「未发现目标闭包路径」标注"
+grep -q "证据中含目标闭包路径" "$DEPLOY_DIR/smoke-ok.txt" && ok "含哈希证据标注「含目标闭包路径」" || bad "记录缺「含目标闭包路径」标注"
 
 echo "== T3 有放行记录：演练模式走通，不执行、不作废"
 rm -f "$T/marker" "$T/nixos-rebuild-called"
@@ -172,6 +183,9 @@ aud "result=stale_holder_cleaned"
 echo "== T13 垃圾回收与同步没给命令：拒绝"
 "$GATE" gc --operator 丙 >/dev/null 2>&1; check "gc 缺命令" 2 "$?"
 "$GATE" sync --operator 丙 >/dev/null 2>&1; check "sync 缺命令" 2 "$?"
+
+echo "== T14 未带证据的登记如实标注（放在无证据登记发生之后）"
+grep -q "核验：未提供试启动证据文件" "$DEPLOY_DIR/smoke-ok.txt" && ok "未带证据的登记如实标注「未提供」" || bad "未带证据的登记缺「未提供」标注"
 
 echo
 echo "通过 $pass 项，失败 $fail 项"

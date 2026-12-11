@@ -185,7 +185,24 @@ cmd_release() {
   [ -n "$CLOSURE" ] || die "release 需要 --closure <系统闭包路径>"
   case "$CLOSURE" in /nix/store/*-nixos-system-*) ;; *) die "--closure 要填系统闭包路径，收到：$CLOSURE";; esac
   mkdir -p "$DEPLOY_DIR"
-  local line; line="$(printf '%s\t%s\t%s\tACTIVE\t%s%s' "$(now)" "$CLOSURE" "$OPERATOR" "${NOTE:-}" "${EVIDENCE:+ | 证据：$EVIDENCE}")"
+  # 试启动证据核验（2026-12-11 的实例：证据路径写错、应用没有从新闭包启动，备注却写了「通过」，脚本照常放行）。
+  # 给了 --evidence 就必须真实存在且非空；核验结论由脚本生成并写进放行记录，不依赖手写备注。
+  local hash ev_note ev_line
+  if [ -n "$EVIDENCE" ]; then
+    [ -f "$EVIDENCE" ] || die "拒绝登记：试启动证据文件不存在——$EVIDENCE"
+    [ -s "$EVIDENCE" ] || die "拒绝登记：试启动证据文件为空（0 字节），说明不了试启动发生过——$EVIDENCE"
+    hash="${CLOSURE#/nix/store/}"; hash="${hash%%-*}"
+    ev_note="证据已核：存在且非空（$(wc -c < "$EVIDENCE") 字节）"
+    if grep -q "$hash" "$EVIDENCE"; then
+      ev_note="$ev_note；证据中含目标闭包路径（试启动来自待切换闭包）"
+    else
+      ev_note="$ev_note；证据中未发现目标闭包路径（如试启动走的是间接方式，请人工确认来源）"
+    fi
+    ev_line=" | 核验：$ev_note"
+  else
+    ev_line=" | 核验：未提供试启动证据文件"
+  fi
+  local line; line="$(printf '%s\t%s\t%s\tACTIVE\t%s%s%s' "$(now)" "$CLOSURE" "$OPERATOR" "${NOTE:-}" "${EVIDENCE:+ | 证据：$EVIDENCE}" "$ev_line")"
   if [ "$DRYRUN" = 1 ]; then echo "（演练）将写入放行记录：$line"; return 0; fi
   echo "$line" >> "$RELEASES"
   echo "✓ 已登记放行：$CLOSURE（执行人 $OPERATOR，$(now)）"
