@@ -18,11 +18,11 @@
 | `verify-pull-on-laptop.sh` | 在笔记本（缓存节点）上验证 unstable 缓存里的新桌面包：以 unstable 公钥为信任锚，把整个闭包拉进一次性商店并校验签名。它没有参与构建、不受 nix narinfo 负缓存影响（在构建机上验证要先清缓存，脚本已代劳，见 docs/20） |
 | `verify-pull-from-unstable-cache.sh` | 以 unstable 公钥为信任锚，把包的闭包从服务器拉进一次性商店并校验（发布后的端到端验证） |
 | `build-nix-package.sh` | 用 Nix 沙箱构建 `.#deepseek-harness-desktop`（正式的打包路径，见 `packages/deepseek-harness-desktop/`） |
-| `check-electron-whitelist.sh` | 只求值、不构建：证明「桌面包的 Electron 版本」与「内核原生插件认可的版本」在求值期被强制一致（#98，见下一节） |
+| `check-electron-whitelist.sh` | 只求值、不构建：证明「桌面包的 Electron 版本」与「内核原生插件认可的版本」在求值期被强制一致（见下一节） |
 
-`../kernel-build-chain.sh` 是另一条线（#83 内核）：先编内核包，成功后自动编系统闭包。
+`../kernel-build-chain.sh` 是另一条线（内核构建）：先编内核包，成功后自动编系统闭包。
 
-## Electron 版本与内核插件白名单的一致性检查（#98）
+## Electron 版本与内核插件白名单的一致性检查
 
 桌面版能不能起来，取决于包里的 Electron 运行时版本是否在 dsh 内核原生插件 `node-addon-require-builtin` 认可的范围里。
 在龙芯上这由两个补丁共同决定：`nixos/patches/dsh-node-addon-loongarch/0002-…runtime-fingerprint.patch`（运行时指纹表）
@@ -45,16 +45,16 @@ bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh --expect-path /nix/st
 样本 → 两处补丁不自洽，求值必须失败。任何一条不符预期脚本以非零退出；反向用例都在临时拷贝上改，不碰真实仓库。
 升 Electron 或 dsh 内核时的顺序：先给两处补丁加上新版本，再改桌面包的 `electronVersion`；忘了就会在这里或求值时被拦下。
 
-## 龙芯上桌面应用只用随包内核（#106）
+## 龙芯上桌面应用只用随包内核
 
 行为：宿主补丁 `nixos/patches/dsh-electron-loongarch/0004-loong64-desktop-uses-bundled-core-only.patch` 在
 `src/service/core/local.rs` 的 `local_core()` 开头对 loongarch64 直接返回「没有本地内核」（`cfg!` 编译期常量，其它架构不变）。
 效果：龙芯上桌面应用启动一律用随包内核（`$out/lib/DSH Tauri/resources/dsh/`），不去探测、不去使用本机 PATH 或用户目录里的
 `dsh`；设置里显式选过「本地内核」也只会被忽略、不会被改写。原因：本机 `npm i -g` 的 dsh 带的原生插件未必认这个 Electron
-运行时（#98 的断言只保证随包内核与它同步）。所以**桌面应用不依赖本机 dsh**——对本机那份执行 `npm update -g` 不再影响桌面版；
+运行时（求值期断言只保证随包内核与它同步）。所以**桌面应用不依赖本机 dsh**——对本机那份执行 `npm update -g` 不再影响桌面版；
 终端里的 `dsh` 命令（CLI shim）是另一条路，不在本补丁范围内。
 
-升级注意：换 Electron 或 dsh 内核时，随包内核仍然要满足 #98 的断言；本机 dsh 与桌面版从此无关，不必再手工替换它的插件文件。
+升级注意：换 Electron 或 dsh 内核时，随包内核仍然要满足求值期断言；本机 dsh 与桌面版从此无关，不必再手工替换它的插件文件。
 
 验证命令（在龙芯机上，纯求值）：`bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh`。
 三组对照的冒烟（无头、不预置设置、进主界面为准）用 `smoke-test-nix-package.sh`（OUT=新包路径），分别在三份 env 下跑：

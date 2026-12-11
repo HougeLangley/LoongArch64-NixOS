@@ -89,6 +89,7 @@ let
   # 都认同一个版本（nixos/patches/dsh-node-addon-loongarch/0002 运行时指纹表、0003 龙芯 getter 形状），少一处运行时
   # 就拒绝加载（2026-12-10 桌面版起不来就是 0002 缺）。版本集合由 dsh-core-loongarch64 经 passthru 透传、在求值期从
   # 补丁文本解析。这里必须命中；断言结果拼在 ELECTRON_RS_VERSION 后面——通过时是空串（不改 env 值、不改产物哈希），
+  # 补丁文件头的版本行会被这里解析，勿改格式；要动补丁先看脚本目录 README 里换 Electron 版本那一条。
   # 不通过时 throw，任何求值/构建都会先撞上它，坏不到用户的双击上。
   electronWhitelistCheck =
     let
