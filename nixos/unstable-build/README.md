@@ -128,8 +128,28 @@ location /cache-unstable/ {
 GitHub API 用匿名调用（60 次/小时）每天 1 次足够，**不需要 token**。想临时钉住某 rev：直接改该文件
 （rev-check 次日会再按 head 更新，属设计行为）。测试：`./test-rev.sh`（7 情形/10 断言）。
 
-## 失败告警与处理（#81，重要）
+## 时间预算与分段接续（#97/#99）
 
+夜间窗口装不下全量重建时（如 rev 大 bump 之夜），run.py 支持「预算内体面收尾、后续段接着编」：
+
+```sh
+# 段 1：预算 270 分钟——超预算就不再开新包（当前在编包跑完），体面停，退出码 0
+python3 run.py --rev <rev> --budget-minutes 270 --segment 1
+# 段 2（接续）：已完成的包自动跳过（done_ok 含 expr_hash 判定），只编剩余的
+python3 run.py --rev <rev> --budget-minutes 240 --segment 2
+# 完结判定（只读，不构建不写台账；退出码 0=完结，1=未完结并列出剩余包名）
+python3 run.py --rev <rev> --queue-complete
+```
+
+- 段记录写在 `$UNSTABLE_BASE/segments.jsonl`（默认 /srv/unstable-build/segments.jsonl）：
+  每段一条 `{segment, rev, ts_start, ts_end, attempted, remaining}`；最后一段仍未完结会标 `alerted` 并走告警。
+- `--final-segment`：当天最后一段——结束时队列仍未完结则写台账并调用告警（`--stage incomplete`，剩余包清单）。
+- 状态页：分段模式下 progress.md 多一行「第几段、剩余几个、下一段几点」（下一段文字由服务用
+  `UNSTABLE_NEXT_SEGMENT` 环境变量传入）；不带这些参数时输出与旧版逐字一致。
+- 「完结」的定义：每个队列项要么已完成（done_ok，含 #93 的表达式哈希判定），要么失败已达尝试上限或属永久失败。
+- 测试：`python3 test-retention.py`（含预算体面停止/跨段不重复/完结判定/最后一段告警等用例）。
+
+## 失败告警与处理（#81，重要）
 - 构建失败：`run.py` 每包 `status=fail` 后调用 `notify-failure.sh` → `/srv/unstable-build/failures.jsonl|md` + journal `ALERT`
   +（若配置）webhook；发布/保留/服务失败由服务脚本 `trap ERR` 走同一入口。
 - 状态页：`https://loongarch64nix.homebrewloongarch64.site/status/unstable-failures.md`（`publish.sh` 同步）。

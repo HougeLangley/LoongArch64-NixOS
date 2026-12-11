@@ -18,6 +18,7 @@ import time
 BASE = os.environ.get("UNSTABLE_BASE", "/srv/unstable-build")
 QUEUE = os.path.join(BASE, "queue.jsonl")
 STATE = os.path.join(BASE, "state.jsonl")
+SEGMENTS = os.path.join(BASE, "segments.jsonl")
 LOGDIR = os.path.join(BASE, "logs")
 PROGRESS = os.path.join(BASE, "progress.md")
 STATUS = os.path.join(BASE, "status.json")
@@ -38,6 +39,8 @@ KEYS = " ".join([
 CACHE = os.environ.get("UNSTABLE_CACHE", "/srv/loongarch64nix-cache-unstable")
 KEY = os.environ.get("UNSTABLE_KEY", "/etc/nix/loongarch64nix-unstable.secret")
 NO_SIGN = os.environ.get("UNSTABLE_NO_SIGN", "0") == "1"
+# 输出路径前缀（夹具测试可覆盖；真实运行勿改）
+STORE_PREFIX = os.environ.get("UNSTABLE_STORE_PREFIX", "/nix/store")
 
 # 发布纪律（#77）：这些错误重试也不会好，记为 permanent，默认不再重试
 PERMANENT_PATTERNS = [
@@ -117,6 +120,38 @@ def expr_hash_of(item):
     return hashlib.sha256(expr.encode()).hexdigest()[:16]
 
 
+def queue_remaining(queue, rev, state, max_attempts=2):
+    """队列里「还没编完」的包名列表（#97）：未完成且未尽力（未达尝试上限、非永久失败）。
+    只读，不写任何东西。"""
+    rem = []
+    for item in queue:
+        pkg = item["pkg"]
+        if done_ok(pkg, rev, state, expr_hash_of(item)):
+            continue
+        n = attempts(pkg, rev, state)
+        has_perm = any(r.get("pkg") == pkg and r.get("rev") == rev and r.get("permanent")
+                       for r in state)
+        if has_perm or n >= max_attempts:
+            continue
+        rem.append(pkg)
+    return rem
+
+
+def write_segment(segment, rev, seg_t0, attempted, ok_count, fail_count, remaining, final_alerted=False):
+    """段记录（#97）：段号、起止时间、本段尝试数、本段完成数、本段失败数、剩余数。"""
+    rec = {
+        "segment": segment, "rev": rev,
+        "ts_start": datetime.datetime.fromtimestamp(seg_t0, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ts_end": now(),
+        "attempted": attempted, "ok": ok_count, "failed": fail_count, "remaining": remaining,
+    }
+    if final_alerted:
+        rec["alerted"] = True
+    with open(SEGMENTS, "a") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return rec
+
+
 def attempts(pkg, rev, state):
     # 只统计真实失败（dry 记录不算尝试次数）
     return sum(1 for r in state
@@ -161,7 +196,7 @@ def build_cmd(pkg, rev, allow_unfree, dry, custom_expr=None):
     return cmd
 
 
-def refresh_reports(rev, state, queue):
+def refresh_reports(rev, state, queue, segment=None):
     total = len(queue)
     per = {}
     for item in queue:
@@ -182,6 +217,15 @@ def refresh_reports(rev, state, queue):
         "| 包 | 状态 | 耗时(s) | 输出 | 备注 |",
         "|---|---|---|---|---|",
     ]
+    # #97：分段模式下在状态页标明「第几段、还剩几个、下一段几点」（体面收尾不是出事）
+    if segment is not None:
+        rem = queue_remaining(queue, rev, state)
+        next_note = os.environ.get("UNSTABLE_NEXT_SEGMENT", "")
+        seg_line = f"- 段：第 {segment} 段；剩余 {len(rem)} 个包"
+        if next_note:
+            seg_line += f"；下一段 {next_note}"
+        seg_line += "（分段是正常机制，不是失败）"
+        lines.insert(4, seg_line)
     for item in queue:
         pkg = item["pkg"]
         recs = [r for r in state if r.get("pkg") == pkg and r.get("rev") == rev]
@@ -220,8 +264,27 @@ def main():
     ap.add_argument("--retry-permanent", action="store_true", help="永久失败项也重试")
     ap.add_argument("--only", default="", help="只处理逗号分隔的包名（按队列内名字）")
     ap.add_argument("--force", action="store_true", help="即使已有 ok 记录也重新构建（配合 --only 做定向更新）")
+    # #97 自动接续：时间预算 + 段号 + 完结判定。不带这些参数时行为与旧版完全一致。
+    ap.add_argument("--budget-minutes", type=float, default=0,
+                    help="时间预算（分钟）；每开始一个新包之前检查已用时间，超预算就不再开始新包，"
+                         "当前在编包跑完后体面停止（退出码 0）。0=不限（默认）")
+    ap.add_argument("--segment", type=int, default=None, help="段号（写入段记录 segments.jsonl）")
+    ap.add_argument("--final-segment", action="store_true",
+                    help="当天最后一段：结束时队列仍未完结则写台账并告警（剩余包清单）")
+    ap.add_argument("--queue-complete", action="store_true",
+                    help="只读判定：队列完结退出码 0，否则 1 并列出剩余包名（不构建、不写台账）")
     args = ap.parse_args()
     rev = args.rev
+
+    # #97 缺陷 B 修复：--queue-complete 必须真只读——只读队列与台账，不建目录、
+    # 不碰锁文件；任何环境下退出码都只有 0（完结）/1（未完结），绝不混用。
+    if args.queue_complete:
+        rem = queue_remaining(load_queue(), rev, load_state(), args.max_attempts)
+        if rem:
+            print(f"队列未完结（rev={rev[:8]}），剩余 {len(rem)}：{', '.join(rem)}")
+            return 1
+        print(f"队列已完结（rev={rev[:8]}）")
+        return 0
 
     os.makedirs(LOGDIR, exist_ok=True)
     os.makedirs(BASE, exist_ok=True)
@@ -241,6 +304,14 @@ def main():
             print(f"未知包名：{', '.join(sorted(unknown))}")
             return 2
     processed = 0
+    # #97 缺陷 A 修复：段计时用独立变量 seg_t0（只在段开始赋值一次）；
+    # 单包计时仍用 t0（每个包开始时重置）——两者不混。
+    seg_t0 = time.time()
+    ok_seg = 0
+    fail_seg = 0
+    segment_active = args.segment is not None or args.budget_minutes > 0 or args.final_segment
+    seg_no = args.segment or 1
+    stopped_by_budget = False
     for item in queue:
         pkg = item["pkg"]
         if only and pkg not in only:
@@ -265,6 +336,16 @@ def main():
         if n >= args.max_attempts:
             print(f"[skip] {pkg} 达到尝试上限 {args.max_attempts}")
             continue
+        # #97：时间预算检查在「开始一个新包之前」——超预算就不再开新包，体面收尾（exit 0）
+        if args.budget_minutes > 0 and processed > 0 \
+                and (time.time() - seg_t0) / 60 > args.budget_minutes:
+            stopped_by_budget = True
+            # 预算小于 1 分钟时多给两位小数，避免「0.0 > 0.03」的读感（白砚 #99 复核非阻塞建议）
+            used_min = (time.time() - seg_t0) / 60
+            used_s = f"{used_min:.3f}" if args.budget_minutes < 1 else f"{used_min:.1f}"
+            print(f"[预算] 本段已用 {used_s} 分钟 > 预算 {args.budget_minutes} 分钟，"
+                  f"段 {seg_no} 体面收尾（未完成的包交给后续段）")
+            break
         permanent = False
         cmd = build_cmd(pkg, rev, args.allow_unfree, args.dry_run, item.get("expr"))
         logf = os.path.join(LOGDIR, f"{pkg}-{rev[:8]}.log")
@@ -273,7 +354,7 @@ def main():
         with open(logf, "w") as lf:
             proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=lf, text=True)
         dur = round(time.time() - t0, 1)
-        out = [p for p in proc.stdout.splitlines() if p.startswith("/nix/store/")]
+        out = [p for p in proc.stdout.splitlines() if p.startswith(STORE_PREFIX + "/")]
         with open(logf) as lf:
             logtext = lf.read()
         if args.dry_run:
@@ -328,9 +409,34 @@ def main():
         print(f"[{status}] {pkg} exit={proc.returncode} {dur}s {err}"
               + (f" signed={signed}({sign_s}s){' ' + sign_err if sign_err else ''}" if status == "ok" else ""))
         processed += 1
-        refresh_reports(rev, state, queue)
+        if status == "ok":
+            ok_seg += 1
+        elif status == "fail":
+            fail_seg += 1
+        refresh_reports(rev, state, queue, segment=seg_no if segment_active else None)
 
-    refresh_reports(rev, state, queue)
+    refresh_reports(rev, state, queue, segment=seg_no if segment_active else None)
+    # #97：段记录 + 最后一段未完结告警
+    if segment_active:
+        rem = queue_remaining(queue, rev, state, args.max_attempts)
+        alerted = False
+        if args.final_segment and rem:
+            # 当天最后一段仍未完结：写台账 + 告警（不发残缺批次的发布由服务侧 --queue-complete 闸门保证）
+            alerted = True
+            notify = os.environ.get("UNSTABLE_NOTIFY", "")
+            msg = f"当天最后一段（段 {seg_no}）结束，队列仍未完结，剩余 {len(rem)}：{', '.join(rem)}"
+            print(f"[未完结] {msg}")
+            if notify and os.path.exists(notify):
+                try:
+                    env = dict(os.environ)
+                    env["UNSTABLE_BASE"] = BASE
+                    subprocess.run([notify, "--stage", "incomplete", "--pkg", "",
+                                    "--error", msg[:220], "--exit", "0", "--rev", rev, "--log", ""],
+                                   env=env, capture_output=True, text=True, timeout=30)
+                except Exception as e:
+                    print(f"[warn] 告警调用失败：{e}")
+        rec_seg = write_segment(seg_no, rev, seg_t0, processed, ok_seg, fail_seg, len(rem), alerted)
+        print(f"[段记录] segments.jsonl +1（段 {seg_no}，本段尝试 {processed}、成 {ok_seg}、败 {fail_seg}，剩余 {rec_seg['remaining']}）")
     print(f"完成：处理 {processed} 个；报告 {PROGRESS} / {STATUS}")
     return 0
 

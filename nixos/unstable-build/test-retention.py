@@ -128,6 +128,143 @@ chk("老记录（无哈希）+ 默认项 → 已完成（兼容，不冤枉重�
 chk("老记录（无哈希）输出已被清 → 未完成", runmod.done_ok("hello", rev,
     [{"pkg": "hello", "rev": rev, "status": "ok", "out": ["/nonexistent-xyz"]}], None) is False)
 
+# ==================== #97：run.py 时间预算 / 段记录 / 完结判定 ====================
+# stub nix：秒级假构建——按 expr 内容哈希产出确定性的「已存在」输出路径（touch 创建）
+T2 = tempfile.mkdtemp(prefix="run97-")
+STUBBIN = os.path.join(T2, "bin")
+os.makedirs(STUBBIN)
+STUB_STORE = os.path.join(T2, "store")
+os.makedirs(STUB_STORE)
+with open(os.path.join(STUBBIN, "nix"), "w") as f:
+    f.write("""#!/usr/bin/env bash
+# 假构建：从参数里的 --expr 取文本，哈希成确定性输出路径并 touch；STUB_SLEEP 控制单包耗时
+[ "${STUB_SLEEP:-0}" != "0" ] && sleep "$STUB_SLEEP"
+expr=""
+prev=""
+for a in "$@"; do [ "$prev" = "--expr" ] && expr="$a"; prev="$a"; done
+h=$(printf '%s' "$expr" | sha256sum | cut -c1-32)
+out="$STUB_STORE_DIR/$h-out"
+mkdir -p "$out"
+echo "$out"
+exit 0
+""")
+os.chmod(os.path.join(STUBBIN, "nix"), 0o755)
+# 告警 stub：把调用记下来
+NOTIFY_LOG = os.path.join(T2, "notify.log")
+with open(os.path.join(STUBBIN, "notify.sh"), "w") as f:
+    f.write("#!/usr/bin/env bash\necho \"$*\" >> \"%s\"\n" % NOTIFY_LOG)
+os.chmod(os.path.join(STUBBIN, "notify.sh"), 0o755)
+
+R97 = os.path.join(HERE, "run.py")
+
+
+def run97(base, extra_args, queue, env_extra=None):
+    """在独立 base 上跑 run.py；返回 (rc, stdout)。"""
+    os.makedirs(base, exist_ok=True)
+    with open(os.path.join(base, "queue.jsonl"), "w") as f:
+        for q in queue:
+            f.write(json.dumps(q) + "\n")
+    env = dict(os.environ)
+    env["PATH"] = STUBBIN + ":" + env["PATH"]
+    env["UNSTABLE_BASE"] = base
+    env["UNSTABLE_NO_SIGN"] = "1"
+    env["STUB_STORE_DIR"] = STUB_STORE
+    env["UNSTABLE_STORE_PREFIX"] = STUB_STORE
+    env["UNSTABLE_NOTIFY"] = os.path.join(STUBBIN, "notify.sh")
+    if env_extra:
+        env.update(env_extra)
+    p = subprocess.run([sys.executable, R97, "--rev", "r1"] + extra_args,
+                       capture_output=True, text=True, env=env)
+    return p.returncode, p.stdout + p.stderr
+
+
+Q3 = [{"pkg": "aa"}, {"pkg": "bb"}, {"pkg": "cc"}]
+
+# ① 预算超了体面停止 + 段记录（真实形态：每个包都短于预算，总时长超预算——白砚复核指出的形态）
+b1 = os.path.join(T2, "b1")
+import time as _time
+_seg_start = _time.time()
+rc, out = run97(b1, ["--budget-minutes", "0.03", "--segment", "1"], Q3 + [{"pkg": "dd"}, {"pkg": "ee"}],
+                env_extra={"STUB_SLEEP": "1.1"})
+segs = [json.loads(l) for l in open(os.path.join(b1, "segments.jsonl"))]
+state1 = [json.loads(l) for l in open(os.path.join(b1, "state.jsonl"))]
+chk("预算超→体面停止 rc=0 且有提示", rc == 0 and "体面收尾" in out, out)
+chk("真实形态：多个短包总时长超预算才停（5 包×1.1s、预算 1.8s → 编 2 个后收）",
+    len([r for r in state1 if r["status"] == "ok"]) == 2, [r["pkg"] for r in state1])
+chk("段记录字段齐全（段号/起止/尝试/完成数/剩余数）",
+    len(segs) == 1 and segs[0]["segment"] == 1 and segs[0]["attempted"] == 2
+    and segs[0]["ok"] == 2 and segs[0]["remaining"] == 3
+    and segs[0]["ts_start"] and segs[0]["ts_end"], segs)
+ts_start = datetime.datetime.strptime(segs[0]["ts_start"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+chk("段记录 ts_start 是段开始（不是最后一个包的开始）",
+    _seg_start - 1 <= ts_start <= _seg_start + 2, f"seg_start={_seg_start} ts_start={ts_start}")
+chk("体面收尾不把没编的包记成完成", len([r for r in state1 if r["pkg"] in ("cc", "dd", "ee")]) == 0, state1)
+
+# ①b 跨段接续不重复编同一个包（段 2 用充足预算跑完）
+rc, out = run97(b1, ["--budget-minutes", "90", "--segment", "2"], Q3 + [{"pkg": "dd"}, {"pkg": "ee"}],
+                env_extra={"STUB_SLEEP": "0"})
+state1 = [json.loads(l) for l in open(os.path.join(b1, "state.jsonl"))]
+aa_ok = [r for r in state1 if r["pkg"] == "aa" and r["status"] == "ok"]
+chk("段 2 跳过段 1 已完成的包（aa 只有一条 ok 记录）", len(aa_ok) == 1, state1)
+chk("段 2 跑完剩余全部（bb/cc/dd/ee 各一条 ok）",
+    all(len([r for r in state1 if r["pkg"] == p and r["status"] == "ok"]) == 1 for p in ("bb", "cc", "dd", "ee")))
+segs = [json.loads(l) for l in open(os.path.join(b1, "segments.jsonl"))]
+chk("两段各有段记录（段 2 剩余 0）", len(segs) == 2 and segs[1]["segment"] == 2 and segs[1]["remaining"] == 0)
+
+# ③ 完结判定两种情形 + 锁被占用时仍给真实判定（白砚指出的缺陷 B：不得在占锁时返回 0）
+rc, out = run97(b1, ["--queue-complete"], Q3)
+chk("全部完成后 --queue-complete rc=0", rc == 0 and "已完结" in out, out)
+b2 = os.path.join(T2, "b2")
+run97(b2, ["--segment", "1"], Q3[:1] + Q3[1:])  # 先跑完（充足预算）
+# 手工把 cc 的 ok 记录删掉模拟未完结
+st = [json.loads(l) for l in open(os.path.join(b2, "state.jsonl"))]
+st = [r for r in st if r["pkg"] != "cc"]
+with open(os.path.join(b2, "state.jsonl"), "w") as f:
+    for r in st:
+        f.write(json.dumps(r) + "\n")
+rc, out = run97(b2, ["--queue-complete"], Q3)
+chk("有未完成的包 → rc=1 且列出剩余", rc == 1 and "cc" in out, out)
+# 锁被占：在测试进程里持有 flock，完结判定仍给出真实答案（不受影响、绝不是 rc=0 冒充完结）
+import fcntl as _fcntl
+lockf = open(os.path.join(b2, "lock"), "w")
+_fcntl.flock(lockf, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+rc, out = run97(b2, ["--queue-complete"], Q3)
+_fcntl.flock(lockf, _fcntl.LOCK_UN)
+lockf.close()
+chk("锁被占时完结判定仍给真实答案（rc=1 未完结，绝不用 0 冒充）", rc == 1 and "cc" in out, out)
+
+# ④ 永久失败不阻塞完结
+b3 = os.path.join(T2, "b3")
+run97(b3, ["--segment", "1"], Q3)
+st = [json.loads(l) for l in open(os.path.join(b3, "state.jsonl"))]
+st.append({"ts": "x", "pkg": "uv", "rev": "r1", "status": "fail", "out": [], "permanent": True})
+with open(os.path.join(b3, "state.jsonl"), "w") as f:
+    for r in st:
+        f.write(json.dumps(r) + "\n")
+q4 = Q3 + [{"pkg": "uv"}]
+rc, out = run97(b3, ["--queue-complete"], q4)
+chk("永久失败的包不阻塞完结", rc == 0, out)
+
+# ⑤ 最后一段未完结→告警 + 段记录标 alerted
+b4 = os.path.join(T2, "b4")
+if os.path.exists(NOTIFY_LOG):
+    os.unlink(NOTIFY_LOG)
+rc, out = run97(b4, ["--budget-minutes", "0.0001", "--segment", "3", "--final-segment"], Q3,
+                env_extra={})
+chk("最后一段未完结：rc=0（体面）且有 [未完结] 提示", rc == 0 and "未完结" in out, out)
+chk("最后一段未完结触发告警（stage incomplete + 剩余清单）",
+    os.path.exists(NOTIFY_LOG) and "incomplete" in open(NOTIFY_LOG).read()
+    and "bb" in open(NOTIFY_LOG).read())
+segs4 = [json.loads(l) for l in open(os.path.join(b4, "segments.jsonl"))]
+chk("未完结段的记录标了 alerted", segs4 and segs4[0].get("alerted") is True, segs4)
+
+# ⑥ 不带新参数时行为与旧版一致：无段记录文件、输出无段信息
+b5 = os.path.join(T2, "b5")
+rc, out = run97(b5, [], Q3)
+chk("不带新参数：行为一致（rc=0，无 segments.jsonl，输出无「段」行）",
+    rc == 0 and not os.path.exists(os.path.join(b5, "segments.jsonl")) and "段：" not in out, out)
+chk("不带新参数：三包全完成", runmod.queue_remaining(Q3, "r1", [json.loads(l) for l in open(os.path.join(b5, "state.jsonl"))]) == [])
+
 print()
 print(f"===== 夹具结果：{PASS} 过 / {FAIL} 失败 =====")
 sys.exit(0 if FAIL == 0 else 1)
