@@ -238,3 +238,62 @@ make: *** [Kbuild:29: feat_test.syms] Error 1
 
 - 龙芯上「可打补丁的函数入口」支持，以便在 LTO 内核上重新打开 ftrace（恢复 fentry/fexit/LSM eBPF）。
 - 两个树外补丁（`sys_ni.o`、`la_ow_syscall` 的探测对象）尚未反馈上游。
+
+## 19.8 内核升级操作清单（kernel.org 出了新版时照着做）
+
+这一页把上面各节的做法收成一份可以逐项打勾的清单，给第一次接手的人。前提：夜间巡检提示「kernel.org 有比配方新的稳定版」（`nixos/scripts/kernel/check-kernel-update.sh`，见 19.9）。
+
+**先想清楚要不要升。** 同系列的补丁版（7.3.8 → 7.3.9）风险小；换系列（7.3 → 7.4）要重新过一遍补丁适配和启动验证，工作量接近 12-10 那一轮。Human 已定案保留实时内核（clang-23 + full-LTO + PREEMPT_RT），升级不改变这个形态。
+
+1. **改两处**（都在 `nixos/packages/linux-kernel-org/default.nix`）：
+   - `version = "7.3.8";`（2026-12-11 时在第 36 行）改成新版本号；
+   - `sha256 = "sha256-…";`（第 97 行附近，源码包 `linux-${version}.tar.xz` 的哈希）改成新版源码包的哈希。取哈希：`nix-prefetch-url --type sha256 https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-<新版本>.tar.xz`（要代理时先设 `https_proxy`）；也可以先填一串假哈希，让构建在下载那一步报出正确的值再填回去。
+2. **先花三分钟看配置**：`nix build --no-link --print-out-paths .#linux-kernel-org.configfile` 给出最终的 `.config`，用 19.6 的那段循环核对 clang / LTO / 实时各项。配置阶段就过不了，说明新版本的 Kconfig 改了选项名，不用往下走。
+3. **确认两个补丁还适用**（新版本可能让它们冲突，冲突会在打补丁阶段直接失败，不会带病编完）：
+   - `nixos/patches/kernel/0001-loongarch-lto-build-sys_ni.o-without-LTO.patch`；
+   - `nixos/packages/la-ow-syscall/0001-build-feat_test-probe-without-LTO.patch`。
+4. **编内核**：上一轮在台式机上编（8 核、64 GiB，`nice 10`，2 小时 39 分；full-LTO 合并全部位码那一步单线程、常驻内存约 19.5 GB）。在台式机上编就先确认没人在用它、三小时内不会有人重启，然后用 `nixos/scripts/kernel/build-chain.sh`（先编内核包，成功后自动编系统闭包；日志 `/root/k83-kernel.log`、`/root/k83-sys.log`）。今后更合适的做法是在笔记本上编、发布到 stable 缓存、台式机只拉取（见 #84 Thread seq 10 的会议意见）。
+5. **逐项核验产物**：`nixos/scripts/kernel/verify-build-output.sh` 会在构建一结束就读产物 `.config` 的关键项、体积、模块数，写 `/root/k83-verify.log`；也可以手工按 19.6 核对。判定标准见 19.6。
+6. **构建系统闭包并看变化面**：`nix build '.#nixosConfigurations.loongarch64.config.system.build.toplevel'`，然后 `nix store diff-closures /run/current-system <新闭包>`——变化应该只有内核、`la_ow_syscall` 模块及其派生项（initrd 等）；有别的包被换掉就先停下来查原因。
+7. **留回滚入口**（在切换之前做）：确认开机菜单里还有当前运行的这一代（`bootctl list | grep NixOS`）；给它加回收保护，免得被垃圾回收或被人清代次清掉——做法同 `nixos/scripts/kernel/protect-rollback-entry.sh`（给当前系统闭包和当前内核各加一个 GC 根；脚本里写的是 12-10 那一代的路径，照着换成当前的）。
+8. **试启动**：至少在虚拟机里用新闭包的 `vmlinuz.efi` 与 `initrd` 启动一次（19.7.4 的 qemu 命令，看到 initrd 解包、运行到等根设备为止）；换内核必须真机重启才生效，所以**真机的第一次启动就是试启动**——挑 Human 同意的时间，用 `bootctl set-oneshot nixos-<哈希>.conf` 只启动一次（注意用条目文件名，不是代次号；一次性启动被用掉后默认项自动回到原来那一代）。
+9. **登记放行、再切换**（走 `docs/22-deploy-gate.md` 的门槛）：
+   ```bash
+   G=/root/deploy/deploy-gate.sh
+   $G release --closure /nix/store/<新系统闭包> --operator <名字> --note "虚拟机启动到等根设备；真机一次性启动通过" --evidence "/root/k83-evidence/…"
+   $G switch --operator <名字> --dry-run     # 核对通过后
+   $G switch --operator <名字>               # 换内核用 boot：$G switch --operator <名字> --closure <新系统闭包> -- nixos-rebuild boot --flake /root/nixos-git/nixos#loongarch64
+   ```
+   换内核时原有命令用 `nixos-rebuild boot`（只把新代次写成下次启动的默认项，不动当前会话），然后重启。
+10. **重启后确认**（一样都不能少）：
+    - `uname -r` 是新版本；`/proc/version` 里仍是 `clang version 23.1.5, LLD 23.1.5`；`/proc/config.gz` 里 `LTO_CLANG_FULL=y`、`PREEMPT_RT=y`；
+    - `systemctl is-system-running` 是 running，失败服务 0；
+    - **模块加载**：`bash nixos/scripts/kernel/watch-desktop-state.sh --once` 这一行应以 `la_ow=已加载` 结尾、退出码 0；再 `lsmod | grep la_ow_syscall`、`systemctl status la-ow-syscall.service` 看一眼。12-10 第一次重启就是在这里翻的车（见 19.3 第 8 个坑）：模块靠服务从 `/proc/kallsyms` 取地址再插入，内核一换，那个函数的地址甚至是否存在都可能变；
+    - 国产应用能起：`nixos/scripts/kernel/apps-headless-launch-test.sh`（无头启动微信、QQ 各 25 秒，停在登录二维码界面就算通过）；
+    - 桌面、显卡、网络正常（`journalctl -b -k -p warning` 里没有新出现的硬件报错；已知的那几条见 19.7.5）。
+11. **收尾**：把这一轮的版本、耗时、体积、核验结果补进本文档 19.7；旧内核的回滚代按 19.8.1 的约定处理；新闭包发布到 stable 缓存（19.7.5 的发布步骤）。
+
+### 19.8.1 回滚代的清理约定（只写进文档；2026-12-11 尚未清理任何东西）
+
+- **约定**：新内核连续稳定运行满 7 天——这 7 天里 `watch-desktop-state.sh` 的日志没有出现「告警」行、`systemctl is-system-running` 一直是 running、`la_ow_syscall` 一直已加载、没有从开机菜单选回旧内核——之后由负责人删掉回滚代的回收保护，并做一次垃圾回收。
+- **怎么做**：
+  1. 确认：`journalctl --list-boots` 里这 7 天每次启动的内核都是新版本；`bootctl list` 里回滚代还在（说明没人靠它救过场）。
+  2. 删回收保护：`rm /nix/var/nix/gcroots/k83-rollback-<版本>` 和 `/nix/var/nix/gcroots/k83-rollback-tree-<版本>`（现在的是 `k83-rollback-7.3.7` 与 `k83-rollback-tree-7.3.7`，分别指向 12-10 22:58 那一刻的第 41 代系统闭包 `2xmqvwif…` 和 7.3.7 内核 `srl69xwi…`）。
+  3. 回收：走部署门槛的回收子命令，避免和别人的切换撞车——`/root/deploy/deploy-gate.sh gc --operator <名字> -- nix-collect-garbage`。它会回收所有没被引用的路径；旧的开机入口随代次一起被清掉是预期的。之后 `df -h /nix` 看一眼余量。
+  4. 把「已于某日清理」记在这里。
+- **现状数字（2026-12-11 实测，只读）**：台式机 `/nix` 所在盘 232G，已用 186G（85%），剩 35G。回滚代（第 41 代，7.3.7）与当前系统（第 45 代）不共用的路径共 33 个、自身合计约 1.6 GiB；但其中约 1.4 GiB 是当时那版旧的 DSH 桌面包（第 39–41 代都用它，所以只删回滚代的回收保护未必能释放这部分，要等这几代都清掉），**内核本身相关的只有约 200 MiB**（7.3.7 的模块 139 MiB、内核 33 MiB、initrd 25 MiB）。也就是说清掉回滚代对磁盘余量的直接帮助不大，它的意义在于让开机菜单和系统代次回到正常的新陈代谢。
+
+## 19.9 内核线的两项自动检查（#96，2026-12-11）
+
+之前这条线有两处没人自动看。现在：
+
+| 检查 | 怎么做 | 谁来做 | 在哪看结果 |
+|---|---|---|---|
+| kernel.org 有没有比配方新的稳定版 | `nixos/scripts/kernel/check-kernel-update.sh`：取 kernel.org 最新稳定版，与配方里的版本比对。只检查、不下载、不改配方、不升级 | 夜间巡检（笔记本，每天 02:30） | 状态目录的 `kernel-update.json`（随状态页同步到分发服务器）；有新版、取不到时另有一条错误级别的系统日志 |
+| 台式机上 `la_ow_syscall` 模块有没有加载 | `nixos/scripts/kernel/watch-desktop-state.sh --once`（原有五项之后多了一项 `la_ow=`；未加载时行首「!! 告警」） | 夜间巡检经 ssh 把看守脚本喂给台式机只读地跑一次，不往台式机装任何东西；台式机上的循环看守也每 5 分钟看一次 | 状态目录的 `desktop-state.json`；未加载、系统状态异常、连不上台式机时有错误级别的系统日志 |
+
+- 巡检脚本 `nixos/cache-node/check-updates.sh` 只在运行时加载 `nixos/scripts/kernel/kernel-line-checks.sh`，检查逻辑在那份文件里（源码副本更新后即生效，不用重新切换）；**巡检脚本自己的改动要经提交、推送、笔记本切换才在生产上生效**。
+- 「取不到」永远明说：查不到 kernel.org、连不上台式机、源码副本里还没有这两个脚本，都是一条告警，不会被说成「没有新版」或「正常」。
+- 同一次顺手修掉了巡检里两个老问题（都在 `check-updates.sh`）：nvchecker 2.x 的记录文件带一层 `{"version": 2, "data": {…}}` 外壳，以前没解，导致「有变化的包」从来没算对过；一条都没查到、或个别条目没查到（例如 2026-12-11 02:30 那次 `kernel-stable` 因域名解析超时没有结果）以前被当成「没有变化」，现在都发告警并点名。巡检自身的退出码不变（仍是 0），不会让后面的发布停下来。
+- 告警怎么看到：`journalctl -t loongarch64nix-check-updates -p err`（笔记本），或看状态页上的两个 JSON 文件。目前告警链路到不了人（见 #91 的结论：webhook 端点待 Human 决定），所以这些告警暂时只落在系统日志和状态页上。
+- 自测：`nixos/scripts/kernel/test-check-kernel-update.sh`、`test-watch-desktop-state.sh`、`test-kernel-line-patrol.sh`，都用临时目录和替身，不碰系统、不联网（第一支末尾有一项可选的真实查询，默认不跑）。
