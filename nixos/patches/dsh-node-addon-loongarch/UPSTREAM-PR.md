@@ -24,17 +24,19 @@
 - 目标机（龙芯 3A6000，NixOS，nixpkgs nodejs 24.22.3 / GCC 16.2 / glibc）：`install.sh` 干净缓存一次跑通，require-builtin 与
   internal-loader 两变体 rc=0，`dsh web` 原生启动（docs/07 §14、docs/08 §14）。
 
-## 提交步骤（待 #56 认领后执行）
+## 提交步骤（由主理人执行）
 
 ```sh
-# 1) fork（用 token 临时 URL，token 不落盘）
-H=https://x-access-token:${GH_TOKEN}@github.com
-curl -s -H "Authorization: token $GH_TOKEN" -X POST https://api.github.com/repos/deepseek-ai/dsh-node-addon-require-builtin/forks
-# 2) 推分支（在 /tmp/pr56 的提交 2357e22 基础上）
-git remote add fork $H/<fork-owner>/dsh-node-addon-require-builtin.git
-git push -q fork loongarch64-runtime-probe
+# 1) fork 上游仓库（用主理人自己的凭据方式，token 不落盘）
+# 2) 推分支：在补丁基线 a58d359 之上应用同目录 0001 补丁后，以分支 loongarch64-runtime-probe 推送到 fork
 # 3) 开 PR（标题/正文见下），链接回填 docs/09 §10
 ```
+
+## 复核记录（2026-12-12）
+
+- 上游 main 仍为 a58d359「release: 0.1.9」，与补丁基线一致，无新提交。
+- `git apply --check` 干净通过；实际应用 13 文件（10 改 3 新增），与本说明一致。
+- AGENTS.md 要求逐条复核仍相符（fail closed、无私有头文件、API 层无改动、未扩矩阵、pre-1.0 公共形状、四项 pnpm 检查已在 linux-arm64 宿主通过）。
 
 ## PR 标题
 
