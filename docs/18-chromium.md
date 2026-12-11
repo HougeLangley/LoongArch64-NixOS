@@ -155,3 +155,26 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   再做 `chrome://sync-internals` 级验证（需 Human 真机登录一次），最后 `publish-artifact.sh` 发布（#84）。
 - 免构建退路（如 Human 选择）：Chromium 运行时读 `GOOGLE_API_KEY` / `GOOGLE_DEFAULT_CLIENT_ID` /
   `GOOGLE_DEFAULT_CLIENT_SECRET` 环境变量——给桌面启动器注入即可，当天可用；但交付物以构建变体为准。
+
+### 18.8.1 构建与发布结果（2026-12-11 完成）
+
+凭证到位后实际执行（全部实测）：
+
+| 步骤 | 结果 |
+|---|---|
+| 凭证落盘 | Human 的 client_secret 文件转为构建格式 `/etc/nix/chromium-google-api.json`（0600，仅构建机，不入库；无 api_key 字段→沿用 nixpkgs 自带的 google_api_key） |
+| args.gn | 备份 `args.gn.bak-google` 后追加 `google_default_client_id`/`google_default_client_secret` 两键 |
+| gn gen | ✅ GN_RC=0（36600 targets / 5105 files / 9.85s），`gn args --list` 实读 client_id 从 `args.gn:43` 生效 |
+| 增量规模 | ninja 干跑仅 **135 边**（google_apis/signin 相关）——增量判断成立 |
+| 实编 | ✅ NINJA_RC=0，15 分 16 秒（01:23:00→01:38:16 UTC；thin-LTO 增量链接远快于首版全量 39 分钟） |
+| 冒烟 | `Chromium 158.0.8127.107` 可运行；client_id/secret 在二进制中（strings 计数确认，不回显） |
+| 注册 | 按 ch82-register 流程（ch85-register.sh）：out `/nix/store/qf3px2hywhi0gdfldvljwpdz1ssby134-chromium-unwrapped-158.0.8127.107` + sandbox `…/rzvfq9fz…-sandbox`，均为 nix 有效路径，deriver 指向 chromiumGoogle 的 drv `v040baw9…` |
+| 发布 | `publish-artifact.sh --cache both`（#84 通用管线）双缓存签名 + rsync + 公网 narinfo 验证全过 |
+| 台式机验证 | 普通用户 `--system-config` 零覆盖：双缓存 narinfo 200 + path-info + daemon store 拉取 + verify 全过（77s），`chromium --version` 实跑正常 |
+| 真机登录确认 | 待 Human 在台式机 chromium 登录一次 Google 账户（chrome://sync-internals 可看同步状态） |
+
+沙箱外续跑环境三坑（下轮续跑直接照抄）：① 原构建所用 gn 2026-10-23 若被 GC，从其 drv
+`nix-store --realise` 恢复并 `--add-root` 防再清（老 gn 2026-08-14 会被 chromium 158 的 .gn 语法顶回）；
+② gn gen 的探测脚本要 python3 在 PATH（目录形式，不是二进制路径）；③ pkg-config 等探测用
+`nix develop .#chromiumGoogle --command …` 拿完整一致环境，并 `export NIX_BUILD_TOP=/root/ch82-work`
+（env-vars 里部分原始路径随 GC 失效，勿直接 source 后硬用）。
