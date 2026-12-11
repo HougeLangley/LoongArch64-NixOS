@@ -30,7 +30,14 @@ echo "--- cyclictest 加压 15 秒（负载 $(cut -d' ' -f1 /proc/loadavg)）"; 
 sleep 5
 echo "--- Electron（DSH 桌面）GPU 进程"
 L=/root/k83-evidence/bench-gpu-$K.log; : > $L; chmod 644 $L
-runuser -u "$U" -- env HOME="$UH" USER="$U" XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_SESSION_TYPE=wayland DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus PATH="/run/wrappers/bin:$UH/.local/bin:/run/current-system/sw/bin" TAURI_RUNTIME_ELECTRON_ARGS="--remote-debugging-port=9226 --enable-logging=stderr" setsid nohup /run/current-system/sw/bin/deepseek-harness-desktop > $L 2>&1 < /dev/null &
+# 2026-12-11 起桌面默认后端切为 X11（包装层默认值说明见 nixos/scripts/dsh-desktop/README.md）；基准报告以此为分界、前后数据分段。这里显式设了 TAURI_RUNTIME_ELECTRON_ARGS，会覆盖包装层默认值，所以也要带 --ozone-platform=x11。
+# X11 需要 X 权限 cookie：经 SSH→runuser 启动时环境里没有会话的 XAUTHORITY，运行时解析 GNOME（mutter）XWayland 的权限文件（文件名每次会话不同）；解析不到就明确报错并以非零退出码结束，不带错参数启动。
+XAUTH_FILE=$(ls /run/user/1000/.mutter-Xwaylandauth.* 2>/dev/null | head -1)
+if [ -z "$XAUTH_FILE" ]; then
+  echo "未找到 X 权限文件（/run/user/1000/.mutter-Xwaylandauth.*）：X11 后端必需；图形会话可能未运行，基准终止" >&2
+  exit 3
+fi
+runuser -u "$U" -- env HOME="$UH" USER="$U" XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_SESSION_TYPE=wayland XAUTHORITY="$XAUTH_FILE" DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus PATH="/run/wrappers/bin:$UH/.local/bin:/run/current-system/sw/bin" TAURI_RUNTIME_ELECTRON_ARGS="--remote-debugging-port=9226 --enable-logging=stderr --ozone-platform=x11" setsid nohup /run/current-system/sw/bin/deepseek-harness-desktop > $L 2>&1 < /dev/null &
 sleep 30
 echo "GPU 进程崩溃次数: $(grep -c 'GPU process exited unexpectedly' $L)   内核进程拉起: $(grep -c 'Harness process spawned' $L)   dsh web: $(grep -c 'dsh web:' $L)"
 CDP_PORT=9226 timeout 20 node /root/cdp-eval.mjs "$(cat /root/webgl-probe.js)" 2>&1 | cut -c1-300
