@@ -3,7 +3,7 @@
 export NIX_CONFIG="experimental-features = nix-command flakes
 extra-trusted-public-keys = loongarch64nix-unstable-cache-1:wzKt23uxvFjCmuJZ+6FiH35iMsEd5BCZOGUYybheX2U="
 U=https://loongarch64nix.homebrewloongarch64.site/cache-unstable
-PKG=/nix/store/qzzdl9a1ikpm415w7xravxj95dwxkhci-deepseek-harness-desktop-0.34.0
+PKG=/nix/store/wzagrnwp41vbnf7vlh0hjadhfww2apql-deepseek-harness-desktop-0.34.0
 T="local?root=/tmp/dsh-ct-verify"
 rm -rf /tmp/dsh-ct-verify
 echo "start $(date '+%F %T')"
