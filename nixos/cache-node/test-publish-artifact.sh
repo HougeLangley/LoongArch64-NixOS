@@ -13,7 +13,7 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL - $1"; }
 run() { bash -c "$1" >/dev/null 2>&1; }
 chk() { if run "$2"; then ok "$1"; else bad "$1"; fi; }
 
-mkdir -p "$T/bin" "$T/cache-stable" "$T/cache-unstable" "$T/store" "$T/base"
+mkdir -p "$T/bin" "$T/cache-stable/nar" "$T/cache-unstable/nar" "$T/store" "$T/base"
 printf 'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 40\n' > "$T/cache-stable/nix-cache-info"
 cp "$T/cache-stable/nix-cache-info" "$T/cache-unstable/nix-cache-info"
 echo "fake-stable-key" > "$T/stable.secret";   chmod 600 "$T/stable.secret"
@@ -25,17 +25,24 @@ P2="$T/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-chromium-unwrapped-158"
 cat > "$T/bin/nix" <<'EOF'
 #!/usr/bin/env bash
 echo "NIX $*" >> "$FIXTURE_CALLS"
-# path-info --json 需要真的 JSON 输出（台账 bytes 求和用）
-if [[ "$*" == *"path-info --json"* ]]; then
-  printf '{'
-  first=1
+# copy --to file://<缓存>…：模拟落盘——为每个路径在目标缓存写带 FileSize 的 narinfo（台账口径用）
+if [[ "$*" == *"copy --to"* ]]; then
+  dest=""
+  prev=""
   for a in "$@"; do
-    case "$a" in /nix/store/*|$STORE_PREFIX/*)
-      [ $first = 0 ] && printf ','
-      printf '"%s": {"narSize": 1048576}' "$a"; first=0 ;;
-    esac
+    if [ "$prev" = "--to" ]; then dest="$a"; fi
+    prev="$a"
   done
-  printf '}\n'
+  dir=$(echo "$dest" | sed -n 's|^file://\([^?]*\).*|\1|p')
+  if [ -n "$dir" ]; then
+    mkdir -p "$dir"
+    for a in "$@"; do
+      case "$a" in /nix/store/*|$STORE_PREFIX/*)
+        h=$(basename "$a" | cut -d- -f1)
+        printf 'StorePath: %s\nURL: nar/x.nar.zst\nFileSize: 1048576\nSig: k:s\n' "$a" > "$dir/$h.narinfo" ;;
+      esac
+    done
+  fi
 fi
 exit 0
 EOF
@@ -91,11 +98,20 @@ chk "nix copy 两条腿" "[ \$(grep -c '^NIX copy --to' $FIXTURE_CALLS) -eq 2 ]"
 chk "stable 腿缓存+密钥" "grep -q 'file://$T/cache-stable?compression=zstd&compression-level=5&secret-key=$T/stable.secret' $FIXTURE_CALLS"
 chk "unstable 腿缓存+密钥" "grep -q 'file://$T/cache-unstable?compression=zstd&compression-level=5&secret-key=$T/unstable.secret' $FIXTURE_CALLS"
 chk "nix copy 带全部顶层路径" "grep '^NIX copy --to' $FIXTURE_CALLS | grep -q '$P1 $P2\$'"
-chk "rsync stable 目标" "grep -q '^RSYNC -aW --partial --bwlimit=300 $T/cache-stable/ fakevps:/srv/http/cache/\$' $FIXTURE_CALLS"
-chk "rsync unstable 目标" "grep -q '^RSYNC -aW --partial --bwlimit=300 $T/cache-unstable/ fakevps:/srv/http/cache-unstable/\$' $FIXTURE_CALLS"
+chk "rsync stable 目标" "grep -q '^RSYNC -aW --partial --bwlimit=300 --exclude nar/ $T/cache-stable/ fakevps:/srv/http/cache/\$' $FIXTURE_CALLS"
+chk "rsync unstable 目标" "grep -q '^RSYNC -aW --partial --bwlimit=300 --exclude nar/ $T/cache-unstable/ fakevps:/srv/http/cache-unstable/\$' $FIXTURE_CALLS"
+chk "先数据后索引（#94）：每腿先 nar/ 后 --exclude" "python3 -c \"
+lines = open('$FIXTURE_CALLS').read().splitlines()
+r = [l for l in lines if l.startswith('RSYNC')]
+ok = (len(r) == 4
+      and '/nar/ fakevps:/srv/http/cache/nar/' in r[0] and '--exclude nar/' in r[1]
+      and '/nar/ fakevps:/srv/http/cache-unstable/nar/' in r[2] and '--exclude nar/' in r[3])
+import sys; sys.exit(0 if ok else 1)
+\""
+chk "验证日志 4 条签名核对" "[ \$(grep -c 'HTTP 200，签名' $T/full.out) -eq 4 ]"
 chk "公网验证 4 次 curl（2 缓存×2 路径）" "[ \$(grep -c '^CURL ' $FIXTURE_CALLS) -eq 4 ]"
 chk "narinfo hash 提取正确" "grep -q 'example.test/cache-unstable/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo' $FIXTURE_CALLS && grep -q 'example.test/cache/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.narinfo' $FIXTURE_CALLS"
-chk "验证日志 4 条签名核对" "[ \$(grep -c 'HTTP 200，签名' $T/full.out) -eq 4 ]"
+chk "nar/ 目录不存在时只推索引 pass（不报错）" "mkdir -p $T/cache-nonar; cp $T/cache-stable/nix-cache-info $T/cache-nonar/; : > $FIXTURE_CALLS; env $BASEENV STABLE_CACHE=$T/cache-nonar $PUB --cache stable $P1 >/dev/null 2>&1 && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 1 ] && grep -q -- '--exclude nar/' $FIXTURE_CALLS"
 
 # 4. 配额闸门
 chk "超配额 rc=13 且未 rsync" ": > $FIXTURE_CALLS; env $BASEENV UNSTABLE_MAX_BYTES=1 $PUB --cache unstable $P1 > $T/quota.out 2>&1; [ \$? = 13 ] && ! grep -q '^RSYNC' $FIXTURE_CALLS"

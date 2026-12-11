@@ -156,11 +156,16 @@ sign_leg() {
     fi
   fi
 
-  log "[$leg] ② rsync → $VPS:$vpsdir（bwlimit ${BW}KB/s，只增不删）"
+  log "[$leg] ② rsync → $VPS:$vpsdir（bwlimit ${BW}KB/s，只增不删；#94 先数据后索引）"
   if [ "$DRY_RUN" = "0" ]; then
-    rsync -aW --partial --bwlimit="$BW" "$cache/" "$VPS:$vpsdir"
+    # 顺序纪律（#94）：先推 nar/ 数据文件，再推 narinfo 索引——消除「索引在、数据不在」的窗口
+    # （客户端先拿到 narinfo 却拉不到 nar 会报下载失败；先 nar 后 narinfo 则最坏只是索引晚到几秒）。
+    if [ -d "$cache/nar" ]; then
+      rsync -aW --partial --bwlimit="$BW" "$cache/nar/" "$VPS:${vpsdir}nar/"
+    fi
+    rsync -aW --partial --bwlimit="$BW" --exclude 'nar/' "$cache/" "$VPS:$vpsdir"
   else
-    log "[$leg]   (dry-run) rsync -aW --partial --bwlimit=$BW $cache/ $VPS:$vpsdir"
+    log "[$leg]   (dry-run) rsync ① $cache/nar/ → $VPS:${vpsdir}nar/  ② --exclude nar/ $cache/ → $VPS:$vpsdir"
   fi
 
   # ③ 公网验证：每个顶层路径的 narinfo 必须 HTTP 200 且带本缓存密钥的签名行
@@ -203,10 +208,10 @@ fi
 
 # 手工产物台账（#93）：完整成功后追加一条记录；dry-run/失败不写
 if [ "$DRY_RUN" = "0" ]; then
-  python3 - "$MANUAL_LEDGER" "$TARGET" "$KEEP_UNTIL" "$VERSION_OVERRIDE" "${PATHS[@]}" <<'PY'
-import json, os, re, subprocess, sys, datetime
-ledger, target, keep_until, ver_override = sys.argv[1:5]
-paths = sys.argv[5:]
+  python3 - "$MANUAL_LEDGER" "$TARGET" "$KEEP_UNTIL" "$VERSION_OVERRIDE" "$STABLE_CACHE" "$UNSTABLE_CACHE" "${PATHS[@]}" <<'PY'
+import json, os, re, sys, datetime
+ledger, target, keep_until, ver_override, stable_cache, unstable_cache = sys.argv[1:7]
+paths = sys.argv[7:]
 def parse_ver(p):
     name = os.path.basename(p).split("-", 1)[1] if "-" in os.path.basename(p) else os.path.basename(p)
     parts = name.split("-")
@@ -215,14 +220,26 @@ def parse_ver(p):
             return "-".join(parts[i:])
     return ""
 versions = [ver_override or parse_ver(p) for p in paths]
-# 占用字节：narSize 求和（nix path-info --json）；失败时记 -1 并在 stderr 说明，不阻断发布结果
-nbytes = -1
-try:
-    info = json.loads(subprocess.run(["nix", "path-info", "--json", *paths],
-                                     capture_output=True, text=True, check=True).stdout)
-    nbytes = sum(v.get("narSize", 0) for v in info.values())
-except Exception as e:
-    print(f"台账警告：narSize 求和失败（{e}），bytes 记 -1", file=sys.stderr)
+# 占用字节：读第一条发布腿缓存里各顶层路径 narinfo 的 FileSize（压缩后真实入库字节；
+# 与白砚的口径纪律一致，不用未压缩的 narSize）。读不到记 -1 并说明，不阻断发布结果。
+cache_dir = stable_cache if target in ("stable", "both") else unstable_cache
+nbytes = 0
+bad = False
+for p in paths:
+    h = os.path.basename(p).split("-", 1)[0]
+    try:
+        for line in open(os.path.join(cache_dir, h + ".narinfo")):
+            if line.startswith("FileSize:"):
+                nbytes += int(line.split(":", 1)[1].strip())
+                break
+        else:
+            bad = True
+    except OSError:
+        bad = True
+if bad:
+    print("台账警告：有路径的 FileSize 读不到，bytes 可能偏小（-1 标记见各行）", file=sys.stderr)
+if nbytes <= 0:
+    nbytes = -1
 rec = {
     "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "batch": "manual", "caches": target, "paths": paths, "versions": versions,

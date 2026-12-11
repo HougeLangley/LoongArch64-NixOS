@@ -59,6 +59,10 @@ chmod 644 "$CACHE/nix-cache-info"
 find "$CACHE" ! -perm -o=r -exec chmod a+r {} \;
 
 # ⑤ 同步到分发服务器（只增不删；删除由 gc 脚本负责并带 --delete）
-log "rsync to VPS"
-rsync -aW --partial --info=progress2 "$CACHE/" "$VPS"
+# #94 顺序纪律：先推 nar/ 数据文件、再推 narinfo 索引文件——消除「索引在、数据不在」的窗口。
+log "rsync to VPS（先数据后索引）"
+if [ -d "$CACHE/nar" ]; then
+  rsync -aW --partial --info=progress2 "$CACHE/nar/" "${VPS%/}/nar/"
+fi
+rsync -aW --partial --info=progress2 --exclude 'nar/' "$CACHE/" "$VPS"
 log "published: $(ls "$CACHE"/*.narinfo | wc -l) narinfo, $(du -sh "$CACHE" | cut -f1)"

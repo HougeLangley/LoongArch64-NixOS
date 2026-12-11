@@ -79,6 +79,19 @@ chk("report 列出手工保留至日期", f"手工·保留至 {NEXTWEEK}" in out
 chk("report 列出手工已到期（可议回收，本卡不删）", "手工·已到期" in out and "本卡不删" in out)
 chk("report 夜间旧产物判可回收", "oldpkg-1.0" in out and "可回收" in out)
 chk("report 夜间新产物判保留期内", "newpkg-2.0" in out and "保留期内" in out)
+# #94 并入：同一手工产物重复发布只按最新一条计（不重复计占用）
+DUP = os.path.join(T, "manual-dup.jsonl")
+write_jsonl(DUP, [
+    {"ts": OLD, "batch": "manual", "caches": "both", "paths": ["/nix/store/cccccccccccccccccccccccccccccccc-dsh-0.34.0"], "versions": ["0.34.0"], "bytes": 1000000, "keep_until": None},
+    {"ts": YOUNG, "batch": "manual", "caches": "both", "paths": ["/nix/store/cccccccccccccccccccccccccccccccc-dsh-0.34.0"], "versions": ["0.34.0"], "bytes": 1000000, "keep_until": None},
+])
+p3 = subprocess.run([sys.executable, os.path.join(HERE, "retention.py"),
+                     "--state", STATE, "--manual", DUP, "--cache", CACHE, "--report"],
+                    capture_output=True, text=True)
+dup_out = p3.stdout
+chk("重复发布只按最新一条展示", dup_out.count("dsh-0.34.0") == 1, dup_out)
+chk("重复发布占用只计一次（合计手工 1 MiB 而非 2）", "手工 1 MiB" in dup_out, dup_out[-200:])
+chk("展示的是较新那条的时间戳", any(YOUNG in l and "dsh-0.34.0" in l for l in dup_out.splitlines()), dup_out)
 chk("report 合计含手工占用", "手工 672 MiB" in out, out[-200:])
 
 # 行为不变证明：--dry-run 的删除判定与 report 无关（report 不写不删）

@@ -91,9 +91,23 @@ def do_report(args, recs, narinfos, deletable, candidates, cutoff):
         else:
             verdict = "保留期内"
         rows.append((name, "夜间波次", nbytes, r.get("ts", ""), verdict))
-    # 手工产物：manual.jsonl，本卡一律不删
+    # 手工产物：manual.jsonl，本卡一律不删；同一路径重复发布只按最新一条记录列（不重复计占用）
     manual_path = args.manual
-    manual = load_state(manual_path)
+    manual_all = load_state(manual_path)
+    manual_latest = {}
+    for m in manual_all:
+        for p in m.get("paths") or []:
+            manual_latest[p] = m  # 后写覆盖先写
+    manual = []
+    seen = set()
+    for m in manual_all:  # 保持时间序展示：每条记录只在它的「存活」路径首次出现时列
+        live = [p for p in (m.get("paths") or []) if manual_latest.get(p) is m and p not in seen]
+        for p in live:
+            seen.add(p)
+        if live:
+            m2 = dict(m)
+            m2["paths"] = live
+            manual.append(m2)
     for m in manual:
         ku = m.get("keep_until")
         if ku is None:
