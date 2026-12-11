@@ -1,4 +1,4 @@
-# 14. 上游版本自动巡检与自动更新管线（#62，2026-12-02）
+# 14. 上游版本自动巡检与自动更新管线（2026-12-02）
 
 > 目标（Human）：建立「上游版本自动巡检 → 自动更新 → 自动发布」管线——用 nvchecker 检查每个软件包的上游版本
 > （包括 Nix4Loong / nixpkgs 龙芯分支、kernel.org、AOSC 等），实现下载、补丁测试、更新、二进制编译、推送、分发的自动化。
@@ -78,7 +78,7 @@ nix copy --from https://loongarch64nix.homebrewloongarch64.site/cache --to 'loca
 `boot.kernelPackages = pkgs.linuxPackagesFor (pkgs.callPackage ./packages/linux-kernel-org { })` 并重启验证——属高风险包类的人工放行，
 留给 nixpkgs 分支跟上 7.3.7（首选）或 Human 指定需要时再做。
 
-**首批全量同步也在本轮完成**：#58 的 6.5 GB（1883 narinfo）于 11:10 同步到 VPS（rsync 98%→100%，xfr#1826），VPS 现有 1884 narinfo / 1862 NAR，盘用 17%。
+**首批全量同步也在本轮完成**：6.5 GB（1883 narinfo）于 11:10 同步到 VPS（rsync 98%→100%，xfr#1826），VPS 现有 1884 narinfo / 1862 NAR，盘用 17%。
 
 ### 14.7 定时与告警
 

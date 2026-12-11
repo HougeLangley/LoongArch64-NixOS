@@ -1,4 +1,4 @@
-# 17. 台式机切换全套 GNOME 桌面（#80，2026-12-03）
+# 17. 台式机切换全套 GNOME 桌面（2026-12-03）
 
 > 目标：龙芯台式机（192.168.50.14）从 Caelestia/Hyprland 切换为**全套最新 GNOME**，
 > 保留国产软件与常用软件；GNOME 组件的二进制由龙芯笔记本构建、签名后经分发服务器提供。
@@ -171,7 +171,7 @@ for user <用户名>`），网络随之恢复（NM 接管 `enp2s0`，地址 192.
 ### 17.10.4 其他（白砚 D 项，如实记录）
 
 - 台式机当前 Telegram 是 **stock 7.4.4**（GNOME 闭包内 `telegram-desktop-7.4.4`），不是 unstable 源的 7.4.7；
-  要用 7.4.7 需在桌面配置加 overlay + unstable substituter（不在 #80 范围）。
+  要用 7.4.7 需在桌面配置加 overlay + unstable substituter（不在当时范围）。
 - GNOME 闭包内仍包含 Hyprland 二进制（来自基础模块），不影响运行，且便于回退到 Caelestia 变体。
 
 ### 17.10.5 最终状态（08:0x 实测）

@@ -2,7 +2,7 @@
 
 - 日期：2026-11-28
 - 执行：青岚（执行）
-- 关联任务：#2 探测 liveUSB 环境并打通外网代理（总卡 #1 的子卡）
+- 关联任务：探测 liveUSB 环境并打通外网代理（总卡的子卡）
 - 目标机器：Arch Linux liveUSB，`ssh root@192.168.50.14`（密钥认证，无需密码）
 
 本文所有数据均为实测摘录，验证命令可直接复跑（见 §5）。
@@ -65,7 +65,7 @@ Node          SN                Model                     Usage                 
 /dev/nvme0n1  50026B7684F8B67B  KINGSTON OM8PDP3256B-A01  256.06 GB / 256.06 GB  512 B+0B  EDFK0S03
 ```
 
-### 根文件系统（内存盘）—— 补记：玄策，#8 构建时实测
+### 根文件系统（内存盘）—— 补记：玄策，配方构建时实测
 
 liveUSB 的 `/` 是 archiso 的 overlay，上层是一个 **256 MB 的 tmpfs**（`/tmp`、`/run` 另有 32 GB tmpfs），重启后一切写入都丢失：
 
@@ -104,7 +104,7 @@ nvme0n1
 
 判定依据（三条独立证据）：
 
-1. Human 在总卡 #1 中明确：「真正要安装到的系统盘是 nvme 硬盘，可以抹掉整个 nvme 硬盘」；本机唯一的 NVMe 设备即 `/dev/nvme0n1`。
+1. Human 在总卡中明确：「真正要安装到的系统盘是 nvme 硬盘，可以抹掉整个 nvme 硬盘」；本机唯一的 NVMe 设备即 `/dev/nvme0n1`。
 2. `nvme list` 只列出一个 NVMe 控制器：Kingston OM8PDP3256B-A01，256 GB，序列号 `50026B7684F8B67B`；`ls /dev/disk/by-id/` 中唯一 nvme 条目为 `nvme-KINGSTON_OM8PDP3256B-A01_50026B7684F8B67B -> ../../nvme0n1`。
 3. `sda` 是当前正在运行的 liveUSB（iso9660 文件系统、标签 ARCH_202610），按常识与用途都不是安装目标，必须在脚本中显式排除。
 
@@ -182,7 +182,7 @@ curl -x http://192.168.50.29:20171 https://raw.githubusercontent.com/NixOS/nixpk
 curl -x socks5h://192.168.50.29:20170 https://www.google.com
 ```
 
-给 Nix 守护进程配代理（供 #3/#4 参考）：nix 下载遵循守护进程环境变量，多用户模式下需写入 systemd 服务环境，例如：
+给 Nix 守护进程配代理（供配方与安装两步参考）：nix 下载遵循守护进程环境变量，多用户模式下需写入 systemd 服务环境，例如：
 
 ```bash
 systemctl edit nix-daemon  # 或 nix 安装器生成的服务单元
@@ -243,13 +243,13 @@ curl -s -x http://192.168.50.29:20171 -o /dev/null -m 20 -w "proxy google: %{htt
 
 ## 6. 对后续子卡的输入
 
-- **#3（配方与构建）**：本机满足 Nix4Loong 硬件基线。推荐用官方 Nix 安装器（自动配置二进制缓存与 channel）：
+- **配方与构建**：本机满足 Nix4Loong 硬件基线。推荐用官方 Nix 安装器（自动配置二进制缓存与 channel）：
   - 安装器脚本：`curl --proto '=https' --tlsv1.2 -sSf -L https://install.nix4loong.cn | sh -s -- install`
   - nixpkgs 源：`github:loongson-community/nixpkgs`（`loong-master` 分支，含未上游化的 loongarch64-linux flakes 支持与关键补丁）
   - channel：`https://download.nix4loong.cn/nix-channels/loong-master`
   - 二进制缓存：`https://cache.nix4loong.cn`，公钥 `cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=`（注意：2026-11-10 密钥轮换，旧 `-1` 公钥 2026-12-10 停签，配置必须用 `-2`）
   - 内核：如需最新龙架构补丁内核，可用 `Nix4Loong/nix-loongarch-kernel` flake（缓存有预构建）
-- **#4（抹盘安装）**：抹 `/dev/nvme0n1`（先按 §3 复核序列号）；机器 UEFI，分区按 NixOS 标准做法（ESP + 根分区）；引导建议 systemd-boot（NixOS 默认、UEFI 新世界协议支持好）。
+- **抹盘安装**：抹 `/dev/nvme0n1`（先按 §3 复核序列号）；机器 UEFI，分区按 NixOS 标准做法（ESP + 根分区）；引导建议 systemd-boot（NixOS 默认、UEFI 新世界协议支持好）。
 - **网络分工**：对 github.com 的操作（git 推拉、flake 拉取、建仓）一律按 §4.4 走代理（直连不稳定，17:12 复测 5/5 超时）；api.github.com、pacman、Nix4Loong 全链路直连稳定，可不走代理。Nix 守护进程若需拉 github 源码包，建议按 §4.4 的 systemd 环境变量方式常驻代理。
 
 ## 7. 参考链接

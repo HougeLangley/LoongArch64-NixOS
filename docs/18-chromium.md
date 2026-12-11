@@ -1,16 +1,16 @@
-# 18. 龙芯 Chromium 158 构建：xnnpack loong64 的根因与修复（#82）
+# 18. 龙芯 Chromium 158 构建：xnnpack loong64 的根因与修复
 
 > 读者：第一次接手这个项目、需要复现或继续维护龙芯 Chromium 构建的人。本文所有结论都有命令输出或文件路径作证。
 > 状态（2026-12-11）：chromium 158 龙芯构建已发布到两套二进制缓存（§18.7），由笔记本管线继续维护和发布。
-> **带 Google 凭证的版本已彻底放弃**（Human 2026-12-11 决定）：先从两套公网缓存撤下（#101，执行记录见 §18.9.3），
-> 再于同日从龙芯台式机与笔记本上全部删除（#114：台式机的入口与默认浏览器设置、两台机器上的构建产物、私有备份、
+> **带 Google 凭证的版本已彻底放弃**（Human 2026-12-11 决定）：先从两套公网缓存撤下（执行记录见 §18.9.3），
+> 再于同日从龙芯台式机与笔记本上全部删除（台式机的入口与默认浏览器设置、两台机器上的构建产物、私有备份、
 > 凭证文件与含密钥的派生项；台式机上的入口相关路径已于 2026-12-11 重启后全部删除，见 docs/26 §26.4）。
 > 常规 chromium（不含凭证）不受影响。
 
 ## 18.1 目标
 
 在龙芯笔记本打包机（LoongArch64，NixOS 27.05）上用 Nix 构建 Chromium 158（`158.0.8127.107`），
-产物用于 nixos 与 nixos-unstable 两套二进制缓存，供台式机日常使用（#82 第一项）。
+产物用于 nixos 与 nixos-unstable 两套二进制缓存，供台式机日常使用。
 
 - 构建机：笔记本 `192.168.50.244`，龙芯 3A6000（4 核 8 线程），31 GiB 内存。
 - nixpkgs：`github:loongson-community/nixpkgs/loong-master`（锁定 rev `6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792`）。
@@ -136,10 +136,10 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 - unstable 源：narinfo HTTP 200；`nix path-info --store https://loongarch64nix.homebrewloongarch64.site/cache-unstable <路径>` 命中。
 - 说明：两套源的签名密钥不同（stable `loongarch64nix-cache-1`、unstable `loongarch64nix-unstable-cache-1`）；stable 源已在台式机可信公钥里，unstable 源需客户端主动加入（docs/15 §15.5）。
 
-## 18.8 Google 账户登录变体（#85，2026-12-11 设计定稿）
+## 18.8 Google 账户登录变体（2026-12-11 设计定稿）
 
 > **状态（2026-12-11）**：带凭证版**已撤下**——两套公网缓存只留无凭证版，带凭证版只保留在 Human 自己的台式机
-> （#100 装好的那份）与笔记本私有备份里；台式机上的真机登录仍待 Human 确认。执行记录见 §18.9.3；§18.9 仍是处置手册。
+> （台式机装好的那份）与笔记本私有备份里；台式机上的真机登录仍待 Human 确认。执行记录见 §18.9.3；§18.9 仍是处置手册。
 
 目标：chromium 支持「Google 账户登录」（同步书签/扩展等）。无凭证的 stock 构建登录 Google 账户会被拒
 （同步禁用）。机制结论（全部 eval 级实测）：
@@ -159,7 +159,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 - 配方：flake 新增输出 `chromiumGoogle`（在 chromiumLoong 上追加 gnFlags；`api_key` 可选覆盖）。
 - 构建：保留树 `/root/ch82-work/src/out/Release` 仍在——gn 参数变化触发增量重建（google_apis/signin
   相关目标 + 最终 LTO 链接），预计数小时而非 40 小时全量。构建后先查 `out/Release/args.gn` 确认三个键生效，
-  再做 `chrome://sync-internals` 级验证（需 Human 真机登录一次），最后 `publish-artifact.sh` 发布（#84）。
+  再做 `chrome://sync-internals` 级验证（需 Human 真机登录一次），最后 `publish-artifact.sh` 发布。
 - 免构建退路（如 Human 选择）：Chromium 运行时读 `GOOGLE_API_KEY` / `GOOGLE_DEFAULT_CLIENT_ID` /
   `GOOGLE_DEFAULT_CLIENT_SECRET` 环境变量——给桌面启动器注入即可，当天可用；但交付物以构建变体为准。
 
@@ -176,7 +176,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 | 实编 | ✅ NINJA_RC=0，15 分 16 秒（01:23:00→01:38:16 UTC；thin-LTO 增量链接远快于首版全量 39 分钟） |
 | 冒烟 | `Chromium 158.0.8127.107` 可运行；client_id/secret 在二进制中（strings 计数确认，不回显） |
 | 注册 | 按 ch82-register 流程（ch85-register.sh）：out `/nix/store/qf3px2hywhi0gdfldvljwpdz1ssby134-chromium-unwrapped-158.0.8127.107` + sandbox `…/rzvfq9fz…-sandbox`，均为 nix 有效路径，deriver 指向 chromiumGoogle 的 drv `v040baw9…` |
-| 发布 | `publish-artifact.sh --cache both`（#84 通用管线）双缓存签名 + rsync + 公网 narinfo 验证全过 |
+| 发布 | `publish-artifact.sh --cache both`双缓存签名 + rsync + 公网 narinfo 验证全过 |
 | 台式机验证 | 普通用户 `--system-config` 零覆盖：双缓存 narinfo 200 + path-info + daemon store 拉取 + verify 全过（77s），`chromium --version` 实跑正常 |
 | 真机登录确认 | 待 Human 在台式机 chromium 登录一次 Google 账户（chrome://sync-internals 可看同步状态） |
 
@@ -186,11 +186,11 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 `nix develop .#chromiumGoogle --command …` 拿完整一致环境，并 `export NIX_BUILD_TOP=/root/ch82-work`
 （env-vars 里部分原始路径随 GC 失效，勿直接 source 后硬用）。
 
-## 18.9 凭证的轮换、撤回与处置（#92，2026-12-11）
+## 18.9 凭证的轮换、撤回与处置（2026-12-11）
 
 写给第一次接手的人：照着做就行，不用回头翻别处。三个脚本都在 `nixos/scripts/chromium/`，
 **默认只演练**（列出将要删、将要改的内容，不动任何东西），真正执行必须显式加参数。
-本卡（#92）只写了手册、收紧了构建机权限，**没有**执行任何撤回或轮换——那两件事等 Human 决定后另派。
+当时只写了手册、收紧了构建机权限，**没有**执行任何撤回或轮换——那两件事等 Human 决定后另派。
 
 ### 18.9.1 先弄清楚：凭证在哪里、什么是公开的
 
@@ -198,7 +198,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 |---|---|---|
 | 凭证原件 | 构建机（笔记本）`/etc/nix/chromium-google-api.json`（0600 root；字段 `client_id`、`client_secret`，`api_key` 可选——没有就用构建自带的 nixpkgs 公钥，那把不是 Human 的） | 只有 root |
 | 带凭证的二进制 | store 路径 `…/qf3px2hy…-chromium-unwrapped-158.0.8127.107`（client_id/secret 编在 chrome 可执行文件里） | 下载到这个 NAR 的任何人 |
-| 它的公网副本 | 两套公网缓存各一份 `<hash>.narinfo` + `nar/<filehash>.nar.zst`：`https://loongarch64nix.homebrewloongarch64.site/cache/`（stable）与 `…/cache-unstable/`（unstable）；本地对应 `/srv/loongarch64nix-cache{,-unstable}`，服务器对应 `/srv/http/cache{,-unstable}` | **任何能上网的人**（匿名取 narinfo 返回 200，#92 实测） |
+| 它的公网副本 | 两套公网缓存各一份 `<hash>.narinfo` + `nar/<filehash>.nar.zst`：`https://loongarch64nix.homebrewloongarch64.site/cache/`（stable）与 `…/cache-unstable/`（unstable）；本地对应 `/srv/loongarch64nix-cache{,-unstable}`，服务器对应 `/srv/http/cache{,-unstable}` | **任何能上网的人**（匿名取 narinfo 返回 200，实测） |
 | 含凭证的派生项（.drv）及其输出 | 构建机 `/nix/store/` 里两个 .drv（本体与 `nix develop` 的环境派生项），明文含 secret；环境派生项的输出（一段环境脚本）曾把 secret 又带了一遍 | 12-11 起 .drv 仅 root、环境输出已删除（§18.9.6）；都没有发布到缓存 |
 | 保留构建树里的 `args.gn` | 构建机 `/root/ch82-work/src/out/Release/args.gn` | 只有 root（在 `/root` 0700 之下） |
 
@@ -232,15 +232,15 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 龙芯**笔记本**只维护并发布不含凭证的 chromium。三处发布脚本带拒绝名单，名单里的带凭证路径一律拒绝发布
 （规定、名单与遇到时的处理办法见 docs/13 §13.11）。
 
-**执行记录（2026-12-11，#101，PMO 放行后执行）**：
+**执行记录（2026-12-11，PMO 放行后执行）**：
 - 撤前：带凭证版 `qf3px2hy…`/`rzvfq9fz…` 的 narinfo 与主 NAR 在两套缓存均 HTTP 200；无凭证版 `k02vl0k5…` 两套 200。
 - 演练与执行：`revoke-google-artifacts.sh --drv v040baw9… --apply-local --apply-vps --verify`，REVOKE_EXIT=0——笔记本缓存源目录 6 个文件、
   服务器 6 个文件（各 403,871,960 B）删除；与无凭证版共用的 sandbox NAR 两侧均保留、只删 narinfo。脚本复核 6 条 narinfo 全部 404。
 - 撤后（宿主机匿名复核）：两套缓存带凭证版 narinfo 404、主 NAR 404；无凭证版 narinfo 200（其 sandbox 200）。台式机以日常用户
   `verify-pull.sh --cache both --pull --system-config` 拉无凭证版：两套签名核对、拉取、`nix store verify` 全过（PULL_EXIT=0）。
 - 不会重新发布：两套缓存源目录里相关 narinfo/NAR 已移除；三处发布脚本带拒绝名单（docs/13 §13.11），`cache-node/publish.sh` 在签名之后、
-  同步之前再查一次；夹具 49/49。台式机的入口配置是部署树里不入库的本地模块（#100），公网 heavy 闭包不引用带凭证包。
-- 私有保留：台式机 #100 装好的那份仍可运行（日常用户 `chromium --version` = 158.0.8127.107），两个输出各有回收根；笔记本回收根
+  同步之前再查一次；夹具 49/49。台式机的入口配置是部署树里不入库的本地模块，公网 heavy 闭包不引用带凭证包。
+- 私有保留：台式机装好的那份仍可运行（日常用户 `chromium --version` = 158.0.8127.107），两个输出各有回收根；笔记本回收根
   `/nix/var/nix/gcroots/chromium-google-158/`，私有备份 `/srv/private-backup/chromium-google-158/`（0700；file:// 缓存格式，107 条 narinfo，
   255 MiB，**全部用 unstable 缓存私钥签名**——Nix 不信任未签名的 file:// 缓存，签名后台式机按 README 的
   `nix copy --from file://…/cache <两个路径>` 直接恢复、不需要额外参数；2026-12-11 已按 README 恢复到一次性商店实测：107 个路径、
@@ -248,7 +248,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 
 | 步 | 在哪台机器 | 做什么 | 怎么确认做完 |
 |---|---|---|---|
-| 1 | 构建机，root | `bash nixos/scripts/chromium/revoke-google-artifacts.sh --drv /nix/store/v040baw92l0avvvksy7shlzl40ma0llj-chromium-unwrapped-158.0.8127.107.drv` 看清单（#92 实测的清单：笔记本 6 个文件、服务器 6 个文件，各约 404 MB） | 输出里全是「将删除(笔记本)/将删除(服务器)」，没有别的路径 |
+| 1 | 构建机，root | `bash nixos/scripts/chromium/revoke-google-artifacts.sh --drv /nix/store/v040baw92l0avvvksy7shlzl40ma0llj-chromium-unwrapped-158.0.8127.107.drv` 看清单（当时实测的清单：笔记本 6 个文件、服务器 6 个文件，各约 404 MB） | 输出里全是「将删除(笔记本)/将删除(服务器)」，没有别的路径 |
 | 2 | 构建机，root | 同一条命令加 `--apply-local --apply-vps --verify` | 「复核通过」；两条公网 narinfo 地址返回的不是 200 |
 | 3 | 任何机器 | 确认无凭证版还在：`curl -sI https://loongarch64nix.homebrewloongarch64.site/cache/k02vl0k5l98iyz42vv8r91s1ywh2zsps.narinfo`（stable）与把 `cache` 换成 `cache-unstable`（unstable） | 两条都是 200 |
 | 4 | 任何机器，几小时后 | 复查一次第 2 步的 `--verify`（服务器和客户端都可能缓存 404/200，隔一会儿再看更可靠） | 仍不是 200 |
@@ -291,7 +291,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 | 能登录，但书签/扩展不同步，或提示同步被管理员停用 | API key 无效、Chrome Sync API 未启用，或账号没订阅 chromium-dev 组 | Cloud 控制台检查 Chrome Sync API 与 API key；按 §18.8 的凭证来源一节重做 |
 | 用了撤回后的"无凭证版 + 启动器"却登录不了 | 环境变量没传进去：启动器没加 `--run`、凭证文件路径/权限不对（应 0600 归当前用户）、或用了 Chrome 品牌的二进制（品牌构建不允许环境变量覆盖） | 先跑启动器的演练模式看"将设置"那行；确认用的是本仓库的 Chromium |
 
-### 18.9.6 构建机权限收紧（#92 已做，2026-12-11，含验收退回后的补做）
+### 18.9.6 构建机权限收紧（2026-12-11，含验收退回后的补做）
 
 构建机上含 client_secret 的地方一共三类，处置不同：
 

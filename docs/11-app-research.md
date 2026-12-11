@@ -2,9 +2,9 @@
 
 - 日期：2026-11-29
 - 执行：玄策（编程）
-- 关联任务：#30（Human 点名：telegram-desktop、wechat、qq、wps、deepseek-harness-desktop；要求「详细调研的基础上实现，很多软件上游没有预构建，从 AOSC-OS 的 GitHub loongarch64 寻找补丁，如果没有就去解决构建和闭包的问题」）
+- 关联任务（Human 点名：telegram-desktop、wechat、qq、wps、deepseek-harness-desktop；要求「详细调研的基础上实现，很多软件上游没有预构建，从 AOSC-OS 的 GitHub loongarch64 寻找补丁，如果没有就去解决构建和闭包的问题」）
 - 机器：`ssh root@192.168.50.14`（龙芯 3A6000，NixOS 27.05.20261127.6aa9dfb，内核 7.3.6，nixpkgs = loongson-community/nixpkgs loong-master）
-- 原型代码：`nixos/packages/`（#34 起从 `prototypes/` 扶正为正式包；本文 §4 的 store path 仍是 #30 原型产物），flake 输出名见 §4
+- 原型代码：`nixos/packages/`（其后从 `prototypes/` 扶正为正式包；本文 §4 的 store path 仍是当时原型产物），flake 输出名见 §4
 - 本文所有"实测"均为目标机或 host 上亲手执行命令的输出摘录；没有亲自跑过的都标"未验证"。
 
 ## 0. 结论一览
@@ -15,13 +15,13 @@
 | **wechat 微信** | **需 AOSC 旧世界兼容层**（liblol） | 官方 LoongArch .deb（4.1.13.29）重打包 + liblol | 重打包原型构建通过；实测直接运行失败（旧世界 ABI）、经 liblol 用户空间后符号解析通过、无内核模块时 SIGABRT；内核模块 la_ow_syscall 与 liblol 用户空间包均已构建，**加载验证待 Human 批准** |
 | **qq** | **需 AOSC 旧世界兼容层**（同微信） | 官方 LoongArch .deb（3.2.35）重打包 + liblol | 重打包原型构建通过；与微信同为旧世界 ABI，运行同样依赖 liblol |
 | **wps WPS Office** | **需 AOSC 旧世界兼容层**（同上） | 官方 WPS 365 LoongArch .deb（12.1.2.25882）重打包 + liblol | 重打包原型已写并接入 flake；构建结果见 §3.4 |
-| **deepseek-harness-desktop** | **短期不可行**（WebView 运行时是 Electron；龙芯无 Electron） | 社区仓库 dsh-tauri/deepseek-harness-desktop：Tauri 2 API，但运行时走 `tauri-runtime-electron`（Electron 44.7.0），官方资产无 loongarch64 | 一手核实见 §3.5（#35 认领后修正 #30 的初判）；替代方案：DSH 本体 Node 原生可跑 + Firefox 应用模式做桌面窗口 |
+| **deepseek-harness-desktop** | **短期不可行**（WebView 运行时是 Electron；龙芯无 Electron） | 社区仓库 dsh-tauri/deepseek-harness-desktop：Tauri 2 API，但运行时走 `tauri-runtime-electron`（Electron 44.7.0），官方资产无 loongarch64 | 一手核实见 §3.5（后续核实修正最初判断）；替代方案：DSH 本体 Node 原生可跑 + Firefox 应用模式做桌面窗口 |
 
-> **2026-12-01 追加（#53）**：Human 决定弃用 WPS，改攻 LibreOffice（「AOSC OS 那边 libreoffice 可以安装和使用，看看配方和补丁集，是否可以照抄实现；缺少的 Java 不用即可」）。调研结论：**nixpkgs loong-master 的 libreoffice 表达式在 loongarch64 上可直接求值（无需移植 AOSC 补丁），唯一必需改动是关闭 Java**——详见 §8。WPS 相关小节（§3.4）保留为历史记录。
+> **2026-12-01 追加**：Human 决定弃用 WPS，改攻 LibreOffice（「AOSC OS 那边 libreoffice 可以安装和使用，看看配方和补丁集，是否可以照抄实现；缺少的 Java 不用即可」）。调研结论：**nixpkgs loong-master 的 libreoffice 表达式在 loongarch64 上可直接求值（无需移植 AOSC 补丁），唯一必需改动是关闭 Java**——详见 §8。WPS 相关小节（§3.4）保留为历史记录。
 
 一句话：**telegram 源码可直接编（GCC 16.2.0 在龙芯上不稳定，改 clang 21.1.8 stdenv 后构建通过）；微信 / QQ / WPS 三款国产闭源软件的官方龙芯包全是"旧世界 ABI"，在新世界系统上运行必须带 AOSC 的 liblol（内核模块 + 用户空间），已实测跑起来；DSH 桌面版短期不可行——它虽用 Tauri 2 API，WebView 运行时却是 Electron，而龙芯没有 Electron。**
 
-> **路径与产物时效说明（2026-11-30，#34 之后）**：这些原型已从 `nixos/prototypes/` 移入 `nixos/packages/` 并接入系统配置——内核模块 `la_ow_syscall` 进主系统（`nixos/modules/kernel.nix`），微信/QQ/WPS 三款进 heavy 变体（`nixos/modules/desktop/heavy-apps.nix`）。本文 §4 表里的 store path 是 #30 当时的原型构建产物；#34 重建后的最终产物与接入细节见 [`docs/07 §12`](07-caelestia-build.md)。
+> **路径与产物时效说明（2026-11-30）**：这些原型已从 `nixos/prototypes/` 移入 `nixos/packages/` 并接入系统配置——内核模块 `la_ow_syscall` 进主系统（`nixos/modules/kernel.nix`），微信/QQ/WPS 三款进 heavy 变体（`nixos/modules/desktop/heavy-apps.nix`）。本文 §4 表里的 store path 是当时的原型构建产物；重建后的最终产物与接入细节见 [`docs/07 §12`](07-caelestia-build.md)。
 
 ## 1. 调研方法（按 Human 指示的优先级四路并查）
 
@@ -47,8 +47,8 @@
 - **官方 / AOSC**：上游 v7.4.4（2026-11）；AOSC `app-web/telegram-desktop` 同为 7.4.4，依赖 `ffmpeg qt-6 tg_owt … tlottie`，没有龙芯专用补丁；对 loongarch64 的环境要求只是 `ENVREQ__LOONGARCH64="total_mem=200"`（GB，编译吃内存）。
 - **nixpkgs loong-master**：`pkgs.telegram-desktop` 7.4.4 可评估，dry-run 列出 23 个派生项（tg_owt WebRTC、tde2e、tlottie、telegram-desktop-unwrapped 等），需要本地编译；没有 x86 预编译件混入。
 - **构建尝试**（目标机 tmux，`nix build .#telegram-desktop`）：第一轮在 `tlottie-1.0.6` 的 checkPhase 失败——`test result: FAILED. 240 passed; 2 failed`，失败的是 `dos::animated_gradient_map_fills_stay_bounded` / `dos::animated_unique_lut_gradient_fills_stay_bounded`，断言文本 `rendering did not finish within the frame budget`：**计时类测试，龙芯上渲染稍慢就挂，不是功能错误**。原型里用 overlay 把 tlottie 的 `doCheck` 关掉（`nixos/flake.nix` 的 `telegram-desktop` 输出）。
-- **结果**：**构建失败，根因是编译器 bug（GCC 16.2.0 内部编译器错误，ICE）**。第二轮构建（tmux `tg`，日志 `/root/tg-build.out`）在 telegram-desktop-unwrapped 的 897/2530 处失败：`Telegram/gen/styles/style_giveaway.cpp:4714:1: internal compiler error: Segmentation fault`，`during RTL pass: cprop`，栈顶 `pass_rtl_cprop::execute(function*)`（日志 1132–1160 行），`TG_EXIT=1`（22:41）。这是 GCC 在 loongarch64 上的 bug（与 #16 记录的 rustc 1.99.1 ICE 同类），不是 telegram 的问题：同一个生成文件在 x86 上正常。解法候选（归后续卡）：① 用 `gcc15` 编 telegram-desktop（nixpkgs 可 `override { stdenv = gcc15Stdenv; }`，需确认 tg_owt / tlottie 等依赖用同一工具链）；② 仅对该翻译单元加 `-fno-...` 规避（需定位触发 cprop 的模式）；③ 向 GCC 上游报 bug（日志里有完整栈与 `Please submit a full bug report` 指引，预处理后的源文件可从构建目录取）。白砚验收时独立复核到同一结论。在此之前依赖已各自构建通过（第一轮 tg_owt 完成、tlottie 仅 checkPhase 失败）。
-- **注意**：tg_owt 的 C++ 编译在 3A6000 上很慢（1324 个编译单元），中途机器重启（#32 部署）会让进度作废，需要在不重启的窗口里一次跑完。
+- **结果**：**构建失败，根因是编译器 bug（GCC 16.2.0 内部编译器错误，ICE）**。第二轮构建（tmux `tg`，日志 `/root/tg-build.out`）在 telegram-desktop-unwrapped 的 897/2530 处失败：`Telegram/gen/styles/style_giveaway.cpp:4714:1: internal compiler error: Segmentation fault`，`during RTL pass: cprop`，栈顶 `pass_rtl_cprop::execute(function*)`（日志 1132–1160 行），`TG_EXIT=1`（22:41）。这是 GCC 在 loongarch64 上的 bug（与早前记录的 rustc 1.99.1 ICE 同类），不是 telegram 的问题：同一个生成文件在 x86 上正常。解法候选（归后续卡）：① 用 `gcc15` 编 telegram-desktop（nixpkgs 可 `override { stdenv = gcc15Stdenv; }`，需确认 tg_owt / tlottie 等依赖用同一工具链）；② 仅对该翻译单元加 `-fno-...` 规避（需定位触发 cprop 的模式）；③ 向 GCC 上游报 bug（日志里有完整栈与 `Please submit a full bug report` 指引，预处理后的源文件可从构建目录取）。白砚验收时独立复核到同一结论。在此之前依赖已各自构建通过（第一轮 tg_owt 完成、tlottie 仅 checkPhase 失败）。
+- **注意**：tg_owt 的 C++ 编译在 3A6000 上很慢（1324 个编译单元），中途机器重启（部署切换）会让进度作废，需要在不重启的窗口里一次跑完。
 
 ### 3.2 微信（wechat）—— 需 AOSC 旧世界兼容层
 
@@ -76,20 +76,20 @@
 
 ### 3.5 deepseek-harness-desktop —— 短期不可行（Electron 运行时）
 
-- **是哪一个**：GitHub 上叫这个名字的是 `dsh-tauri/deepseek-harness-desktop`（v0.34.0，3789 star，「DSH Tauri 桌面版」，发布物只有 amd64 / arm64 的 AppImage / deb）。另有两个同类仓库 `dataelement/dsh-desktop`（20.7k star）与 `anywhere-labs/dsh-desktop`（37k star，DSH-NEXT，也是 amd64 / arm64），都是 Electron 系——**Electron 在龙芯不可用**（`electron` 评估报 `no chromium Rosetta Stone entry for cpu: loongarch64`，与 #16 的 chromium 结论一致）。所以只有 Tauri 版有源码构建的可能。
-- **技术栈（#35 一手核实后修正）**：用 Tauri 2 API，但 **WebView 运行时是 Electron**：仓库带 `crates/tauri-runtime-electron` 与 `crates/electron-rs` 子模块，默认 Electron 44.7.0，README 原文写「旧 WebView2、WKWebView 和 WebKitGTK 兼容实现未迁移」；`src-tauri/src/lib.rs` 里全是 `tauri_runtime_electron::ElectronRuntime` 类型，没有 wry 分支。**不是** Rust + 系统 WebKitGTK。pnpm workspace（`catalog:` 协议，需 pnpm ≥ 9）+ vite + react + tsc；`beforeBuildCommand: pnpm -w build:plugins && pnpm build`；三个 git 子模块（`crates/tauri-plugin-notifications`、`crates/tauri-runtime-electron`、`crates/electron-rs`，其中 `tauri-runtime-electron` 的嵌套子模块是整个 Electron 源码，克隆时**不能**递归）。
+- **是哪一个**：GitHub 上叫这个名字的是 `dsh-tauri/deepseek-harness-desktop`（v0.34.0，3789 star，「DSH Tauri 桌面版」，发布物只有 amd64 / arm64 的 AppImage / deb）。另有两个同类仓库 `dataelement/dsh-desktop`（20.7k star）与 `anywhere-labs/dsh-desktop`（37k star，DSH-NEXT，也是 amd64 / arm64），都是 Electron 系——**Electron 在龙芯不可用**（`electron` 评估报 `no chromium Rosetta Stone entry for cpu: loongarch64`，与此前 chromium 评估结论一致）。所以只有 Tauri 版有源码构建的可能。
+- **技术栈（一手核实后修正）**：用 Tauri 2 API，但 **WebView 运行时是 Electron**：仓库带 `crates/tauri-runtime-electron` 与 `crates/electron-rs` 子模块，默认 Electron 44.7.0，README 原文写「旧 WebView2、WKWebView 和 WebKitGTK 兼容实现未迁移」；`src-tauri/src/lib.rs` 里全是 `tauri_runtime_electron::ElectronRuntime` 类型，没有 wry 分支。**不是** Rust + 系统 WebKitGTK。pnpm workspace（`catalog:` 协议，需 pnpm ≥ 9）+ vite + react + tsc；`beforeBuildCommand: pnpm -w build:plugins && pnpm build`；三个 git 子模块（`crates/tauri-plugin-notifications`、`crates/tauri-runtime-electron`、`crates/electron-rs`，其中 `tauri-runtime-electron` 的嵌套子模块是整个 Electron 源码，克隆时**不能**递归）。
 - **工具链在龙芯的可得性**（目标机 dry-run）：`cargo-tauri` 可构建（4 个派生项）、`pnpm` 可构建、`nodejs` / `rustc` 直接取、`webkitgtk_4_1` 2.54.3 / `libsoup_3` / `gtk3` 可从龙芯缓存直接取。**但这组得对这仓库无意义——它不用 WebKitGTK，运行时是 Electron。**
-- **可行性实验**（有时限，目标机 `/root/dsh-exp.sh`，日志 `/root/dsh-exp.log`）：克隆（`--depth 1 -b v0.34.0`）exit=0；**只初始化第一层子模块** exit=0（第一次用 `--recurse-submodules` 会把 `tauri-runtime-electron` 里嵌套的整个 Electron 源码也拉下来，几个 GB，已改为 `git submodule update --init --depth 1`）。下一步在 `nix shell`（nodejs / pnpm / python3 / pkg-config）里跑 `pnpm install` 与 `vite build`，但 `nix shell` 需要先从源码构建 pnpm 12.9.0（4 个派生项），定稿时还在编（目标机同时在跑 telegram 与 WPS 两个重构建，CPU 争抢；日志 `/root/dsh-exp.log`，脚本 `/root/dsh-exp.sh`，tmux 会话 `dsh30`）。前端构建与 `cargo check` 的结果本卡未拿到，**不虚报**；结论只到「工具链可得 + 源码与子模块就位」这一步。**#35 认领后补**：运行时核实为 Electron（见上），因此本段实验结论不再影响分级——障碍在运行时缺少龙芯支持，不在构建工具链。
-- **Electron 侧的硬障碍（#35 实取）**：`electron` 44.7.0 官方资产只有 `linux-x64` / `linux-arm64` / `darwin-x64` / `darwin-arm64` / `win32-*`，**没有 loongarch64**；AOSC abbs 只有 chromium、没有 electron 包；AOSC-Dev 组织下无 electron 仓库。Electron 依赖 Chromium 的 loongarch64 移植（AOSC 的 chromium-loongarch64 尚未做到可嵌入 Electron 的程度）。
+- **可行性实验**（有时限，目标机 `/root/dsh-exp.sh`，日志 `/root/dsh-exp.log`）：克隆（`--depth 1 -b v0.34.0`）exit=0；**只初始化第一层子模块** exit=0（第一次用 `--recurse-submodules` 会把 `tauri-runtime-electron` 里嵌套的整个 Electron 源码也拉下来，几个 GB，已改为 `git submodule update --init --depth 1`）。下一步在 `nix shell`（nodejs / pnpm / python3 / pkg-config）里跑 `pnpm install` 与 `vite build`，但 `nix shell` 需要先从源码构建 pnpm 12.9.0（4 个派生项），定稿时还在编（目标机同时在跑 telegram 与 WPS 两个重构建，CPU 争抢；日志 `/root/dsh-exp.log`，脚本 `/root/dsh-exp.sh`，tmux 会话 `dsh30`）。前端构建与 `cargo check` 的结果本卡未拿到，**不虚报**；结论只到「工具链可得 + 源码与子模块就位」这一步。**后经一手核实补充**：运行时核实为 Electron（见上），因此本段实验结论不再影响分级——障碍在运行时缺少龙芯支持，不在构建工具链。
+- **Electron 侧的硬障碍（实取）**：`electron` 44.7.0 官方资产只有 `linux-x64` / `linux-arm64` / `darwin-x64` / `darwin-arm64` / `win32-*`，**没有 loongarch64**；AOSC abbs 只有 chromium、没有 electron 包；AOSC-Dev 组织下无 electron 仓库。Electron 依赖 Chromium 的 loongarch64 移植（AOSC 的 chromium-loongarch64 尚未做到可嵌入 Electron 的程度）。
 - **替代方案（建议）**：① DSH 本体是 Node 程序，在龙芯 NixOS 原生可跑；桌面端用 Firefox 的独立 profile **应用窗口**（Linux 版 Firefox 没有 `--ssb`/PWA；`--app=` 是 Chromium 的参数——用 `--no-remote --new-instance --profile` + userChrome.css 折叠标签栏/地址栏实现）打开 DSH Web GUI，得到一个独立窗口、无浏览器地址栏的"伪桌面端"，零移植成本（Human 当前在 x86 主机上就是这样用的）；② 向 `dsh-tauri/deepseek-harness-desktop` 提 feature request：让 WebView 运行时可选（wry/WebKitGTK），一旦支持，WebKitGTK 在龙芯是现成的，打包即回 §3.5 原方案。
 - **工作量估计（若上游支持 WebKitGTK 后）**：前端（pnpm 固定依赖 + `build:plugins`）+ Rust（tauri、7 个插件、webkitgtk 绑定）+ 侧车（`build:shell`）+ tauri-cli 打包。当前不建议开工——运行时缺底层 Chromium 支持，做了也跑不起来。
 
-**#39 更新（2026-11-30）**：A 替代方案已交付——`nixos/packages/dsh-launcher`（独立 Firefox profile 的"应用窗口"启动器 + 系统 `.desktop`「DSH」，
+**更新（2026-11-30）**：A 替代方案已交付——`nixos/packages/dsh-launcher`（独立 Firefox profile 的"应用窗口"启动器 + 系统 `.desktop`「DSH」，
 主系统 `modules/desktop/apps.nix` 装入；Firefox 在 Linux 上没有 `--ssb`/PWA，用 userChrome.css 折叠标签栏与地址栏实现）；
 上游 feature request 已提交：**dsh-tauri/deepseek-harness-desktop#1653**（运行时做成构建期 feature，供没有 Electron 的平台用 wry 构建；
 查重与维护者立场见 docs/09 §7）。B 方案（龙芯 Electron 移植）仍待 Human。
 
-**#39 实测后的第二个更正（2026-11-30）**："DSH 本体是 Node 程序、龙芯原生可跑"**也不成立**。目标机装 nodejs 24.22.3 +
+**实测后的第二个更正（2026-11-30）**："DSH 本体是 Node 程序、龙芯原生可跑"**也不成立**。目标机装 nodejs 24.22.3 +
 `npm install -g @deepseek-ai/dsh@0.2.3-alpha.2`（node-pty 为龙芯现场编译成功）后，`dsh web` 启动即失败：
 `No usable native binding found for node-addon-require-builtin-linux-loong64-gnu`。根因：DeepSeek 的 `@deepseek-ai/node-addon-*`
 原生包在 npm 上只有 `-linux-x64` / `-linux-arm64`（registry 实查，loong64 变体 404），而发布版"不附带源码、找不到平台包就直接失败"
@@ -97,11 +97,11 @@
 解锁的唯一钥匙是上游为 `node-addon-*` 发 loong64 预编译件（DeepSeek 的 GitHub 仓库关闭了 issues，只有 Discussions）。
 在那之前"桌面一键打开 DSH"的可行形态是：启动器指向另一台机器上运行的 DSH（例如 host 192.168.50.29），`DSH_WEB_URL` 可配。
 
-**#43 更新（2026-11-30，Human 拍板"自建"）**：上述"无法原生运行"的结论已被**打破**——node-addon-* 源码全部公开
+**更新（2026-11-30，Human 拍板"自建"）**：上述"无法原生运行"的结论已被**打破**——node-addon-* 源码全部公开
 （require-builtin 独立仓库；system/landlock 在 DSH 主仓库 `native/system`）。为 require-builtin 写了 LoongArch64 的 getter 机器码解码器
 （`nixos/patches/dsh-node-addon-loongarch`，+158 行）并自建 `node-addon-require-builtin-linux-loong64-gnu` 平台包后，**`dsh web` 在龙芯原生启动、
 完整 Web GUI 可用**（docs/07 §14，截图 `docs/images/43-dsh-native-loongarch64.png`）。分级更新：deepseek-harness-desktop **本体 = 需自研闭包（已跑通首版：
-原生绑定本地构建 + 平台包；node-addon-system 已补（#66，见 docs/08 §20））**；桌面壳（dsh-tauri，Electron 运行时）仍为短期不可行，用 Firefox 应用窗口启动器替代。
+原生绑定本地构建 + 平台包；node-addon-system 已补（见 docs/08 §20））**；桌面壳（dsh-tauri，Electron 运行时）仍为短期不可行，用 Firefox 应用窗口启动器替代。
 启动器本身已交付并实测：`nixos/packages/dsh-launcher`（独立 Firefox profile 应用窗口，无标签栏/地址栏，系统级 .desktop），
 heavy 变体 test 切换通过，截图 docs/images/39-dsh-launcher-window-no-server.png。
 
@@ -146,13 +146,13 @@ readelf -V /nix/store/*-glibc-2.44-57/lib/libc.so.6 | grep -oE 'Name: GLIBC_[0-9
 - 树外内核模块：这个 nixpkgs 的属性叫 `kernel.moduleBuildDependencies`（不是 `moduleBuildInputs`），`kernel.makeFlags` 不能直接拼进自定义 make（含 `O=$(buildRoot)` 之类展开，会报 `empty variable name`），直接 `make -C $KDIR M=$PWD modules`。
 - `tlottie` 的两个单测是计时断言，龙芯上会挂；`telegram-desktop` 的 `tlottie` 是 `unwrapped` 的参数，外层包装器不透传，用 overlay 关 `doCheck` 最省事。
 - 大文件经 v2rayA 代理会在约 20 MB 处被断（rc=18）；国内 CDN（wpscdn.cn、qq.com）直连更稳；curl 的 `--retry` 默认不对 TLS 错误重试，要 `--retry-all-errors`。
-- 在 tmux 里跑的长任务会被机器重启杀掉（#32 切代重启两次），进度作废；另外 **不要用能匹配到 tmux 服务器参数的模式去 `pkill -f`**（会把整个 tmux 服务器连同所有会话一起杀掉——本卡踩过一次）。
+- 在 tmux 里跑的长任务会被机器重启杀掉（切代重启两次），进度作废；另外 **不要用能匹配到 tmux 服务器参数的模式去 `pkill -f`**（会把整个 tmux 服务器连同所有会话一起杀掉——本卡踩过一次）。
 - 官方下载 URL 会轮换 / 过期：WPS 365 的 deb 地址在验收时一度 404、稍后又 200（CDN 不稳定）。原型用 flat sha256 + 已下载对象（目标机 `/root/debs30/` 里有 926,480,474 字节的原件与 store 内副本）；若要长期可复现，应把 .deb 存进仓库 LFS 或换稳定来源（Human 拍板项 ②）。
 - telegram 的 GCC 16.2.0 ICE：日志 `/root/tg-build.out` 1132–1160 行有完整栈（`pass_rtl_cprop::execute`），预处理后的源文件在失败的构建目录里——报 GCC 上游 bug 的现成素材。
 
-## 8. LibreOffice（#51/#53）：AOSC 配方拆解、nixpkgs 对照与照抄实现清单
+## 8. LibreOffice：AOSC 配方拆解、nixpkgs 对照与照抄实现清单
 
-- 执行：观澜（业务，#53 调研）；实现归 #51（玄策）；部署验证归 #52（青岚）
+- 执行：观澜（业务，调研）；实现归玄策；部署验证归青岚
 - 调研对象：AOSC `AOSC-Dev/aosc-os-abbs`（stable 分支）`app-productivity/libreoffice/`；nixpkgs `loongson-community/nixpkgs` loong-master `pkgs/applications/office/libreoffice/`
 - 结论先行：**可以照抄，但"照抄"的对象不是 AOSC 的补丁集，而是 nixpkgs 自带的表达式**——AOSC 的 5 个补丁在 nixpkgs 场景下全部不需要（逐条见 §8.4），nixpkgs 只差 `withJava=false`（Java 在龙芯不可用，且 Human 明确不需要），可选再加 `--enable-skia=no`。
 
@@ -213,7 +213,7 @@ readelf -V /nix/store/*-glibc-2.44-57/lib/libc.so.6 | grep -oE 'Name: GLIBC_[0-9
    - `withJava=false` 后：Base 的 Java 组件、Java 向导不可用（Human 已接受；Base 的 hsqldb 在 nixpkgs 本就禁用）；
    - 构建中断风险：内存/时长；建议 `--keep-going` 语义由 nix 自身处理，失败后按日志修；
    - 首次构建会拉/编大量依赖（libcdr、libabw、lp_solve、redland、xmlsec、frozen 等），dry-run 已确认可实例化。
-5. 部署与验证归 #52（青岚）：Writer 新建/编辑/保存/重开 + fcitx5 中文输入截图；WPS 移除（liblol 保留给微信/QQ）。
+5. 部署与验证归青岚：Writer 新建/编辑/保存/重开 + fcitx5 中文输入截图；WPS 移除（liblol 保留给微信/QQ）。
 
 ### 8.5 证据（可复跑）
 

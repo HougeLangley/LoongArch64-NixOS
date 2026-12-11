@@ -1,6 +1,6 @@
-# 13. 龙芯笔记本 3A6000：NixOS 二进制缓存打包机与分发（#58，2026-12-01 起）
+# 13. 龙芯笔记本 3A6000：NixOS 二进制缓存打包机与分发（2026-12-01 起）
 
-> 目标（Human #58）：把龙芯笔记本 3A6000 变成 LoongArch64-NixOS 的**打包机**，持续构建二进制包并按 NixOS 官方方式
+> 目标（Human 原话）：把龙芯笔记本 3A6000 变成 LoongArch64-NixOS 的**打包机**，持续构建二进制包并按 NixOS 官方方式
 > 签名分发；台式机直接用预编译包安装；分发站点页面易懂；仓库文档同步 GitHub。
 
 ## 13.1 架构（三台机器，各管一段）
@@ -84,7 +84,7 @@ nix.settings = {
 | unfree 包 | QQ / 微信 / WPS 全部发布（Human 2026-12-01 拍板）；再分发许可以厂商条款为准，落地页与本文如实标注 | 已发布（首批 3 条） |
 
 笔记本模块与脚本都在公开仓库里：`nixos/modules/laptop.nix`（主机名、Wi-Fi、rtw89、关 greetd）、`nixos/modules/cache-node.nix`、`nixos/cache-node/{publish,gc,update}.sh`，
-flake 输出 `nixosConfigurations.loongarch64-laptop`。脚本用 `builtins.readFile` 内联进 store——flake 的 git 复制对意向添加（`git add -N`）的文件不稳定，引用源码树路径会拿到旧内容（#58 实测）。
+flake 输出 `nixosConfigurations.loongarch64-laptop`。脚本用 `builtins.readFile` 内联进 store——flake 的 git 复制对意向添加（`git add -N`）的文件不稳定，引用源码树路径会拿到旧内容（实测）。
 笔记本当前运行 `ypishk6q…`（2026-12-01 22:50 切换，SSH 不断、缓存盘挂载、greetd 移除、三个 timer 就位、`is-system-running` = running）。
 
 ## 13.7 验证记录
@@ -99,7 +99,7 @@ flake 输出 `nixosConfigurations.loongarch64-laptop`。脚本用 `builtins.read
 | **台式机 substituter 实测命中** | throwaway store：`nix copy --from https://loongarch64nix.homebrewloongarch64.site/cache --to 'local?root=/tmp/cachetest' --option trusted-public-keys loongarch64nix-cache-1:… bzip2-1.0.8-man` → COPY_EXIT=0（签名校验通过，路径落盘） |
 | 笔记本 → VPS rsync | 进行中（14:04 UTC 起）：VPS 入站 ~0.2–0.5 MB/s，首批 6.5 GB 预计数小时至 10 小时；narinfo 先到，NAR 陆续补齐——同步完成前，未到 NAR 的包客户端会"ignored, not in cache"并回退上游，不影响正确性 |
 
-## 13.8 扩展：上游版本自动巡检接入发布流程（#62，2026-12-02）
+## 13.8 扩展：上游版本自动巡检接入发布流程（2026-12-02）
 
 发布管线前面加了一道巡检：`loongarch64nix-check-updates.timer`（每日 02:30，先于 publish）用 nvchecker 2.22 检查 7 个上游源
 （我们自钉版本的 liblol / la_ow_syscall / kernel.org stable，nixpkgs 龙芯分支 HEAD，以及 libreoffice / telegram / caelestia 的对照源），
@@ -108,9 +108,9 @@ flake 输出 `nixosConfigurations.loongarch64-laptop`。脚本用 `builtins.read
 nixpkgs 提供的包随每日 publish 跟随分支 HEAD 自动更新。架构、配置与端到端用例（内核 7.3.7）见 `docs/14-autoupdate.md`。
 
 
-## 13.9 源设计：NixOS-Unstable 独立分发源（#71，2026-12-02 设计稿）
+## 13.9 源设计：NixOS-Unstable 独立分发源（2026-12-02 设计稿）
 
-按 Human #67 要求「在 VPS 专门创建一个源是 NixOS-Unstable 的，不要与目前的相混」，独立源设计如下
+按 Human 要求「在 VPS 专门创建一个源是 NixOS-Unstable 的，不要与目前的相混」，独立源设计如下
 （完整评估与规划见 `docs/15-unstable.md`；本阶段是设计稿，尚未在 VPS 落地）：
 
 | 项 | stable（现有，§13.1） | unstable（设计） |
@@ -138,7 +138,7 @@ nixpkgs 提供的包随每日 publish 跟随分支 HEAD 自动更新。架构、
 **回滚**：客户端删掉 unstable 的 substituter 与公钥即可；服务器注释 nginx `location /cache-unstable/`；
 笔记本停用 unstable timer 并删除其文件缓存。stable 全程不受影响。
 
-## 13.10 发布后一小时内拉不到新包：负缓存与发布顺序（#94，2026-12-11）
+## 13.10 发布后一小时内拉不到新包：负缓存与发布顺序（2026-12-11）
 
 **现象**：产物刚发布完，谁先去拉新包，谁就提示「路径无效（path is not valid）」——重试、换网络都没用，
 看着完全不像网络问题。过大约一小时自己又好了。
@@ -161,7 +161,7 @@ nixpkgs 提供的包随每日 publish 跟随分支 HEAD 自动更新。架构、
    的索引要晚到约 7 分钟，GiB 级闭包要数十分钟。**所以请以发布脚本末尾的「✓ …narinfo HTTP 200，签名 …」
    作为发布完成标志，看到之后再拉**；在那之前查到的人（我们的机器 60 秒后自愈；其他机器按上面删缓存文件）。
 
-## 13.11 公网缓存不得包含带个人凭证的产物（#101，2026-12-11）
+## 13.11 公网缓存不得包含带个人凭证的产物（2026-12-11）
 
 **规定（Human 决定，全员须知）**：分发服务器的两套公网二进制缓存（`/cache/` 与 `/cache-unstable/`）里，
 只允许存在**不带 Human 个人凭证**的 chromium；任何带个人凭证的产物都不得发布到公网缓存，也不得手工推上去。
@@ -191,6 +191,6 @@ nixpkgs 提供的包随每日 publish 跟随分支 HEAD 自动更新。架构、
   `nixos/scripts/chromium/revoke-google-artifacts.sh --drv <其派生项> --apply-local` 把它从缓存源目录移除，再发布。
 - 发现公网上已经有了带凭证的产物：按 docs/18 §18.9.3 撤回（`--apply-local --apply-vps --verify`），并检查它怎么上去的。
 
-**执行记录**：带凭证版 chromium 158（`qf3px2hy…` 与配套 `rzvfq9fz…`）已于 2026-12-11 从两套公网缓存撤下（#101）——两套缓存里
+**执行记录**：带凭证版 chromium 158（`qf3px2hy…` 与配套 `rzvfq9fz…`）已于 2026-12-11 从两套公网缓存撤下——两套缓存里
 narinfo 与 NAR 均 404，无凭证版仍 200；缓存源目录已移除；带凭证版只保留在龙芯台式机与笔记本私有备份（细节见 docs/18 §18.9.3）。
 每日发布脚本在签名之后、同步之前还有一道名单检查（闭包将来若带进带凭证产物，发布会被拒绝并以非零退出，告警链路会报）。

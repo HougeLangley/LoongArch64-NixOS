@@ -1,10 +1,10 @@
-# 20. 即时更新管线：自定义产物自动发布 + 台式机零本地编译（#84）
+# 20. 即时更新管线：自定义产物自动发布 + 台式机零本地编译
 
 > 读者：要把一个刚构建好的自定义产物（chromium、内核、electron/DSH 等）发布出去、让台式机直接拉二进制的人。
 > 状态（2026-12-10 14:25，白砚返工后修订）：**工具与流程已落地并全链路实测**——publish-artifact.sh 在
 > 笔记本真机上对 chromium 双输出完成幂等发布（双腿 + 公网 narinfo 验证全过，23 秒）；verify-pull.sh 改为
 > 双模式（默认带钥进隔离 store，任何用户可用；`--system-config` 进 daemon store 验收机器配置），
-> 日常普通用户双侧实测通过；台式机 nix.conf 双源固化已入库，待随 #83 的台式机 switch 一起部署
+> 日常普通用户双侧实测通过；台式机 nix.conf 双源固化已入库，待随台式机内核 switch 一起部署
 > （原因见 §20.4）。
 
 ## 20.1 目标与范围
@@ -39,7 +39,7 @@ publish-artifact.sh --cache both --paths-file /root/paths.txt
 publish-artifact.sh --cache both --dry-run <路径...>
 ```
 
-- `--cache stable|unstable|both`（默认 both，先 stable 后 unstable——chromium 先例，#82 seq 296–300）：
+- `--cache stable|unstable|both`（默认 both，先 stable 后 unstable——chromium 先例，线程 seq 296–300）：
   stable 腿 → `/srv/loongarch64nix-cache`（密钥 `loongarch64nix-cache-1`）→ VPS `/srv/http/cache/`；
   unstable 腿 → `/srv/loongarch64nix-cache-unstable`（密钥 `loongarch64nix-unstable-cache-1`）→ VPS `/srv/http/cache-unstable/`。
 - **签名即闭包**：`nix copy --to file://…?compression=zstd&compression-level=5&secret-key=…` 把给定路径的
@@ -47,12 +47,12 @@ publish-artifact.sh --cache both --dry-run <路径...>
 - **多输出防呆**：`nix copy` 只带给定路径的运行时引用；内核这类包的 `modules`/`dev` 等非运行时输出
   **必须显式逐个列出**（`publish-kernel-demo.sh` 的教训），脚本头部注释与本文 §20.6 都写明。
 - **配额闸门**：unstable 腿签名后、同步前检查缓存总量，超 20 GiB 拒绝发布（`UNSTABLE_FORCE=1` 可越过，
-  与 unstable-build/publish.sh 同一纪律，#77）。
+  与 unstable-build/publish.sh 同一纪律）。
 - **公网验证**：同步后对每个顶层路径 `curl <缓存URL>/<hash>.narinfo`，必须 HTTP 200 且 `Sig:` 行的
   密钥名等于该缓存的密钥名（narinfo 签名格式是 `Sig: <密钥名>:<base64>`，冒号分隔——本卡初版脚本
   曾把冒号当成点号导致验证全挂，夹具抓到后修正）。
 - **失败告警**：任一脚失败时自动调用 `unstable-build/notify-failure.sh --stage publish`（存在才调；
-  台账进 `/srv/unstable-build/failures.jsonl` 并随状态页发布，#81 链路复用）。
+  台账进 `/srv/unstable-build/failures.jsonl` 并随状态页发布，链路复用）。
 - `--bw` 默认 450 KB/s（VPS 入站实测 ~0.4–0.5 MB/s，docs/13 §13.4）；chromium 级产物（192 MB nar）
   上传约 7–10 分钟，属正常。
 - 路径/密钥/URL/配额全部可用环境变量覆盖（`STABLE_CACHE`/`UNSTABLE_KEY`/…），夹具测试与未来的
@@ -98,9 +98,9 @@ loong-master rev 的构建（与台式机锁定的 nixpkgs rev 不同 → 路径
 
 - 台式机的 `nix-daemon.service` 带 `X-Restart-Triggers`（实测），nix.conf 一变，`nixos-rebuild switch`
   会重启 nix-daemon。
-- 2026-12-10 当天台式机正在跑 #83 内核 full-LTO 构建与 dsh cargo 构建（且 12:52 已被桌面会话重启杀过一次，
+- 2026-12-10 当天台式机正在跑内核 full-LTO 构建与 dsh cargo 构建（且 12:52 已被桌面会话重启杀过一次，
   docs/19 §19.4）；本卡**不在构建中途抢跑**。
-- 落地路径：本卡改动随仓库提交进入 GitHub → 台式机部署源 `/root/nixos-git` 拉新 → 搭 #83 计划内的
+- 落地路径：本卡改动随仓库提交进入 GitHub → 台式机部署源 `/root/nixos-git` 拉新 → 搭计划内的
   `nixos-rebuild boot`（docs/19 §19.5）一起生效。
 - 部署后验收（在台式机上，**以日常普通用户身份**跑——trusted-users 只有 root，普通用户通过
   才是固化真正生效）：`verify-pull.sh --cache both --pull --system-config <任一不在本地的 unstable 路径>`
@@ -138,7 +138,7 @@ telegram-desktop 7.4.7（`y64ji56v…`，只发布了 unstable 源；本地事�
 # --system-config --pull（daemon store）：nix copy 被拒并给出明确提示 → VERIFY-PULL FAIL（预期，固化前）
 ```
 
-**固化部署后复测（#84 登记项 C，2026-12-11 01:35 闭环）**：nix.nix 双源配置随 #83/桌面切换在 12-10 晚
+**固化部署后复测（登记项 C，2026-12-11 01:35 闭环）**：nix.nix 双源配置随内核/桌面切换在 12-10 晚
 部署生效（台式机 `/etc/nix/nix.conf` 实测已含 cache-unstable substituter 与 unstable 公钥）。同一
 日常普通用户、同一路径、daemon store 事先仍无此路径：
 
@@ -162,7 +162,7 @@ publish-artifact.sh --cache both <chromium-unwrapped> <chromium-unwrapped-sandbo
 全部完成：目标=both，2 个顶层路径已发布并验证    PUBART_RC=0（23 秒）
 ```
 
-与 #82 原始脚本 `/root/ch82-publish.sh` 的模式对照（2026-12-10 读原文核对）：核心动作完全一致
+与原始脚本 `/root/ch82-publish.sh` 的模式对照（2026-12-10 读原文核对）：核心动作完全一致
 （`nix copy --to file://…?compression=zstd&compression-level=5&secret-key=…` → `rsync -aW --partial`），
 本脚本在其上加了 `--cache` 选择、限速可调（原脚本 stable 腿不限速、unstable 450；本脚本默认两腿 450，
 `--bw` 可改）、发布后公网 narinfo 逐路径验证、20G 配额闸门的独立退出码（13）、失败告警钩子、dry-run
@@ -171,7 +171,7 @@ publish-artifact.sh --cache both <chromium-unwrapped> <chromium-unwrapped-sandbo
 ## 20.6 即时更新标准流程（新产物 → 台式机可拉取）
 
 1. **构建**（专项卡驱动）：chromium `nix build .#chromiumLoong`（docs/18）；内核 `nix build .#linux-kernel-org`
-   （docs/19）；DSH/electron（#82 第二项，青岚）。
+   （docs/19）；DSH/electron（青岚）。
 2. **发布**（构建机上，需签名私钥）：`publish-artifact.sh --cache both <产物顶层路径…>`
    ——多输出包把 `modules`/`dev` 等输出全部列出。
 3. **客户端验证**（台式机）：`verify-pull.sh --cache both --pull <路径>`；固化后用 `--system-config` 再验一遍。
@@ -190,12 +190,12 @@ publish-artifact.sh --cache both <chromium-unwrapped> <chromium-unwrapped-sandbo
 - 台式机每日 `nix.gc --delete-older-than 7d`：验证拉取的临时路径（如本节的 telegram 7.4.7）不引用不保留，
   会被自然回收。
 - 台式机部署源是 `/root/nixos-git`（GitHub 克隆 + 身份回填），`/root/nixos` 是旧副本不能当部署源
-  （docs/19 §19.5）——本卡的 nix.nix 固化要经 GitHub 提交进入 `/root/nixos-git` 才会被 #83 的部署带上；
-  **因此仓库提交必须发生在 #83 switch 之前**（白砚验收提醒，2026-12-10）。
+  （docs/19 §19.5）——本卡的 nix.nix 固化要经 GitHub 提交进入 `/root/nixos-git` 才会被台式机的部署带上；
+  **因此仓库提交必须发生在台式机 switch 之前**（白砚验收提醒，2026-12-10）。
 - 台式机 `trusted-users = root`：daemon 忽略非 trusted user 的 CLI 公钥覆盖（§20.2）——「谁能拉、
   用什么模式拉」以该节为准。
 
-## 20.8 手工产物台账与保留标记（#93，2026-12-11）
+## 20.8 手工产物台账与保留标记（2026-12-11）
 
 - **台账**：`publish-artifact.sh` 每次完整成功发布后往 `/srv/unstable-build/manual.jsonl` 追加一条
   `{ts, batch:"manual", caches, paths, versions, bytes, keep_until}`（dry-run/失败不写；`--keep-until YYYY-MM-DD`
@@ -207,7 +207,7 @@ publish-artifact.sh --cache both <chromium-unwrapped> <chromium-unwrapped-sandbo
   expr 变了会重建、没变仍跳过；无 expr_hash 的老记录对带 expr 的队列项判未完成（无法证明表达式未变，
   当前 rev 的老记录已在部署时用「输出路径与当前 expr 求值一致」核验后补记哈希，不冤枉重建）。
 
-## 20.9 发布后拉不到新包怎么办（#94，2026-12-11）
+## 20.9 发布后拉不到新包怎么办（2026-12-11）
 
 一句话：先别慌着重试——这是 Nix 把「查不到」在本地记了一小时（负缓存），不是网络或签名坏了。
 

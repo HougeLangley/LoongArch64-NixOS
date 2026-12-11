@@ -1,6 +1,6 @@
-# 16. pnpm 的 LoongArch64 支持：调研、构建、上游与维护（#69，2026-12-02）
+# 16. pnpm 的 LoongArch64 支持：调研、构建、上游与维护（2026-12-02）
 
-> 读者：第一次接触 pnpm 与 NixOS 打包的人。本文所有结论都有命令输出作证，输出摘录在 #69 Thread。
+> 读者：第一次接触 pnpm 与 NixOS 打包的人。本文所有结论都有命令输出作证，输出摘录自当时实测线程。
 > 配方与脚本：`nixos/patches/pnpm/`（`package.nix`、`flake.nix`、`update.sh`、`README.md`）。
 
 ## 16.1 问题是什么
@@ -22,7 +22,7 @@ Human 的原话：「我们的 dsh 在台式机上是没有 pnpm 的，这个应
 
 | 大版本 | 形态 | 龙芯能否直接用 | 证据 |
 |---|---|---|---|
-| ≤ 10 | 纯 JS（CJS），用系统 Node 跑 | 能 | #43 在台式机 `npx -y pnpm@9.15.9` 构建过 require-builtin；nixpkgs `pnpm_10`（10.34.7）龙芯 9 秒建成 |
+| ≤ 10 | 纯 JS（CJS），用系统 Node 跑 | 能 | 此前在台式机 `npx -y pnpm@9.15.9` 构建过 require-builtin；nixpkgs `pnpm_10`（10.34.7）龙芯 9 秒建成 |
 | 11 | 纯 JS（ESM，`dist/pnpm.mjs`），用系统 Node 跑 | 能 | nixpkgs `pnpm_11`（11.27.0）在台式机 store 里现成，`pnpm --version` = 11.27.0；registry 上 `pnpm@11.28.5` 的 optionalDependencies 为空（n=0） |
 | ≥ 12 | **只有原生单文件可执行**：npm 包 `pnpm` 只是壳，`package.json#bin` 指向 `@pnpm/exe.<os>-<arch>[-musl]`（Node SEA：Node 运行时 + pnpm JS 打成一个二进制，由 pnpm 的 Rust 启动器承载）；`dist/` 里没有 JS 入口 | **12.23.0 起能**（见下） | 解包 `pnpm-12.25.1.tgz`：`dist/` 只有 `node-gyp-bin/` 与 `node_modules/`（get-pnpm、node-gyp），`native-binary.mjs` 的 `PLATFORMS` 表决定用哪个 exe |
 
@@ -59,7 +59,7 @@ NixOS 没有 `/lib64`、没有全局 lib 目录，所以 exec 不到。NixOS 跑
 
 | 路径 | 结果 | 耗时 | 证据 |
 |---|---|---|---|
-| `npx -y pnpm@9.15.9`（纯 JS） | ✅ | 秒级 | #43 |
+| `npx -y pnpm@9.15.9`（纯 JS） | ✅ | 秒级 | 此前实测 |
 | nixpkgs `pnpm_10`（10.34.7） | ✅ 建成 | 9.1 s | store `m7lhq4q6…-pnpm-10.34.7` |
 | nixpkgs `pnpm_11`（11.27.0） | ✅（store 已有） | 1.9 s | `qf9bxhjif…-pnpm-11.27.0`，`--version` = 11.27.0 |
 | `npm i -g pnpm@12.25.1`（官方 loong64 exe） | ❌ exec 127（无 /lib64） | 5.3 s 装完 | 16.2.3 |
@@ -96,7 +96,7 @@ NixOS 没有 `/lib64`、没有全局 lib 目录，所以 exec 不到。NixOS 跑
 ## 16.6 部署到台式机（已做，可回退）
 
 - 以 DSH 的安装用户执行 `nix profile add /nix/store/4cyg53bk…-pnpm-12.25.1`（`nix profile list` 可见）。NixOS 会话 PATH 里有
-  `~/.local/state/nix/profile/bin`（`~/.nix-profile/bin` 是同一处），所以 `dsh plugin` 直接找得到；profile 本身是 GC 根，#63 的每日 GC 不会回收它。
+  `~/.local/state/nix/profile/bin`（`~/.nix-profile/bin` 是同一处），所以 `dsh plugin` 直接找得到；profile 本身是 GC 根，每日 GC 不会回收它。
 - 回退：`nix profile remove pnpm`。
 - 声明式接线（推荐长期做法，不在本卡写域）：主 flake 加 `pnpm = pkgs.callPackage ./patches/pnpm/package.nix {}`，`environment.systemPackages = [ pnpm ]`；
   或者直接采用 16.7 的 nixpkgs 补丁后用 `pkgs.pnpm`。
@@ -108,7 +108,7 @@ NixOS 没有 `/lib64`、没有全局 lib 目录，所以 exec 不到。NixOS 跑
 |---|---|---|
 | pnpm 上游（pnpm/pnpm） | **不需要 PR** | 龙芯支持已由 #14683 合并（2026-11-19），12.23.0 起每个版本发布 `@pnpm/exe.linux-loong64`。唯一剩余缺口 `@pnpm/napi` 的 loong64 构建（可选加速件，缺它回退 JS）——可作为后续独立贡献，不影响本卡 |
 | loongson-community/nixpkgs | **补丁已备好，提交需 Human 拍板** | 现状 `pnpm`（12.9.0）在龙芯只能 Rust 源码构建（无缓存、极慢、aws-lc 风险）；提案在 loongarch64 上改走官方 loong64 原生包：新增 `pkgs/development/tools/pnpm/generic-exe.nix`，`default.nix` 的 `callPnpm` 在 `isLoongArch64` 时选它（+102/−1，对 loong-master `0ff1aae`）。已验证：`nix-instantiate --parse` 通过、`pnpm_10`/`pnpm_11` 的 outPath 与 nixpkgs 原值相同、`pnpm_12` eval 为 12.25.1/binaryNativeCode/loongarch64-linux、构建 installCheck 通过、diff 在干净副本上 `patch -p1 --dry-run` 无冲突。渠道实测：该仓库 PR 开着（外部贡献者 PR #15 在列），搜索 `pnpm` 相关 PR 为 0（无重复）。**这是以 Human 的 GitHub 账号对外发言，本卡不代发**；文件在 `nixos/patches/pnpm/nixpkgs/` 与 `nixpkgs-pnpm-loong64.patch`，提 PR 时去掉文件头部的 "Proposal" 注释即可 |
-| NixOS `nix-ld` | 不提 | 龙芯编不过是上游 cc-rs/nolibc 的问题，没有稳定复现环境分析，按 #61 的教训（无稳定复现不发帖）暂不报 |
+| NixOS `nix-ld` | 不提 | 龙芯编不过是上游 cc-rs/nolibc 的问题，没有稳定复现环境分析，按此前教训（无稳定复现不发帖）暂不报 |
 
 ## 16.8 自维护方案与版本跟随
 
@@ -116,7 +116,7 @@ NixOS 没有 `/lib64`、没有全局 lib 目录，所以 exec 不到。NixOS 跑
   它会先确认上游该版本的 optionalDependencies 仍含 `@pnpm/exe.linux-loong64`（否则拒绝——12.23.0 之前的 12.x 没有龙芯件），
   再取两个 tarball 的 SRI 哈希写回 `package.nix` 并构建验证。已实测：同版本重跑 → 配方逐字节不变、同 store path。
 - 版本策略：跟随 registry `latest`（当前 12.25.1；`next-12` 预发布道不用）。pnpm 每个版本与 `@pnpm/exe.*` 同步发布，所以不会出现"有壳没二进制"的半版本。
-- 巡检：建议在 #62 的 `nixos/cache-node/nvchecker.toml` 加一条 pnpm 的 github 源（不在本卡写域，已提请该文件负责人），检出新版本后人工跑 `update.sh`。
+- 巡检：建议在 `nixos/cache-node/nvchecker.toml` 加一条 pnpm 的 github 源（不在本卡写域，已提请该文件负责人），检出新版本后人工跑 `update.sh`。
 - DSH 升级（`npm update -g @deepseek-ai/dsh`）不影响 pnpm；反之亦然。DSH 仓库自己开发用的 `packageManager` 钉在 pnpm 11.x（纯 JS），与运行时插件安装无关。
 - 若上游将来停止发布 loong64 exe（`update.sh` 会第一时间报出来）：退路是 nixpkgs `pnpm_11`（纯 JS，龙芯可用），代价是停在 11 大版本。
 

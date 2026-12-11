@@ -2,7 +2,7 @@
 
 - 日期：2026-11-28
 - 执行：玄策（编程）
-- 关联任务：#8 编写 NixOS LoongArch64 配方并构建通过（替代 #3）
+- 关联任务：编写 NixOS LoongArch64 配方并构建通过
 - 机器：`ssh root@192.168.50.14`（龙芯 3A6000 Arch Linux liveUSB，详见 `01-environment.md`）
 
 本文所有输出均为 liveUSB 上的实测摘录。复现脚本见 §8。
@@ -383,4 +383,4 @@ nix flake check
 - `nixos-install` 的 `--system`/`--flake` 构建都是以 `--store /mnt` 进行，并把 liveUSB 的 `/nix/store` 作为额外 substituter（脚本内 `sub="auto?trusted=1"`）。
 - systemd-boot 首装会尝试 `efibootmgr` 写 NVRAM；若固件不支持，把 `boot.loader.efi.canTouchEfiVariables` 改为 `false` 重建（装到 `EFI/BOOT/BOOTLOONGARCH64.EFI`）。
 - `/nix` 是内存盘：liveUSB 重启后要按 §8 重装 Nix 再构建（约 5 分钟）。
-- 首次登录：用户 `user`，SSH 公钥为 host 机的 `~/.ssh/id_ed25519.pub` / `id_rsa.pub`（root 同样可用密钥直登）。控制台/sudo 密码见团队 Thread（玄策在 #8 Thread 交付时附上），登录后请立即 `passwd` 修改。
+- 首次登录：用户 `user`，SSH 公钥为 host 机的 `~/.ssh/id_ed25519.pub` / `id_rsa.pub`（root 同样可用密钥直登）。控制台/sudo 密码见团队 Thread（玄策在交付时附上），登录后请立即 `passwd` 修改。

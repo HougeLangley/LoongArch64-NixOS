@@ -1,7 +1,7 @@
-# 12. 龙芯笔记本 3A6000：NixOS 基础系统安装（#54 / #55，2026-12-01）
+# 12. 龙芯笔记本 3A6000：NixOS 基础系统安装（2026-12-01）
 
-> 目标（Human #54）：给龙芯笔记本 3A6000（192.168.50.244）装 NixOS 基础系统；此机未来用途是 Caelestia 桌面应用的二进制缓存与 VPS 分发节点（本轮只做基础系统）。
-> 执行卡 #55（青岚）。**本机安装过程发生了一起并发执行事故，造成目标盘原数据损毁，见 §7，如实记录。**
+> 目标（Human 原话）：给龙芯笔记本 3A6000（192.168.50.244）装 NixOS 基础系统；此机未来用途是 Caelestia 桌面应用的二进制缓存与 VPS 分发节点（本轮只做基础系统）。
+> 执行（青岚）。**本机安装过程发生了一起并发执行事故，造成目标盘原数据损毁，见 §7，如实记录。**
 
 ## 12.1 结果一览
 
@@ -40,8 +40,8 @@
 
 ## 12.4 内存约束与安装方案（与 docs/02–03 的差异点）
 
-- 另一线（#54 知微）先把 Nix 装进 liveUSB 的 32G tmpfs `/nix` 并把 20 GB 闭包拷了进去，导致 **MemAvailable 仅 ~440 MB**（无 swap，OOM 边缘）。
-- 因此 #55 的脚本不走「tmpfs 里再拷一遍」：先分区挂载，再在笔记本上用现有 nix 执行 `nix copy --from ssh-ng://root@192.168.50.14 --to local?root=/mnt <闭包>`，让闭包从 .14 直接落到磁盘 store；挂载后先 `dd` 一个 12G swapfile 临时缓解；安装完删除 swapfile。这份脚本（`/tmp/install55.sh`，含序列号二次核对与 iwd .psk 复制）**最终没有被执行**——实际执行的是另一会话的同名脚本（见 §7）。
+- 另一线（知微）先把 Nix 装进 liveUSB 的 32G tmpfs `/nix` 并把 20 GB 闭包拷了进去，导致 **MemAvailable 仅 ~440 MB**（无 swap，OOM 边缘）。
+- 因此安装用的脚本不走「tmpfs 里再拷一遍」：先分区挂载，再在笔记本上用现有 nix 执行 `nix copy --from ssh-ng://root@192.168.50.14 --to local?root=/mnt <闭包>`，让闭包从 .14 直接落到磁盘 store；挂载后先 `dd` 一个 12G swapfile 临时缓解；安装完删除 swapfile。这份脚本（`/tmp/install55.sh`，含序列号二次核对与 iwd .psk 复制）**最终没有被执行**——实际执行的是另一会话的同名脚本（见 §7）。
 
 ## 12.5 实际执行的安装（另一会话，tmux `i55`，16:36–16:51）
 
@@ -74,13 +74,13 @@ systemctl is-system-running → degraded（greetd、v2raya 两个单元失败，
 ## 12.7 事故记录：并发执行与目标盘数据损毁（如实）
 
 **时间线（本地时间）**
-- 07:19 #55 分派给青岚；07:28 探测完成、笔记本专用闭包在 .14 构建成功；07:50 发现 #54（知微）也在同一台机备料，PMO seq 4 裁定「**唯一执行者 = 青岚（#55）**，#54 只做独立复核」；知微确认。
-- 07:35–08:52 两条线都在等 Human 对「直接抹 / 先备份 / 双系统」的拍板（nvme0n1 上有 AOSC OS 14.0.1 + /home/houge 774 GB；Human #54 原话没有「可以抹掉整个 nvme」字样）。我另用 askHuman 递了决策卡。
+- 07:19 安装卡分派给青岚；07:28 探测完成、笔记本专用闭包在 .14 构建成功；07:50 发现知微也在同一台机备料，PMO seq 4 裁定「**唯一执行者 = 青岚**，另一线只做独立复核」；知微确认。
+- 07:35–08:52 两条线都在等 Human 对「直接抹 / 先备份 / 双系统」的拍板（nvme0n1 上有 AOSC OS 14.0.1 + /home/houge 774 GB；Human 此前原话没有「可以抹掉整个 nvme」字样）。我另用 askHuman 递了决策卡。
 - 15:5x mem_pmo **自动批准**方案 A（抹盘），条件是「抹盘前必须抢救」（<10 GB 的源码/证据/文档）。
 - 16:00–16:11 我完成核心集抢救：`houge-core.tar` 6.16 GB（276,630 条目）→ `.14:/root/laptop55-salvage/`；知微同期（16:05–16:30）用 rsync 做了另一份抢救 → `.14:/root/laptop54-backup/`（标称 93 GB，infra 部分实际未落地，见下）。
 - 16:14 起 我开始抢救 infra 仓库（排除可重建的 kernel*/ci/brew-build*）。量得 infra/.git 实测 **145 GB**（历史里含 bottle 二进制），.14 只剩 21 GB，于是 16:44 停流并删除半成品（半成品按 tar 字母序全是 .git 的 pack，非 .git 内容尚未开始传输）。
 - **16:36–16:51 lead 的另一会话在 tmux `i55` 运行它自己的 `/tmp/install55.sh`**：重做 p1、重做 p2（AOSC 文件系统被 mkfs），复制 .psk，nixos-install 完成。其 umount 直接掐断了我的抢救流。
-- 16:5x 机器被重启（非 #55 执行）进入 NixOS。
+- 16:5x 机器被重启（非安装线执行）进入 NixOS。
 
 **后果（以 .14 上两份抢救物的实测为准）**
 - 幸存 A：`/root/laptop55-salvage/houge-core.tar` 6.16 GB（青岚，16:11 校验）——dsh-src 1.7G、dsh-src.bak-rc2 1.5G、infra-evidence 2.9G、文档 18M、图片 2M。
@@ -96,8 +96,8 @@ systemctl is-system-running → degraded（greetd、v2raya 两个单元失败，
 
 ## 12.8 遗留
 
-1. **本地无登录路径**：greeter 配置为 `cage -s -- foot -- tuigreet --cmd start-hyprland`（桌面变体同款），在本机启动即退出（greetd 日志：`greeter exited without creating a session`，反复重启撞 start-limit）；GPU 为龙芯集成显示控制器（PCI 0014:7a36，`loongson` DRM 已初始化，HDMI-A-1 connected/enabled），cage 退出原因需在 logind 会话内复现。桌面配置同时禁用了 tty1 的 getty。→ 需另卡：笔记本 greeter/显示 bring-up，或先加 `getty@tty2` 兜底。**青岚 #57 实测补充**：greetd.service 为声明式只读文件（/etc/systemd/system 整体 RO——disable/mask/编辑全被拒），禁用需配方层：/nixos-laptop55/laptop.nix（.14 部署副本，见第 4 条）设 `services.greetd.enable = false` 或移除模块后重建。
-2. **v2raya.service 启动即退出 — 已由 #57 修复（2026-12-01 20:1x）**：根因 = 首次运行缺 geoip/geosite 资产 → 联网下载 → 早启 DNS 未就绪（wlan0 未完成认证/DHCP）→ exit 1 循环（start-limit）。修复：geoip.dat（/etc/v2raya 既有）复制 + geosite.dat 下载至 /root/.local/share/v2raya/——资产落盘后 v2raya 不再依赖启动时序的 DNS；现 active ✓、2017 端口监听 ✓；代理转发需 Human 配节点（v2raya.db 全新 4096B，与桌面机同款待办）。
+1. **本地无登录路径**：greeter 配置为 `cage -s -- foot -- tuigreet --cmd start-hyprland`（桌面变体同款），在本机启动即退出（greetd 日志：`greeter exited without creating a session`，反复重启撞 start-limit）；GPU 为龙芯集成显示控制器（PCI 0014:7a36，`loongson` DRM 已初始化，HDMI-A-1 connected/enabled），cage 退出原因需在 logind 会话内复现。桌面配置同时禁用了 tty1 的 getty。→ 需另卡：笔记本 greeter/显示 bring-up，或先加 `getty@tty2` 兜底。**青岚实测补充**：greetd.service 为声明式只读文件（/etc/systemd/system 整体 RO——disable/mask/编辑全被拒），禁用需配方层：/nixos-laptop55/laptop.nix（.14 部署副本，见第 4 条）设 `services.greetd.enable = false` 或移除模块后重建。
+2. **v2raya.service 启动即退出 — 已修复（2026-12-01 20:1x）**：根因 = 首次运行缺 geoip/geosite 资产 → 联网下载 → 早启 DNS 未就绪（wlan0 未完成认证/DHCP）→ exit 1 循环（start-limit）。修复：geoip.dat（/etc/v2raya 既有）复制 + geosite.dat 下载至 /root/.local/share/v2raya/——资产落盘后 v2raya 不再依赖启动时序的 DNS；现 active ✓、2017 端口监听 ✓；代理转发需 Human 配节点（v2raya.db 全新 4096B，与桌面机同款待办）。
 3. ESP 只有 512 MiB（docs/03 为 2 GiB）：目前 1 个代次够用，多代次/多内核时可能吃紧。
 4. `/nixos-laptop55` 的 laptop.nix 只存在于 .14 的部署副本，未进公开仓库；公开仓库仍无笔记本变体。
 5. 本机的二进制缓存 / VPS 分发（Human 的最终用途）未开始。
@@ -122,7 +122,7 @@ mkdir -p /mnt/var/lib/iwd && cp /var/lib/iwd/*.psk /mnt/var/lib/iwd/ && chmod 60
 <nixos-install> --root /mnt --system <闭包> --no-root-passwd
 ```
 
-## 12.11 二进制缓存服务（#59，2026-12-01）
+## 12.11 二进制缓存服务（2026-12-01）
 
 ### 选型：harmonia 3.3.0（规划 A 的替代，理由实测）
 - 规划 A 的 `nix-serve` 0.2 在龙芯上**构建失败**：其 Perl 依赖 `AnyEvent` 测试计划不匹配（`planned 5 tests but ran 2`），`Test-MockTime-HiRes`、`Plack` 连带失败；即使给 `perlPackages` 打 `doCheck = false` 补丁，`nix-serve` 的依赖仍绑定在 nixpkgs 的 callPackage 作用域，无法从 overlay 替换（`nix-serve.override { perlPackages = ... }` 报 unexpected argument）。
@@ -131,7 +131,7 @@ mkdir -p /mnt/var/lib/iwd && cp /var/lib/iwd/*.psk /mnt/var/lib/iwd/ && chmod 60
 ### 配置（.14 侧 `/root/nixos-laptop55/modules/laptop.nix`）
 
 ```nix
-  # #59：二进制缓存服务（规划 B：harmonia）。缓存即本机 /nix/store（NVMe），
+  # 二进制缓存服务（规划 B：harmonia）。缓存即本机 /nix/store（NVMe），
   # 局域网客户端把 http://<本机>:5000 加进 substituters 即可复用闭包。
   services.harmonia = {
     enable = true;
@@ -154,7 +154,7 @@ mkdir -p /mnt/var/lib/iwd && cp /var/lib/iwd/*.psk /mnt/var/lib/iwd/ && chmod 60
 | 客户端闭环 | .14 执行 `nix copy --from http://192.168.50.244:5000 /nix/store/<path> --option require-sigs false` 成功下载（`cache-test.txt` 内容逐字一致） |
 | 存储 | harmonia 直接服务笔记本 `/nix/store`（NVMe 953G，当前约 20G），无额外拷贝；GC 策略待 Human 拍板 |
 
-**注意（客户端接入）**：当前缓存**未签名**，客户端须加 `require-sigs = false`，或等 Human 拍板后配置签名密钥（`services.harmonia.cache.signKeyPaths`）与 `trusted-public-keys`。签名密钥归属是 #58 四项待拍板之一。
+**注意（客户端接入）**：当前缓存**未签名**，客户端须加 `require-sigs = false`，或等 Human 拍板后配置签名密钥（`services.harmonia.cache.signKeyPaths`）与 `trusted-public-keys`。签名密钥归属是缓存服务四项待拍板之一。
 
 ### headless 清理结果
 

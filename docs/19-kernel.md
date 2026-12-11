@@ -1,4 +1,4 @@
-# 19. 内核 7.3.8 优化升级：clang-23 + full-LTO + PREEMPT_RT（#83）
+# 19. 内核 7.3.8 优化升级：clang-23 + full-LTO + PREEMPT_RT
 
 > 读者：需要复现或继续维护龙芯台式机内核构建的人。本文所有结论都有命令输出或源码行号作证。
 > 状态（2026-12-11 00:35）：**已上线——台式机运行在 7.3.8（clang-23 + full-LTO + PREEMPT_RT）上，GNOME 与微信/QQ 正常，回滚启动项（第 41 代，7.3.7）实测可启动。同口径对照显示它的 CPU 吞吐比 7.3.7 低 7–9%（延迟明显更好）；Human 知情后决定保留实时内核（§19.7.6）。**构建、验证、部署的完整记录见 §19.7；八个坑见 §19.3。
@@ -118,7 +118,7 @@ linuxPackages_latest.kernel.override {
 
 - 台式机当前运行的系统是 `nixos-system-loongarch64-27.05…`（`/nix/var/nix/profiles/system-32-link`，2026-12-04 18:05 切换），对应 flake 的**默认配置 `loongarch64`** = GNOME 桌面 + 国产/重型应用（`nixos/flake.nix` 里 `mkSystem [ gnome.nix heavy-apps.nix ]`）。
 - 不要部署 `loongarch64-gnome`：那个变体是 `mkSystem [ gnome.nix ]`，**不含** QQ/微信/LibreOffice/Telegram，切过去等于把这些软件从台式机上拿掉。
-- 部署源是 `/root/nixos-git`（仓库 `github.com/HougeLangley/LoongArch64-NixOS` 的克隆，提交 e03527d + 本地身份回填），flake 在 `/root/nixos-git/nixos`。`/root/nixos` 是不含 #80 返工内容的旧副本，只拿来做过实验，**不能**当部署源。
+- 部署源是 `/root/nixos-git`（仓库 `github.com/HougeLangley/LoongArch64-NixOS` 的克隆，提交 e03527d + 本地身份回填），flake 在 `/root/nixos-git/nixos`。`/root/nixos` 是不含此前返工内容的旧副本，只拿来做过实验，**不能**当部署源。
 
 **步骤**
 
@@ -252,7 +252,7 @@ make: *** [Kbuild:29: feat_test.syms] Error 1
 3. **确认两个补丁还适用**（新版本可能让它们冲突，冲突会在打补丁阶段直接失败，不会带病编完）：
    - `nixos/patches/kernel/0001-loongarch-lto-build-sys_ni.o-without-LTO.patch`；
    - `nixos/packages/la-ow-syscall/0001-build-feat_test-probe-without-LTO.patch`。
-4. **编内核**：上一轮在台式机上编（8 核、64 GiB，`nice 10`，2 小时 39 分；full-LTO 合并全部位码那一步单线程、常驻内存约 19.5 GB）。在台式机上编就先确认没人在用它、三小时内不会有人重启，然后用 `nixos/scripts/kernel/build-chain.sh`（先编内核包，成功后自动编系统闭包；日志 `/root/k83-kernel.log`、`/root/k83-sys.log`）。今后更合适的做法是在笔记本上编、发布到 stable 缓存、台式机只拉取（见 #84 Thread seq 10 的会议意见）。
+4. **编内核**：上一轮在台式机上编（8 核、64 GiB，`nice 10`，2 小时 39 分；full-LTO 合并全部位码那一步单线程、常驻内存约 19.5 GB）。在台式机上编就先确认没人在用它、三小时内不会有人重启，然后用 `nixos/scripts/kernel/build-chain.sh`（先编内核包，成功后自动编系统闭包；日志 `/root/k83-kernel.log`、`/root/k83-sys.log`）。今后更合适的做法是在笔记本上编、发布到 stable 缓存、台式机只拉取（见 Thread seq 10 的会议意见）。
 5. **逐项核验产物**：`nixos/scripts/kernel/verify-build-output.sh` 会在构建一结束就读产物 `.config` 的关键项、体积、模块数，写 `/root/k83-verify.log`；也可以手工按 19.6 核对。判定标准见 19.6。
 6. **构建系统闭包并看变化面**：`nix build '.#nixosConfigurations.loongarch64.config.system.build.toplevel'`，然后 `nix store diff-closures /run/current-system <新闭包>`——变化应该只有内核、`la_ow_syscall` 模块及其派生项（initrd 等）；有别的包被换掉就先停下来查原因。
 7. **留回滚入口**（在切换之前做）：确认开机菜单里还有当前运行的这一代（`bootctl list | grep NixOS`）；给它加回收保护，免得被垃圾回收或被人清代次清掉——做法同 `nixos/scripts/kernel/protect-rollback-entry.sh`（给当前系统闭包和当前内核各加一个 GC 根；脚本里写的是 12-10 那一代的路径，照着换成当前的）。
@@ -283,7 +283,7 @@ make: *** [Kbuild:29: feat_test.syms] Error 1
   4. 把「已于某日清理」记在这里。
 - **现状数字（2026-12-11 实测，只读）**：台式机 `/nix` 所在盘 232G，已用 186G（85%），剩 35G。回滚代（第 41 代，7.3.7）与当前系统（第 45 代）不共用的路径共 33 个、自身合计约 1.6 GiB；但其中约 1.4 GiB 是当时那版旧的 DSH 桌面包（第 39–41 代都用它，所以只删回滚代的回收保护未必能释放这部分，要等这几代都清掉），**内核本身相关的只有约 200 MiB**（7.3.7 的模块 139 MiB、内核 33 MiB、initrd 25 MiB）。也就是说清掉回滚代对磁盘余量的直接帮助不大，它的意义在于让开机菜单和系统代次回到正常的新陈代谢。
 
-## 19.9 内核线的两项自动检查（#96，2026-12-11）
+## 19.9 内核线的两项自动检查（2026-12-11）
 
 之前这条线有两处没人自动看。现在：
 
@@ -295,5 +295,5 @@ make: *** [Kbuild:29: feat_test.syms] Error 1
 - 巡检脚本 `nixos/cache-node/check-updates.sh` 只在运行时加载 `nixos/scripts/kernel/kernel-line-checks.sh`，检查逻辑在那份文件里（源码副本更新后即生效，不用重新切换）；**巡检脚本自己的改动要经提交、推送、笔记本切换才在生产上生效**。
 - 「取不到」永远明说：查不到 kernel.org、连不上台式机、源码副本里还没有这两个脚本，都是一条告警，不会被说成「没有新版」或「正常」。
 - 同一次顺手修掉了巡检里两个老问题（都在 `check-updates.sh`）：nvchecker 2.x 的记录文件带一层 `{"version": 2, "data": {…}}` 外壳，以前没解，导致「有变化的包」从来没算对过；一条都没查到、或个别条目没查到（例如 2026-12-11 02:30 那次 `kernel-stable` 因域名解析超时没有结果）以前被当成「没有变化」，现在都发告警并点名。巡检自身的退出码不变（仍是 0），不会让后面的发布停下来。
-- 告警怎么看到：`journalctl -t loongarch64nix-check-updates -p err`（笔记本），或看状态页上的两个 JSON 文件。目前告警链路到不了人（见 #91 的结论：webhook 端点待 Human 决定），所以这些告警暂时只落在系统日志和状态页上。
+- 告警怎么看到：`journalctl -t loongarch64nix-check-updates -p err`（笔记本），或看状态页上的两个 JSON 文件。目前告警链路到不了人（当时的结论：webhook 端点待 Human 决定），所以这些告警暂时只落在系统日志和状态页上。
 - 自测：`nixos/scripts/kernel/test-check-kernel-update.sh`、`test-watch-desktop-state.sh`、`test-kernel-line-patrol.sh`，都用临时目录和替身，不碰系统、不联网（第一支末尾有一项可选的真实查询，默认不跑）。
