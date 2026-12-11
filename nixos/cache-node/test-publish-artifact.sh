@@ -25,6 +25,18 @@ P2="$T/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-chromium-unwrapped-158"
 cat > "$T/bin/nix" <<'EOF'
 #!/usr/bin/env bash
 echo "NIX $*" >> "$FIXTURE_CALLS"
+# path-info --json 需要真的 JSON 输出（台账 bytes 求和用）
+if [[ "$*" == *"path-info --json"* ]]; then
+  printf '{'
+  first=1
+  for a in "$@"; do
+    case "$a" in /nix/store/*|$STORE_PREFIX/*)
+      [ $first = 0 ] && printf ','
+      printf '"%s": {"narSize": 1048576}' "$a"; first=0 ;;
+    esac
+  done
+  printf '}\n'
+fi
 exit 0
 EOF
 cat > "$T/bin/rsync" <<'EOF'
@@ -92,6 +104,24 @@ chk "UNSTABLE_FORCE=1 越过配额" ": > $FIXTURE_CALLS; env $BASEENV UNSTABLE_M
 
 # 5. 签名行不符
 chk "签名行错误 rc=14" ": > $FIXTURE_CALLS; env $BASEENV FIXTURE_BAD_SIG=1 $PUB --cache stable $P1 >/dev/null 2>&1; [ \$? = 14 ]"
+
+# 5b. 手工台账（#93）
+L=$T/base/manual.jsonl
+chk "成功发布后台账多一条（batch=manual/路径/版本解析/bytes 求和/keep_until=null）" ": > $FIXTURE_CALLS; rm -f $L; env $BASEENV $PUB --cache both $P2 >/dev/null 2>&1 && [ -s $L ] && python3 -c \"
+import json
+r=json.loads(open('$L').read().strip())
+assert r['batch']=='manual' and r['caches']=='both'
+assert r['paths']==['$P2'], r['paths']
+assert r['versions']==['158'], r['versions']
+assert r['bytes']==1048576, r['bytes']
+assert r['keep_until'] is None
+print('ledger-ok')
+\" | grep -q ledger-ok"
+chk "--keep-until 到期日形态入台账" "rm -f $L; env $BASEENV $PUB --cache stable --keep-until 2027-01-01 $P1 >/dev/null 2>&1 && grep -q '\"keep_until\": \"2027-01-01\"' $L"
+chk "--keep-until 非法形态拒绝 rc=2" "env $BASEENV $PUB --cache stable --keep-until 明年 $P1 2>/dev/null; [ \$? = 2 ]"
+chk "dry-run 不写台账" "rm -f $L; env $BASEENV $PUB --cache both --dry-run $P1 >/dev/null 2>&1 && [ ! -e $L ]"
+chk "发布失败（超配额 rc=13）不写台账" "rm -f $L; env $BASEENV UNSTABLE_MAX_BYTES=1 $PUB --cache unstable $P1 >/dev/null 2>&1; [ ! -e $L ]"
+chk "--version 覆盖版本解析" "rm -f $L; env $BASEENV $PUB --cache stable --version 9.9.9 $P1 >/dev/null 2>&1 && grep -q '\"9.9.9\"' $L"
 
 # 6. verify-pull.sh
 chk "verify-pull both --pull rc=0" ": > $FIXTURE_CALLS; env $BASEENV VERIFY_PULL_ROOT=$T/isostore $VER --cache both --pull $P1 > $T/ver.out 2>&1"

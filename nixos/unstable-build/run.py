@@ -8,6 +8,7 @@
 import argparse
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import subprocess
@@ -92,13 +93,28 @@ def store_paths_alive(paths):
     return True
 
 
-def done_ok(pkg, rev, state):
-    # 只看非 dry 的 ok 记录：同 (pkg, rev) 任一 ok 且输出路径仍在 store 即视为完成
+def done_ok(pkg, rev, state, expr_hash=None):
+    # 只看非 dry 的 ok 记录：同 (pkg, rev) 任一 ok 且输出路径仍在 store 即视为完成。
+    # #93：完成判定认表达式——记录带 expr_hash 时必须与当前队列表达式的哈希一致；
+    # 老记录（无 expr_hash 字段）只在 expr_hash=None（队列项无自定义 expr，表达式恒为
+    # pkgs.<pkg> 天然不变）时匹配；带 expr 的老记录无法证明表达式未变，判为未完成（重建）。
     for r in state:
         if (r.get("pkg") == pkg and r.get("rev") == rev
                 and r.get("status") == "ok" and store_paths_alive(r.get("out") or [])):
-            return True
+            if r.get("expr_hash") is not None:
+                if r.get("expr_hash") == expr_hash:
+                    return True
+            elif expr_hash is None:
+                return True
     return False
+
+
+def expr_hash_of(item):
+    # 队列项自定义表达式的内容哈希；无 expr 字段的默认项返回 None（表达式恒为 pkgs.<pkg>）
+    expr = item.get("expr")
+    if not expr:
+        return None
+    return hashlib.sha256(expr.encode()).hexdigest()[:16]
 
 
 def attempts(pkg, rev, state):
@@ -231,7 +247,7 @@ def main():
             continue
         if args.max and processed >= args.max:
             break
-        if done_ok(pkg, rev, state):
+        if done_ok(pkg, rev, state, expr_hash_of(item)):
             if not args.force:
                 print(f"[skip] {pkg} 已完成（rev={rev}）")
                 continue
@@ -291,6 +307,7 @@ def main():
             "permanent": bool(permanent),
             "batch": item.get("batch", item.get("wave", "")),
             "signed": signed, "sign_s": sign_s, "sign_error": sign_err,
+            "expr_hash": expr_hash_of(item),
         }
         append_state(rec)
         state.append(rec)

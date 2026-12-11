@@ -16,9 +16,16 @@
 #                  both（默认，先 stable 后 unstable——chromium 先例）
 #   --bw           rsync 限速 KB/s（默认 450；VPS 入站带宽实测 ~0.4–0.5 MB/s，docs/13 §13.4）
 #   --paths-file   从文件读路径清单（一行一个 store 路径，# 开头为注释）
-#   --dry-run      只做校验并打印执行计划，不签名、不同步（测试/演练用）
+#   --dry-run      只做校验并打印执行计划，不签名、不同步、**不记台账**（测试/演练用）
 #   --no-verify    跳过发布后的公网 narinfo 验证（离线演练用）
+#   --keep-until   YYYY-MM-DD 或 never（默认 never=长期保留；给临时性产物一个到期日，
+#                  到期后才会被保留演练列为「可议回收」——本卡 #93 不开启手工产物删除）
+#   --version      源码版本号（默认从 store 路径名解析：取最后一个以数字开头的 `-` 段）
 #   PATH...        要发布的 store 路径（/nix/store/<hash>-<name>，可为 result 符号链接）
+#
+# 台账（#93）：完整成功后往 $UNSTABLE_BASE/manual.jsonl（默认 /srv/unstable-build/manual.jsonl）
+# 追加一条手工发布记录（路径/版本/字节/时间/keep_until），retention.py --report 据此把手工产物
+# 纳入保留视野。dry-run 与失败不写。
 #
 # 注意（内核等多输出包）：nix copy 只带给定路径的运行时闭包，modules/dev 等非运行时引用
 # 的输出必须显式逐个列出（见 publish-kernel-demo.sh 的教训）。
@@ -47,6 +54,9 @@ TARGET=both
 DO_VERIFY=1
 DRY_RUN=0
 PATHS_FILE=""
+KEEP_UNTIL=never
+VERSION_OVERRIDE=""
+MANUAL_LEDGER=${MANUAL_LEDGER:-${UNSTABLE_BASE:-/srv/unstable-build}/manual.jsonl}
 
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
 
@@ -69,7 +79,9 @@ while [[ $# -gt 0 ]]; do
     --paths-file) PATHS_FILE="${2:-}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --no-verify) DO_VERIFY=0; shift ;;
-    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    --keep-until) KEEP_UNTIL="${2:-}"; shift 2 ;;
+    --version) VERSION_OVERRIDE="${2:-}"; shift 2 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     --*) echo "未知参数：$1" >&2; exit 2 ;;
     *) break ;;
   esac
@@ -77,6 +89,10 @@ done
 
 case "$TARGET" in stable|unstable|both) ;; *) echo "--cache 只接受 stable|unstable|both：$TARGET" >&2; exit 2 ;; esac
 [[ "$BW" =~ ^[0-9]+$ ]] || { echo "--bw 必须是整数 KB/s：$BW" >&2; exit 2; }
+# keep-until：never 或 YYYY-MM-DD（简单形态校验，不验证日期是否真实存在）
+if [ "$KEEP_UNTIL" != "never" ]; then
+  [[ "$KEEP_UNTIL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "--keep-until 只接受 never 或 YYYY-MM-DD：$KEEP_UNTIL" >&2; exit 2; }
+fi
 
 # 收集路径清单（位置参数 + --paths-file），解引用符号链接，去重
 declare -a RAW_PATHS=("$@")
@@ -183,5 +199,39 @@ if [ "$rc" != "0" ]; then
   log "发布失败：rc=$rc"
   notify "publish-artifact 目标=$TARGET 路径数=${#PATHS[@]} 失败" "$rc"
   exit "$rc"
+fi
+
+# 手工产物台账（#93）：完整成功后追加一条记录；dry-run/失败不写
+if [ "$DRY_RUN" = "0" ]; then
+  python3 - "$MANUAL_LEDGER" "$TARGET" "$KEEP_UNTIL" "$VERSION_OVERRIDE" "${PATHS[@]}" <<'PY'
+import json, os, re, subprocess, sys, datetime
+ledger, target, keep_until, ver_override = sys.argv[1:5]
+paths = sys.argv[5:]
+def parse_ver(p):
+    name = os.path.basename(p).split("-", 1)[1] if "-" in os.path.basename(p) else os.path.basename(p)
+    parts = name.split("-")
+    for i in range(len(parts) - 1, -1, -1):
+        if re.match(r"^\d", parts[i]):
+            return "-".join(parts[i:])
+    return ""
+versions = [ver_override or parse_ver(p) for p in paths]
+# 占用字节：narSize 求和（nix path-info --json）；失败时记 -1 并在 stderr 说明，不阻断发布结果
+nbytes = -1
+try:
+    info = json.loads(subprocess.run(["nix", "path-info", "--json", *paths],
+                                     capture_output=True, text=True, check=True).stdout)
+    nbytes = sum(v.get("narSize", 0) for v in info.values())
+except Exception as e:
+    print(f"台账警告：narSize 求和失败（{e}），bytes 记 -1", file=sys.stderr)
+rec = {
+    "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "batch": "manual", "caches": target, "paths": paths, "versions": versions,
+    "bytes": nbytes, "keep_until": None if keep_until == "never" else keep_until,
+}
+os.makedirs(os.path.dirname(ledger), exist_ok=True)
+with open(ledger, "a") as f:
+    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+print(f"台账：{ledger} +1（{len(paths)} 路径，bytes={nbytes}，keep_until={keep_until}）")
+PY
 fi
 log "全部完成：目标=$TARGET，${#PATHS[@]} 个顶层路径已发布并验证"

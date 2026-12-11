@@ -194,3 +194,15 @@ publish-artifact.sh --cache both <chromium-unwrapped> <chromium-unwrapped-sandbo
   **因此仓库提交必须发生在 #83 switch 之前**（白砚验收提醒，2026-12-10）。
 - 台式机 `trusted-users = root`：daemon 忽略非 trusted user 的 CLI 公钥覆盖（§20.2）——「谁能拉、
   用什么模式拉」以该节为准。
+
+## 20.8 手工产物台账与保留标记（#93，2026-12-11）
+
+- **台账**：`publish-artifact.sh` 每次完整成功发布后往 `/srv/unstable-build/manual.jsonl` 追加一条
+  `{ts, batch:"manual", caches, paths, versions, bytes, keep_until}`（dry-run/失败不写；`--keep-until YYYY-MM-DD`
+  给临时产物设到期日，默认 never=长期保留；`--version` 可覆盖自动解析的版本号）。
+- **演练**（只列不删）：笔记本上 `python3 retention.py --report`——列出全部顶层产物（夜间波次+手工）的
+  来源/占用/发布时间/判定（保留期内/可回收/被引用保留/手工·长期保留/手工·已到期可议）。
+- **本卡不开启手工产物的删除**：手工产物默认一律保留；是否回收、何时回收，由主理人看完演练报告后另派。
+- **已完成判定认表达式**：run.py 的构建记录带 `expr_hash`（队列项自定义 expr 的哈希）；同版本号下
+  expr 变了会重建、没变仍跳过；无 expr_hash 的老记录对带 expr 的队列项判未完成（无法证明表达式未变，
+  当前 rev 的老记录已在部署时用「输出路径与当前 expr 求值一致」核验后补记哈希，不冤枉重建）。

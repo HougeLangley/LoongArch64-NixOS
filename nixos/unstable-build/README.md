@@ -10,12 +10,28 @@
 | `queue.jsonl` | 待构建队列，一行一个 JSON：`{"pkg":"hello","wave":"W0","order":1}`（W0 八包 + W1 六包） |
 | `run.py` | 构建驱动：断点续跑（同 pkg+rev 已有 ok 且输出仍在 store 就跳过）、**每包构建成功后立刻签名写入独立缓存（#74 增量化）**、state.jsonl 台账、progress.md/status.json、flock 单实例、失败计数与 `--retry` |
 | `publish.sh` | **只做 rsync 增量 + 状态页**（#74；签名由 run.py 负责）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` |
-| `retention.py` | 7 天保留清理（#74）：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛） |
+| `retention.py` | 7 天保留清理（#74）：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛）。`--report` 演练报告（#93）：列出全部顶层产物（夜间波次 + manual.jsonl 手工发布）的来源/占用/判定，**只列不删**；手工产物默认长期保留（`keep_until` 到期才标「可议回收」，删除需主理人另派） |
 | `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」 |
 | `classify_eval.py` | 全量评估分类（#76）：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |
 | `notify-failure.sh` | 失败告警（#81）：写 `failures.jsonl/md` + journal + 可选 webhook；构建/发布/保留失败统一入口 |
 | `RUNBOOK.md` | 失败处理标准流程（#81）：发现→诊断→修复→switch→定向重跑→验证→发布 + 常见错误速查 |
 | `rollback.sh` | 回退预案（#77）：`--batch <name> [--dry-run] [--yes] [--sync]`，按 batch 撤销发布；引用保护（References 归一为裸哈希）+ VPS 删除安全门槛。注意：回退后 `run.py` 仍视为已完成（看 store 路径），需 `--retry`（或 `--retry-permanent`）重新构建签名 |
+| `test-retention.py` | retention --report 与 run.py expr_hash 完成判定的夹具测试（#93，纯本地） |
+
+## 手工产物台账与保留标记（#93）
+
+`cache-node/publish-artifact.sh` 每次完整成功发布后，往 `/srv/unstable-build/manual.jsonl` 追加一条：
+`{ts, batch:"manual", caches, paths, versions, bytes, keep_until}`（版本自动从 store 路径名解析，`--version` 可覆盖；
+`--keep-until YYYY-MM-DD` 给临时产物设到期日，默认 never=长期保留；dry-run 与失败不写）。
+
+```sh
+# 演练：全部顶层产物的来源/占用/保留判定（只列不删）
+python3 retention.py --report
+```
+
+`run.py` 的已完成判定认表达式内容（#93）：每条构建记录带 `expr_hash`（队列项自定义 expr 的 sha256 前 16 位；
+默认项为 None，其表达式恒为 `pkgs.<pkg>`）。同版本号下 expr 变了会重建，没变仍跳过；无 expr_hash 的老记录
+对带 expr 的队列项一律判未完成（无法证明表达式未变）。测试：`python3 test-retention.py`。
 | `rev-check.sh` | rev 自动跟随（#78）：查 GitHub loong-master head → 校验 40 hex → 原子写 `/etc/nix/loongarch64nix-unstable-rev`（0600）+ `rev.json`；失败保持旧值 |
 | `rev-resolve.sh` | 打印生效 rev（合法文件值，否则钉死 `0ff1aae…` 回退） |
 | `test-rev.sh` | rev 单测（7 情形 / 10 断言，纯本地夹具） |
