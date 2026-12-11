@@ -26,6 +26,9 @@ deepseek-harness-desktop 等）纳入「构建 → 签名 → 发布 → 客户�
 构建入口各不相同（数小时～两天的长构建，由专项卡驱动）。统一收敛在**发布**这一步：产物一旦进了
 nix store，发布与客户端验证是同一套动作。
 
+目前夜间队列里只有 nixpkgs 普通包（2026-12-11 实测 78 个，以 `queue.jsonl` 为准），**DSH 桌面包不在
+其中**——它每次改动后要按本节管线手工构建并发布，操作做法见 `nixos/scripts/dsh-desktop/README.md`。
+
 ## 20.2 工具
 
 ### publish-artifact.sh（构建机上运行，通用发布）
