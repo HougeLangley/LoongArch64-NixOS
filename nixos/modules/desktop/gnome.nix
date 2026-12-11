@@ -76,22 +76,9 @@
     flat-remix-gtk
   ];
 
-  # 系统级 GSettings 默认值（dconf override）：启用扩展 + Flat Remix 主题。
-  # 用户在 GNOME 设置里改过的项会覆盖这里的默认值。
-  services.desktopManager.gnome.extraGSettingsOverrides = ''
-    [org/gnome/shell]
-    disable-user-extensions=false
-    enabled-extensions=['appindicatorsupport@rgcjonas.gmail.com','user-theme@gnome-shell-extensions.gcampax.github.com','dash-to-dock@micxgx.gmail.com','caffeine@patapon.info','clipboard-indicator@tudmotu.com','globalmenu@ShiroOSL.github.io']
-    [org/gnome/shell/extensions/user-theme]
-    name='Flat-Remix-Dark'
-    [org/gnome/desktop/interface]
-    gtk-theme='Flat-Remix-GTK-Blue-Dark'
-    icon-theme='Flat-Remix-Blue-Dark'
-    color-scheme='prefer-dark'
-    [org/gnome/desktop/wm/preferences]
-    theme='Flat-Remix-Dark'
-  '';
-
+  # 「额外覆盖」已整段删除（2026-12-12）：该机制在本 nixpkgs+glib 组合上实测空转（覆盖不进编译库），
+  # 且其中的扩展启用与主题默认值与 Human 自己的设置逐键相同（已 dump 核对），属冗余镜像；
+  # Flat-Remix 主题包仍随系统安装（见上方 systemPackages），电源默认值走下方 user 配置档。
   # GDM 登录界面（greeter）的 GTK/图标主题：用 dconf 的 gdm 配置档设置（nixpkgs 没有 GDM shell 主题选项，
   # 登录界面的 gnome-shell 背景/主题替换不具备声明式入口，见 docs/17 §17.10 已知限制）。
   # 电源策略：关掉空闲自动挂起（登录界面也要保持可远程维护，2026-12-11；接电/电池两种情况都关，见 docs/17）。

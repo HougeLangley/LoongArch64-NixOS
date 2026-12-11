@@ -129,6 +129,8 @@ for user <用户名>`），网络随之恢复（NM 接管 `enp2s0`，地址 192.
 
 **空闲自动挂起已关闭（2026-12-11 配置：登录界面已随第 54 代生效；用户会话改走 dconf 系统数据库，随下一次切换生效）**：台式机重启后停在登录界面约 15 分钟（2026-12-11 21:24 挂起，系统日志可查）就自动挂起、从网络消失，维护期需要它一直在线，所以在 GNOME 模块（`modules/desktop/gnome.nix`）把登录界面（gdm 配置档，已随第 54 代生效、编译库读回四键核实）与用户会话的空闲自动挂起都关了：`org/gnome/settings-daemon/plugins/power` 的 `sleep-inactive-ac-type`/`sleep-inactive-battery-type` 设为 `'nothing'`、两个 `sleep-inactive-*-timeout` 为 int32 0（类型必须与电源插件 schema 一致；接电/电池都关，不留尾巴）；屏幕熄灭与锁屏行为不变。用户会话的默认值走 dconf 系统数据库（user 配置档，与登录界面同一机制、编译读回实测有效）。想恢复省电行为：把两个 `sleep-inactive-*-type` 改回 `'suspend'` 并设超时即可。
 
+另：「额外覆盖」（`extraGSettingsOverrides`）机制实测空转，其主题/扩展默认值与 Human 自己的设置逐键相同（dump 核对），该整段已删（2026-12-12）；Flat-Remix 包仍随系统安装。
+
 ## 17.10 验收返工：网络持久化、自动登录、扩展与 Flat Remix 主题（2026-12-04 07:3x–08:0x）
 
 ### 17.10.1 重启后网络与自动登录（白砚 A/B 项，实测通过）
