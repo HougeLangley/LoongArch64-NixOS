@@ -376,8 +376,14 @@ done < <(jq -c 'select(…)' queue.jsonl)
 
 ### 15.6.3 tmux 与 systemd 分工
 
-- **tmux**：跑长任务（`tmux new -d -s unstable-build /srv/unstable-build/run.sh`），SSH 断开不影响；
-  Human/主理人 `tmux attach -t unstable-build` 可看实时输出。
+- **tmux**：跑长任务时 SSH 断开不影响，`tmux attach -t <会话名>` 可看实时输出。要手工跑构建
+  脚本，用系统闭包里的生效副本（`/srv` 下那份是 12 月 4 日的旧副本，夜间定时任务不用它），
+  取法见 [`../nixos/unstable-build/RUNBOOK.md`](../nixos/unstable-build/RUNBOOK.md) §3 第 5 步，即：
+  ```bash
+  UNIT=$(systemctl cat loongarch64nix-unstable-build.service \
+         | grep -o '/nix/store/[^ ]*loongarch64nix-unstable-build-start' | head -1)
+  RUNPY=$(grep -ho '/nix/store/[^ "]*run\.py' "$UNIT" | head -1)
+  ```
 - **systemd timer**：`loongarch64nix-unstable-build.timer` 每日 01:30（stable publish 之后）触发
   `run.sh`；`Persistent=true` 补跑错过的任务。
 - **巡检整合（复用 #62 的 nvchecker）**：在现有 `nvchecker.toml` 增加源
