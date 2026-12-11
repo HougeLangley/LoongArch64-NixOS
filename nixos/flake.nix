@@ -27,6 +27,10 @@
     # flakes 支持与全部龙芯包。具体提交由 flake.lock 锁定。
     nixpkgs.url = "github:loongson-community/nixpkgs/loong-master";
 
+    # #107：unstable 队列管线所用的 loong-master rev（钉住，与夜间管线一致；覆盖层
+    # overlays/unstable-apps.nix 在同一 rev 求值同一表达式才能命中缓存；升级方法见 docs/27）
+    nixpkgs-queue.url = "github:loongson-community/nixpkgs/68877f0927d27c569669844a4e78a318f5d2ca9b";
+
     # 用户层配置（Caelestia shell 的 home-manager 模块需要它）。跟随我们的 nixpkgs，
     # 保证整台机器只有一份 nixpkgs。
     home-manager = {
@@ -39,6 +43,7 @@
     {
       self,
       nixpkgs,
+      nixpkgs-queue,
       home-manager,
     }:
     let
@@ -83,6 +88,8 @@
         loongarchFixes
         chinaNetworkFixes
         upstreamV2raya
+        # #107：Telegram/Firefox 指向 unstable 源已发布新版（精准覆盖，零本地编译）
+        (import ./overlays/unstable-apps.nix { inherit nixpkgs-queue; })
       ];
 
       # 本 flake 自建的包（caelestia 三包）用这份 pkgs（extend 只接受单个函数，用 composeManyExtensions 合并）
@@ -120,25 +127,9 @@
       #     三处互不相同、横跨两个 GCC 版本，不像单个确定的编译器 bug，更像龙芯上编译器持续高负载下不稳定
       #     （#16 时 rustc 1.99.1 编 eza 也偶发段错误）。改用 clang 21.1.8 的 stdenv（另一个后端，libstdc++ ABI 兼容，
       #     依赖仍是 nixpkgs 的 gcc 构建），并保留 ulimit；见 docs/07 §12.4。
-      telegram-desktop =
-        let
-          tg-tlottie = (pkgs.extend (_: super: {
-            tlottie = super.tlottie.overrideAttrs (old: { doCheck = false; });
-          })).telegram-desktop;
-          # 包装器 passthru.unwrapped 是真正的编译派生项；换 clang stdenv（GCC 15/16 在龙芯上编 telegram 各崩过一次，
-          # 位置互不相同：RTL cprop / 段错误 / 打印诊断时的 GC 标记——像编译器在持续高负载下不稳定，换后端），再放开栈上限
-          unwrapped-clang = (tg-tlottie.override { stdenv = pkgs.clangStdenv; }).unwrapped;
-        # #64 Human 根因：Telegram 的"OpenGL 加速"（高级 → 实验性）触发 Polaris11 的 amdgpu ring gfx timeout →
-        # GPU 复位 → Hyprland/Firefox 连带崩溃（docs/08 §18.8）。持久化在 modules/home.nix：用户级 desktop 条目给
-        # Telegram 加 LIBGL_ALWAYS_SOFTWARE=1（Mesa 软件 GL），不改这个包——改包装层会触发 3 小时的 telegram 重编译
-        # （unwrapped 输出已被 GC，缓存里也没有，2026-12-02 实测）。
-        in
-        tg-tlottie.override {
-          unwrapped = unwrapped-clang.overrideAttrs (old: {
-            # 顺带放开栈上限（编译器自身进程不再受 8 MB 限制）
-            preBuild = (old.preBuild or "") + "\nulimit -s unlimited\n";
-          });
-        };
+      # #107：Telegram 指向 unstable 源已发布的 7.4.7（overlays/unstable-apps.nix 在同 rev
+      # 求值队列同一表达式，缓存命中零本地编译；原 clang 变体绑定退役，历史见 git）
+      telegram-desktop = pkgs.telegram-desktop-unstable;
 
       # ---------- vendor 的 Caelestia 三包（表达式在 packages/，来源与改动见各文件头）----------
       m3shapes = pkgs.callPackage ./packages/m3shapes { };
