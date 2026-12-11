@@ -7,6 +7,8 @@
 
 夜间管线在固定的 loong-master rev 上求值队列表达式并发布到 unstable 缓存；台式机的覆盖层在
 **同一个 rev** 上求值**同一份表达式**——store 路径逐字节一致，客户端直接拉二进制，零本地编译。
+（指 Firefox 的主体与 Telegram；Firefox 的外层包装是本机几秒装配的——拿包装层路径去查缓存得到 404
+是正常的，不是坏了。）
 
 - 覆盖层：`nixos/overlays/unstable-apps.nix`（ flake 输入 `nixpkgs-queue` 钉住管线当前的 rev）；
   接入点在 `nixos/flake.nix`（buildFixes 里加覆盖层 + `telegram-desktop` 绑定换向，共几行）。
