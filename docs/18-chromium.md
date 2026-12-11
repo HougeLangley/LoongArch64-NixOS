@@ -1,7 +1,8 @@
 # 18. 龙芯 Chromium 158 构建：xnnpack loong64 的根因与修复（#82）
 
 > 读者：第一次接手这个项目、需要复现或继续维护龙芯 Chromium 构建的人。本文所有结论都有命令输出或文件路径作证。
-> 状态（2026-12-10 10:05）：**构建成功**，nix 有效包已注册、二进制实测可运行；正在发布到两套二进制缓存。结果见 §18.7。
+> 状态（2026-12-11）：chromium 158 龙芯构建已发布到两套二进制缓存（§18.7）；Google 登录版构建发布完成，登录功能未经真机确认，
+> 带凭证版的分发形态待 Human 决定（§18.8–18.9，凭证的轮换/撤回手册在 §18.9）。
 
 ## 18.1 目标
 
@@ -134,6 +135,9 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 
 ## 18.8 Google 账户登录变体（#85，2026-12-11 设计定稿）
 
+> **状态（2026-12-11）**：构建发布完成；登录功能未经真机确认；带凭证版的分发形态待 Human 决定。
+> 凭证已随公开发布的二进制对外可取，怎么处理（接受 / 撤回 / 撤回并轮换）见 §18.9——那一节是照着做就行的手册。
+
 目标：chromium 支持「Google 账户登录」（同步书签/扩展等）。无凭证的 stock 构建登录 Google 账户会被拒
 （同步禁用）。机制结论（全部 eval 级实测）：
 
@@ -178,3 +182,128 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 ② gn gen 的探测脚本要 python3 在 PATH（目录形式，不是二进制路径）；③ pkg-config 等探测用
 `nix develop .#chromiumGoogle --command …` 拿完整一致环境，并 `export NIX_BUILD_TOP=/root/ch82-work`
 （env-vars 里部分原始路径随 GC 失效，勿直接 source 后硬用）。
+
+## 18.9 凭证的轮换、撤回与处置（#92，2026-12-11）
+
+写给第一次接手的人：照着做就行，不用回头翻别处。三个脚本都在 `nixos/scripts/chromium/`，
+**默认只演练**（列出将要删、将要改的内容，不动任何东西），真正执行必须显式加参数。
+本卡（#92）只写了手册、收紧了构建机权限，**没有**执行任何撤回或轮换——那两件事等 Human 决定后另派。
+
+### 18.9.1 先弄清楚：凭证在哪里、什么是公开的
+
+| 东西 | 在哪 | 谁能拿到 |
+|---|---|---|
+| 凭证原件 | 构建机（笔记本）`/etc/nix/chromium-google-api.json`（0600 root；字段 `client_id`、`client_secret`，`api_key` 可选——没有就用构建自带的 nixpkgs 公钥，那把不是 Human 的） | 只有 root |
+| 带凭证的二进制 | store 路径 `…/qf3px2hy…-chromium-unwrapped-158.0.8127.107`（client_id/secret 编在 chrome 可执行文件里） | 下载到这个 NAR 的任何人 |
+| 它的公网副本 | 两套公网缓存各一份 `<hash>.narinfo` + `nar/<filehash>.nar.zst`：`https://loongarch64nix.homebrewloongarch64.site/cache/`（stable）与 `…/cache-unstable/`（unstable）；本地对应 `/srv/loongarch64nix-cache{,-unstable}`，服务器对应 `/srv/http/cache{,-unstable}` | **任何能上网的人**（匿名取 narinfo 返回 200，#92 实测） |
+| 含凭证的派生项（.drv）及其输出 | 构建机 `/nix/store/` 里两个 .drv（本体与 `nix develop` 的环境派生项），明文含 secret；环境派生项的输出（一段环境脚本）曾把 secret 又带了一遍 | 12-11 起 .drv 仅 root、环境输出已删除（§18.9.6）；都没有发布到缓存 |
+| 保留构建树里的 `args.gn` | 构建机 `/root/ch82-work/src/out/Release/args.gn` | 只有 root（在 `/root` 0700 之下） |
+
+要点：**重新发布不会让旧产物消失**。缓存是"只增不删"的 rsync，旧 NAR 会一直留在两套缓存里，
+直到有人显式删掉——所以轮换和撤回都含"删旧产物"这一步。
+
+### 18.9.2 轮换（换了密钥，让旧二进制里的 secret 作废）
+
+什么时候做：凭证确认或怀疑被别人拿去用；或者决定撤回的同时顺手换一把。顺序是**先换密钥再删旧产物**——
+密钥一重置，已经扩散出去的旧 secret 立刻失效，公网上那份旧二进制就只是一段没用的数据了。
+
+| 步 | 在哪台机器 | 做什么 | 怎么确认做完 |
+|---|---|---|---|
+| 1 | 任何能上网的电脑，用 Human 的 Google 账号 | Google Cloud 控制台 → API 和服务 → 凭据 → 打开这个 OAuth 客户端（桌面应用类型）。有「重置密钥」就重置；没有就新建一个桌面应用客户端，得到新的 client_id 与 secret。API key 不动 | 凭据页显示的创建/重置时间是刚才；旧 secret 已不可见 |
+| 2 | 构建机（笔记本），root | 按新值改 `/etc/nix/chromium-google-api.json`（同样的字段），`chmod 0600`。**不要**把新值贴进任何文档、Thread 或终端回显 | `stat -c %a` 输出 `600`；`bash nixos/scripts/chromium/tighten-google-secrets.sh`（演练）能读到字段（只打印命中数） |
+| 3 | 构建机，root | 重建：按 §18.6 / §18.8.1 的做法——配方 `nixos/packages/chromium` 的输出 `chromiumGoogle`（`CHROMIUM_GOOGLE_API_FILE=/etc/nix/chromium-google-api.json nix build --impure .#chromiumGoogle`）。全量约 40 小时；若保留树 `/root/ch82-work/src` 还在，gn 参数变化只触发增量（上次 15 分钟），增量结果用构建机上的注册脚本登记成 nix 有效路径（`/root/ch85-register.sh`，未入库，开头三行 OUT/SANDBOX/DRV 要改成新的哈希） | `nix-store -q --outputs <新 .drv>` 能列出新的 out 与 sandbox 路径；新二进制 `--version` 正常 |
+| 4 | 构建机，root | 发布新版本：`bash nixos/cache-node/publish-artifact.sh --cache both <新 out 路径> <新 sandbox 路径>` | 脚本末尾每条 `✓ …narinfo HTTP 200，签名 …` |
+| 5 | 构建机，root | 删除**旧**产物：`bash nixos/scripts/chromium/revoke-google-artifacts.sh --drv /nix/store/<旧 .drv>`（先演练看清单），确认后 `--apply-local --apply-vps --verify` | 脚本打印「已删(笔记本) …」「已删(服务器) …」，最后「复核通过」 |
+| 6 | 构建机，root | 收紧新派生项及其输出：`bash nixos/scripts/chromium/tighten-google-secrets.sh --apply`（含 secret 的一次性 `nix develop` 环境输出会被它直接删掉） | 脚本小结里「输出文件 0 个计划删除、0 个计划改 0600」，.drv 都是 `-rw-------` |
+| 7 | 台式机，Human | 用新版本登录一次 Google 账户 | 登录成功，`chrome://sync-internals` 显示同步已开启 |
+
+第 5 步的脚本会先把两套缓存里属于旧产物的文件列出来（narinfo 和它引用的 NAR）。sandbox 那个输出与无凭证版
+共用同一个 NAR 文件，脚本发现被别的 narinfo 引用时会保留 NAR、只删 narinfo。只删服务器不删笔记本会被拒绝——
+否则下一次 `publish-artifact.sh` 的 rsync 会把它原样传回去。
+
+### 18.9.3 撤回（公网只留无凭证版）
+
+什么时候做：Human 决定不带凭证版对外发行。撤回之后外部用户按 §18.6 的配方自己申请凭证、自己构建。
+
+| 步 | 在哪台机器 | 做什么 | 怎么确认做完 |
+|---|---|---|---|
+| 1 | 构建机，root | `bash nixos/scripts/chromium/revoke-google-artifacts.sh --drv /nix/store/v040baw92l0avvvksy7shlzl40ma0llj-chromium-unwrapped-158.0.8127.107.drv` 看清单（#92 实测的清单：笔记本 6 个文件、服务器 6 个文件，各约 404 MB） | 输出里全是「将删除(笔记本)/将删除(服务器)」，没有别的路径 |
+| 2 | 构建机，root | 同一条命令加 `--apply-local --apply-vps --verify` | 「复核通过」；两条公网 narinfo 地址返回的不是 200 |
+| 3 | 任何机器 | 确认无凭证版还在：`curl -sI https://loongarch64nix.homebrewloongarch64.site/cache/k02vl0k5l98iyz42vv8r91s1ywh2zsps.narinfo`（stable）与把 `cache` 换成 `cache-unstable`（unstable） | 两条都是 200 |
+| 4 | 任何机器，几小时后 | 复查一次第 2 步的 `--verify`（服务器和客户端都可能缓存 404/200，隔一会儿再看更可靠） | 仍不是 200 |
+| 5 | 构建机，root（可选） | 撤回之后旧 .drv 没有保留价值：`nix-store --delete /nix/store/v040baw92l0avvvksy7shlzl40ma0llj-chromium-unwrapped-158.0.8127.107.drv /nix/store/9m8mbqbg06pj1lpliyn5h5mkwzqfy2cn-chromium-unwrapped-158.0.8127.107-env.drv`；若期间又跑过 `nix develop .#chromiumGoogle`，先用 `bash nixos/scripts/chromium/tighten-google-secrets.sh` 看一眼，它会列出新生成的含 secret 的环境输出并（`--apply` 时）删掉。删 .drv 后输出路径本身不受影响 | `nix derivation show <drv>` 报不在 store 里；脚本演练里「输出文件 0 个」 |
+
+**Human 自己的机器怎么继续用 Google 登录**（两条路，推荐 B）：
+
+- A. 私下保留带凭证版：那个 store 路径还在构建机的 `/nix/store` 里。要装到台式机，走内网而不是公网缓存：
+  `nix copy --from ssh://root@<构建机> /nix/store/qf3px2hy…-chromium-unwrapped-158.0.8127.107`，再
+  `nix-store --add-root /nix/var/nix/gcroots/chromium-google <路径>` 防垃圾回收。缺点：凭证仍在二进制里，复制到哪台机器就暴露给那台机器的所有账号；
+  轮换后这个副本作废，要重来。
+- B. 用公网的无凭证版 + 启动时注入（**待实测的前提，不是已验证的退路**）：把凭证放到 `~/.config/chromium/google-api.json`
+  （0600，归 Human），用 `nixos/scripts/chromium/google-env-launcher.sh <chromium 可执行文件>` 启动。它把 `client_id`/`client_secret`
+  放进 `GOOGLE_DEFAULT_CLIENT_ID`/`GOOGLE_DEFAULT_CLIENT_SECRET` 环境变量（JSON 里有 `api_key` 才设 `GOOGLE_API_KEY`）。
+  依据只是上游代码的行为：Chromium（非 Chrome 品牌）在运行时允许环境变量覆盖编译期内置值——Chromium 源码
+  `google_apis/api_key_cache.cc` 里 `allow_override_via_environment = !BUILDFLAG(GOOGLE_CHROME_BRANDING)`；§18.8 的"免构建退路"说的就是它。
+  **本仓库还没有在无凭证版上真机验证过这条路**。Human 做分发决定前，最值得先花五分钟实测的就是它：拿无凭证版 + 启动器登录一次，
+  成功就不需要带凭证的公网包。启动器默认演练只打印会设哪些变量（长度）和最终命令，加 `--run` 才启动。
+  另一个前提：台式机得先装上无凭证版（写本节时台式机的系统闭包里还没有任何 chromium 包，把它接进桌面是另一张卡）。
+
+### 18.9.4 日常该看什么（每月一次，或出事时）
+
+| 看什么 | 在哪 | 正常是什么样 | 不正常怎么办 |
+|---|---|---|---|
+| 同意屏幕的发布状态 | Google Cloud 控制台 → API 和服务 → OAuth 同意屏幕 | 「已发布 / In production」，或明知是「测试 / Testing」且只给自己用 | 处于 Testing 时刷新令牌 7 天过期、最多 100 个测试用户——要么发布为正式，要么把自己加进测试用户 |
+| 授权用户 | 同一页面（测试用户列表）；自己账号的 myaccount.google.com/permissions | 只有自己（和自己明确同意过的应用） | 有不认识的应用/账号 → 撤销授权，按 §18.9.2 轮换 |
+| 请求量 | API 和服务 → 信息中心 / Chrome Sync API 的配额与用量图 | 平稳，与自己的使用量相符 | 突然成倍上涨 → 很可能是别人在用你的 client_id/密钥，按 §18.9.2 轮换 |
+| Google 发来的邮件 | 项目联系邮箱 | 无异常 | 收到"未经验证的应用""滥用"类通知 → 按邮件处理，必要时轮换 |
+| 公网上带凭证版还在不在 | 任何机器：`curl -sI <narinfo 地址>`（地址见 §18.9.1）；在构建机上也可 `bash nixos/scripts/chromium/revoke-google-artifacts.sh --drv <drv> --verify` | 撤回后应不是 200；未撤回时是 200（这是已知状态，不是故障） | 与预期不符就按 §18.9.3 处理 |
+| 构建机上含 secret 的文件 | 构建机：`bash nixos/scripts/chromium/tighten-google-secrets.sh`（演练） | 含 secret 的 .drv 都是 `-rw-------`；小结里「输出文件 0 个计划删除、0 个计划改 0600」（产物本体只报告） | .drv 变回 0444（`nix store verify --repair` 或重新实例化会这样），或又跑过 `nix develop` 生成了新的含 secret 的环境输出 → 加 `--apply` 重跑 |
+
+### 18.9.5 对照表：用户看到什么、实际是什么、怎么办
+
+| 用户看到什么 | 实际是什么 | 怎么办 |
+|---|---|---|
+| 登录时提示「此应用已被屏蔽 / app blocked」「管理员尚未批准此应用」 | Google 停用了这个 OAuth 客户端（被滥用、违反政策或长期处于测试状态） | §18.9.2 轮换（新建客户端），并在同意屏幕把应用发布为正式 |
+| 授权页上的应用名/图标不是自己的，或出现「Google 尚未验证此应用」 | 别人拿同一对 client_id/secret 做了自己的应用；或自己的应用处于 Testing 且未验证 | §18.9.3 撤回 + §18.9.2 轮换；应用名不对的那条授权立即在 myaccount.google.com/permissions 撤销 |
+| 每隔约 7 天就要重新登录一次 | 同意屏幕处于 Testing：刷新令牌 7 天过期 | 同意屏幕发布为正式，或把自己加入测试用户 |
+| 登录直接失败，提示 invalid_client | 二进制里的 secret 已失效（轮换后旧版本仍在用），或 client_id 与 secret 不配 | 用新版本；旧版本按 §18.9.2 第 5 步删除 |
+| 能登录，但书签/扩展不同步，或提示同步被管理员停用 | API key 无效、Chrome Sync API 未启用，或账号没订阅 chromium-dev 组 | Cloud 控制台检查 Chrome Sync API 与 API key；按 §18.8 的凭证来源一节重做 |
+| 用了撤回后的"无凭证版 + 启动器"却登录不了 | 环境变量没传进去：启动器没加 `--run`、凭证文件路径/权限不对（应 0600 归当前用户）、或用了 Chrome 品牌的二进制（品牌构建不允许环境变量覆盖） | 先跑启动器的演练模式看"将设置"那行；确认用的是本仓库的 Chromium |
+
+### 18.9.6 构建机权限收紧（#92 已做，2026-12-11，含验收退回后的补做）
+
+构建机上含 client_secret 的地方一共三类，处置不同：
+
+| 东西 | 处置 | 为什么 |
+|---|---|---|
+| `/etc/nix/chromium-google-api.json` | 原本就是 0600，未改 | — |
+| 两个明文含 secret 的 .drv（`v040baw9…-chromium-unwrapped-158.0.8127.107.drv` 本体、`9m8mbqbg…-…-env.drv` 即 `nix develop` 的环境派生项） | 0444 → 0600 | 以后还要用它们增量重建；改权限后非 root 读不到，root/守护进程照常 |
+| 环境派生项的**输出** `v51rgm5s…-chromium-unwrapped-158.0.8127.107-env`（362,337 B 的环境脚本，明文含 secret，原 0444） | **直接删除**（`nix-store --delete`） | 它是一次性 `nix develop` 环境，没有任何回收根、没有别的引用者（`nix-store -q --referrers` 只有它自己），随时可再生；删掉比改权限更干净也更耐久。这是验收退回时由验收方指出的漏项（第一版脚本只扫 .drv） |
+| 带凭证产物本体 `qf3px2hy…/libexec/chromium/chromium`（555） | 只报告，不改 | 它就是产物本身，怎么处理见 §18.9.2 / §18.9.3 |
+
+`/nix/store/.links/` 下的硬链接与上面的文件是同一个 inode，chmod 对它们一并生效，不用单独处理。
+
+```
+改动前
+-rw------- 1 root root   146 /etc/nix/chromium-google-api.json
+-r--r--r-- 1 root root 75576 /nix/store/9m8mbqbg06pj1lpliyn5h5mkwzqfy2cn-chromium-unwrapped-158.0.8127.107-env.drv
+-r--r--r-- 1 root root 75575 /nix/store/v040baw92l0avvvksy7shlzl40ma0llj-chromium-unwrapped-158.0.8127.107.drv
+-r--r--r-- 2 root root 362337 /nix/store/v51rgm5szwcbn4q15vx8b6a4pspfx71h-chromium-unwrapped-158.0.8127.107-env
+改动后
+-rw------- 1 root root   146 /etc/nix/chromium-google-api.json
+-rw------- 1 root root 75576 /nix/store/9m8mbqbg06pj1lpliyn5h5mkwzqfy2cn-chromium-unwrapped-158.0.8127.107-env.drv
+-rw------- 1 root root 75575 /nix/store/v040baw92l0avvvksy7shlzl40ma0llj-chromium-unwrapped-158.0.8127.107.drv
+（v51rgm5s…-env 已删除：nix-store --delete → 1 store paths deleted, 353.8 KiB freed）
+```
+
+- 做法：`nixos/scripts/chromium/tighten-google-secrets.sh --apply`。它会找出所有含 secret 的 .drv，再逐个检查这些 .drv 的输出：
+  产物本体只报告；其余含 secret 的普通文件没有别的引用者就删、有引用者就改 0600。NixOS 把 `/nix/store` 挂成只读，
+  只有 nix 守护进程的挂载名字空间里可写，所以 chmod 在直接失败后自动 `nsenter` 进 nix-daemon 改（同一个 inode），删除走 `nix-store`（经守护进程）。
+- 验证（非 root 账号 `user`，uid 1001）：`head` 两个 .drv 和那个环境输出都是「无法以读模式打开」；`nix derivation show <drv>` 同样
+  `Permission denied`——这版 Nix 命令行在本机读 .drv 文件，不经过守护进程取内容，所以 chmod 就够了。root 与守护进程的
+  `nix-store -q --outputs/--deriver` 照常（2 个输出、deriver 正确）；不带 secret 的 `-env-sandbox` 输出未动。
+- 对构建没有影响：构建由守护进程以 root 身份读写 .drv，nixbld 用户不直接读 .drv 文件。
+- 仍然要注意的三件事（都不在本卡处理）：
+  ① `nix store verify --repair` 或同一路径被重新实例化会把 .drv 权限改回 0444——重跑一次脚本即可；
+  ② 再跑一次 `nix develop .#chromiumGoogle` 会重新生成 0444 的环境输出——脚本现在会把它列出来，`--apply` 即删；
+  ③ 耐久解是轮换或撤回之后用 `nix-store --delete` 删掉旧 .drv（§18.9.3 第 5 步）——在那之前，文件还在，只是非 root 读不到。
