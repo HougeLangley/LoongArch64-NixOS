@@ -36,7 +36,7 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | 上游反馈 | ✅ 8 条 issue / 6 个上游 | `docs/09-upstream-feedback.md` |
 | 推送 GitHub | ✅ 已完成 | https://github.com/HougeLangley/LoongArch64-NixOS |
 
-> 仍然存在的已知问题（Electron 版本落后、SSH 密钥类型限制等）与各自的临时规避、
+> 仍然存在的已知问题（微信图片识字组件反复崩溃、Electron 版本落后、SSH 密钥类型限制等）与各自的临时规避、
 > 复查条件、负责人，见 [`docs/21-known-issues.md`](docs/21-known-issues.md)。
 > DSH 桌面的图片花屏已本地修复（2026-12-11，默认改走 X11 后端、GPU 加速保留），见
 > [`docs/20-dsh-desktop.md`](docs/20-dsh-desktop.md) §20.8。
