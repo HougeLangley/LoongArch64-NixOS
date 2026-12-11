@@ -82,14 +82,27 @@
     color-scheme='prefer-dark'
     [org/gnome/desktop/wm/preferences]
     theme='Flat-Remix-Dark'
+    [org/gnome/settings-daemon/plugins/power]
+    sleep-inactive-ac-type='nothing'
+    sleep-inactive-battery-type='nothing'
+    sleep-inactive-ac-timeout=0
+    sleep-inactive-battery-timeout=0
   '';
 
   # GDM 登录界面（greeter）的 GTK/图标主题：用 dconf 的 gdm 配置档设置（nixpkgs 没有 GDM shell 主题选项，
   # 登录界面的 gnome-shell 背景/主题替换不具备声明式入口，见 docs/17 §17.10 已知限制）。
+  # 电源策略：关掉空闲自动挂起（登录界面也要保持可远程维护，2026-12-11；接电/电池两种情况都关，见 docs/17）。
   programs.dconf.profiles.gdm.databases = [{
     settings."org/gnome/desktop/interface" = {
       gtk-theme = "Flat-Remix-GTK-Blue-Dark";
       icon-theme = "Flat-Remix-Blue-Dark";
+    };
+    settings."org/gnome/settings-daemon/plugins/power" = {
+      sleep-inactive-ac-type = "nothing";
+      sleep-inactive-battery-type = "nothing";
+      # 超时是 uint32：裸数字在 dconf 模块转 GVariant 时类型不明，必须显式标类型（lib.gvariant 的构造器名是 mkUint32）
+      sleep-inactive-ac-timeout = lib.gvariant.mkUint32 0;
+      sleep-inactive-battery-timeout = lib.gvariant.mkUint32 0;
     };
   }];
 }
