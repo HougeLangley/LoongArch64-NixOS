@@ -29,7 +29,7 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | 上游版本巡检与自动更新 | ✅ 管线运行中（stable 每日发布 + unstable 夜间跟随构建） | `docs/14-autoupdate.md`、`docs/15-unstable.md` |
 | 自定义产物即时发布 | ✅ 已落地（chromium / 内核 / DSH 桌面等专项产物一条命令签名发布，客户端脚本验证拉取） | `docs/20-instant-update.md` |
 | 切换系统的放行门槛 | ✅ 已落地并实测：没有「试启动通过」的放行记录就拒绝切换；演练模式、机器锁、审计留痕 | `docs/22-deploy-gate.md` |
-| Chromium 158（含 Google 登录版） | ✅ 龙芯源码构建成功并发布双缓存（Google 登录已过 OAuth 端点验证，**未经真机登录确认**；凭证的轮换/撤回处置手册见 docs/18 §18.9） | `docs/18-chromium.md` |
+| Chromium 158（常规版） | ✅ 龙芯源码构建成功并发布双缓存（未装进台式机）；曾有的 Google 登录变体已彻底放弃并全部删除（历史见 `docs/21-known-issues.md` §21.3） | `docs/18-chromium.md` |
 | 内核 7.3.8（clang-23 + full-LTO + 实时） | ✅ 台式机运行中；7.3.7 回滚启动项实测可用 | `docs/19-kernel.md` |
 | 原生 DeepSeek Harness 桌面 0.34.0 | ✅ Nix 包已装进台式机并发布缓存（dsh 内核全源码构建，无入库二进制） | `docs/20-dsh-desktop.md` |
 | 笔记本 3A6000 基础系统 | ✅ 已安装运行（含 harmonia 缓存） | `docs/12-laptop.md` |
@@ -53,6 +53,9 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 - **unstable 源（第二套，独立分发）**：跟随 nixpkgs-unstable 的独立缓存（独立目录、独立签名密钥、
   独立 URL `/cache-unstable`），每日夜间构建精选包并签名发布，带失败告警与处理手册；
   见 [`docs/15-unstable.md`](docs/15-unstable.md)。
+- **失败告警**：构建失败、超时被杀、笔记本失联都会进台账并触发告警；告警经团队自用的 ntfy 私有频道
+  触达，演练已验证。处理流程见
+  [`nixos/unstable-build/RUNBOOK.md`](nixos/unstable-build/RUNBOOK.md) 与 [`docs/15-unstable.md`](docs/15-unstable.md) §15.19。
 - **自定义产物即时发布**：chromium、内核变体、deepseek-harness-desktop 等专项构建产物不进每日队列，
   构建完成后用 `nixos/cache-node/publish-artifact.sh` 一条命令签名发布，客户端用
   `nixos/scripts/dsh-desktop/verify-pull-from-unstable-cache.sh` 做带签名校验的拉取验证；
@@ -174,6 +177,8 @@ LoongArch64-NixOS/
 │   ├── 21-known-issues.md         # 已知问题与复查条件总表（现象/规避/材料/复查条件/负责人）
 │   ├── 22-deploy-gate.md          # 切换系统的放行门槛：无「试启动通过」记录不能切换
 │   ├── 23-troubleshooting.md      # 排错速查表：现象 → 实际是什么 → 怎么办 → 详细位置
+│   ├── 24-chromium-google-desktop.md # 含凭证 chromium 的方案记录（该线已放弃，仅存历史）
+│   ├── 25-writing-guide.md          # 团队写作规范：一个作者、只写一处、统一写法
 │   └── images/                    # 真机截图（2560×1440）
 └── nixos/                         # NixOS 配方（flake）
     ├── README.md                  # 配方逐文件说明与可改项
@@ -288,8 +293,11 @@ cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=
 见 `docs/08-caelestia-deploy.md`，配方见 `docs/07-caelestia-build.md`。
 
 **Q：龙芯上能用 Chromium 和 Electron 应用吗？**
-Chromium 可以：158.0.8127.107 已在龙芯笔记本上从源码构建成功并发布到 stable/unstable 两套缓存
-（含一个支持 Google 账户登录的变体；登录功能已通过 OAuth 端点验证，**真机登录确认尚未做**）。
+Chromium 可以：158.0.8127.107 已在龙芯笔记本上从源码构建成功并发布到 stable/unstable 两套缓存。
+曾有一个支持 Google 账户登录的变体，因不能像 Google Chrome 那样正常使用已彻底放弃（含凭证的产物
+已从两台机器与公网缓存全部删除，对应 OAuth 项目已由 Human 在 Google 侧删除、凭证已失效，
+见 `docs/21-known-issues.md` §21.3）。台式机系统默认不安装 chromium，
+需要时可从缓存拉取（配方与发布记录见 `docs/18-chromium.md`，拉取方法见 `docs/20-instant-update.md`）。
 台式机系统默认不安装 chromium，需要时可从缓存拉取（配方与发布记录见 `docs/18-chromium.md`，
 拉取方法见 `docs/20-instant-update.md`）。Electron 应用方面，官方不发龙芯版 Electron，本仓库用
 龙芯社区移植版 Electron 43.7.7 把 DeepSeek Harness 桌面做成了原生包（`docs/20-dsh-desktop.md`）；

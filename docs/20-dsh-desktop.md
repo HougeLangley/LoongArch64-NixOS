@@ -141,6 +141,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 
 1. 显卡加速：Electron 43.7.7 的 GPU 进程为何在本机 IMMEDIATE_CRASH（需要带符号的构建或上游协助），或换更新的 Electron 龙芯移植版——修好之前花屏会一直在（Human 已知情并接受）。上游材料在 20.8。
 2. 本地 dsh 兼容问题的长期方案（上面 A / B 二选一）。**回退方法**（这是对 Human 本机环境的一处改动）：`~/.local/lib/node_modules/@deepseek-ai/dsh/node_modules/node-addon-require-builtin-linux-loong64-gnu/prebuilt/` 里原文件备份为 `linux-loong64-gnu-napi-v9.node.bak-20261201`，想撤销就 `cp -a linux-loong64-gnu-napi-v9.node.bak-20261201 linux-loong64-gnu-napi-v9.node`（在该目录下执行）；不回退时的代价只是「桌面版启动时用本地 dsh 会报不支持 Electron」，回退后本地 dsh 恢复原样、桌面版需改用随包内核。
+   - 桌面包的 Electron 版本与内核插件白名单现在在求值期强制一致（不一致就在构建机报错，到不了桌面）；验证命令：`bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh`；升级顺序：先给两处龙芯补丁加上新版本，再改 electronVersion，详见 nixos/scripts/dsh-desktop/README.md。
 3. 每次拉起内核后会记一条 `DSH_UPDATE_CHECK_FAILED … Unsupported platform`（联网查不到龙芯版 dsh 发行版，随即 `update check skipped`），无害；要清爽可给龙芯加「不做更新检查」的宿主补丁。
 4. 三个龙芯补丁（electron-rs 认识 loongarch64、Electron 版本用环境变量、龙芯默认目录型内核）与 node-addon 的两个补丁反馈上游。
 
