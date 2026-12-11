@@ -58,6 +58,16 @@ KEEP_UNTIL=never
 VERSION_OVERRIDE=""
 MANUAL_LEDGER=${MANUAL_LEDGER:-${UNSTABLE_BASE:-/srv/unstable-build}/manual.jsonl}
 
+# 拒绝名单（#101 全员须知，docs/13「公网缓存不得包含带个人凭证的产物」一节）：分发服务器的两套公网缓存不得包含
+# 带个人凭证的产物。名单里的 store 路径一律拒绝发布；按路径的 32 位哈希比对（narinfo 文件名就是它）。
+# 三处发布脚本（cache-node/publish-artifact.sh、cache-node/publish.sh、unstable-build/publish.sh）各带一份同样的名单，
+# test-publish-artifact.sh 会校验三份一致；增删条目三处同改。名单里只有路径，不写任何凭证值。
+PUBLISH_DENY=(
+  # 带 Google 凭证的 chromium 158（#87 构建；2026-12-11 Human 决定：只在台式机编译维护，永不发布到分发服务器）
+  "/nix/store/qf3px2hywhi0gdfldvljwpdz1ssby134-chromium-unwrapped-158.0.8127.107"
+  "/nix/store/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v-chromium-unwrapped-158.0.8127.107-sandbox"
+)
+
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
 
 # 失败告警钩子：复用 #81 的统一入口（存在才调，绝不因告警失败而掩盖原始错误）
@@ -118,6 +128,17 @@ for p in "${RAW_PATHS[@]}"; do
   fi
   [ -n "${SEEN[$rp]:-}" ] || { SEEN[$rp]=1; PATHS+=("$rp"); }
 done
+
+
+# 拒绝名单（#101）：按路径发布的在这里逐个比对（dry-run 也查，便于演练）；命中就以退出码 2 中止，不签名不同步
+deny_hit=""
+for p in "${PATHS[@]}"; do
+  h=$(basename "$p"); h=${h:0:32}
+  for d in "${PUBLISH_DENY[@]}"; do
+    [ "$h" = "$(basename "$d" | cut -c1-32)" ] && deny_hit="$p"
+  done
+done
+[ -z "$deny_hit" ] || { echo "拒绝发布：$deny_hit 在拒绝名单里——带个人凭证的产物不得发布到公网缓存（docs/13）；从发布清单里去掉它" >&2; exit 2; }
 
 log "发布计划：目标=$TARGET 路径数=${#PATHS[@]} bwlimit=${BW}KB/s dry_run=$DRY_RUN"
 for p in "${PATHS[@]}"; do log "  路径: $p"; done
@@ -251,4 +272,9 @@ with open(ledger, "a") as f:
 print(f"台账：{ledger} +1（{len(paths)} 路径，bytes={nbytes}，keep_until={keep_until}）")
 PY
 fi
-log "全部完成：目标=$TARGET，${#PATHS[@]} 个顶层路径已发布并验证"
+if [ "$DRY_RUN" = "1" ]; then
+  # 演练也要让人一眼看出「没有真的发布」（#101 预检提醒：撤下这类敏感操作前后会反复跑演练）
+  log "（演练）核对完成，未发布：目标=$TARGET，${#PATHS[@]} 个顶层路径（去掉 --dry-run 才会真正签名与同步）"
+else
+  log "全部完成：目标=$TARGET，${#PATHS[@]} 个顶层路径已发布并验证"
+fi

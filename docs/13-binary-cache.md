@@ -160,3 +160,37 @@ nixpkgs 提供的包随每日 publish 跟随分支 HEAD 自动更新。架构、
    报错窗口；**代价是新产物的索引要等数据全部传完才出现**——按脚本限速 450 KB/s，chromium 级（约 200 MB）
    的索引要晚到约 7 分钟，GiB 级闭包要数十分钟。**所以请以发布脚本末尾的「✓ …narinfo HTTP 200，签名 …」
    作为发布完成标志，看到之后再拉**；在那之前查到的人（我们的机器 60 秒后自愈；其他机器按上面删缓存文件）。
+
+## 13.11 公网缓存不得包含带个人凭证的产物（#101，2026-12-11）
+
+**规定（Human 决定，全员须知）**：分发服务器的两套公网二进制缓存（`/cache/` 与 `/cache-unstable/`）里，
+只允许存在**不带 Human 个人凭证**的 chromium；任何带个人凭证的产物都不得发布到公网缓存，也不得手工推上去。
+
+**分工（Human 2026-12-11 调整）**：带 Google 凭证的 chromium（`chromiumGoogle`）只在龙芯**台式机**上编译和维护，
+永不发布到分发服务器；龙芯**笔记本**只维护并发布不含凭证的 chromium（`chromiumLoong`）。笔记本的两套队列
+（`nixos/unstable-build/queue.jsonl` 与运行时队列）和构建台账里都没有 chromiumGoogle——它只经
+`publish-artifact.sh` 手工发布过。
+
+**拒绝名单**：三处发布脚本各带一份同样的 `PUBLISH_DENY=(…)`（只有 store 路径，没有凭证值）——
+`nixos/cache-node/publish-artifact.sh`、`nixos/cache-node/publish.sh`、`nixos/unstable-build/publish.sh`。
+比对按路径的 32 位哈希（narinfo 文件名就是它），所以不怕前缀不同：
+
+| 脚本 | 怎么发布 | 名单怎么起作用 |
+|---|---|---|
+| `publish-artifact.sh` | 按给定的 store 路径签名写入 | 收集完路径后逐个比对，命中就退出码 2、不签名不同步；`--dry-run` 也查 |
+| `cache-node/publish.sh`（每日） | 把缓存源目录整个 rsync 到服务器 | 同步之前查缓存源目录里有没有名单里的 `<hash>.narinfo`，有就退出码 1 |
+| `unstable-build/publish.sh`（夜间） | 同上（unstable 目录） | 同上 |
+
+三份名单必须一致，`nixos/cache-node/test-publish-artifact.sh` 会校验（夹具 49 项全过，含名单的 15 项）。
+增删条目时三处同改。名单之外的两遍同步顺序（§13.10）、签名、配额逻辑不受影响。
+
+**遇到了怎么办**：
+- 手工发布被拒（提示「拒绝发布：… 在拒绝名单里」）：这个产物带个人凭证，不能上公网。要给 Human 自己用，
+  走内网 `nix copy` 到台式机，或按 docs/18 §18.9.3 的 B 路用启动器注入环境变量。
+- 每日/夜间发布被拒（提示「缓存源目录里有拒绝名单中的产物」）：先用
+  `nixos/scripts/chromium/revoke-google-artifacts.sh --drv <其派生项> --apply-local` 把它从缓存源目录移除，再发布。
+- 发现公网上已经有了带凭证的产物：按 docs/18 §18.9.3 撤回（`--apply-local --apply-vps --verify`），并检查它怎么上去的。
+
+**执行记录**：带凭证版 chromium 158（`qf3px2hy…` 与配套 `rzvfq9fz…`）已于 2026-12-11 从两套公网缓存撤下（#101）——两套缓存里
+narinfo 与 NAR 均 404，无凭证版仍 200；缓存源目录已移除；带凭证版只保留在龙芯台式机与笔记本私有备份（细节见 docs/18 §18.9.3）。
+每日发布脚本在签名之后、同步之前还有一道名单检查（闭包将来若带进带凭证产物，发布会被拒绝并以非零退出，告警链路会报）。

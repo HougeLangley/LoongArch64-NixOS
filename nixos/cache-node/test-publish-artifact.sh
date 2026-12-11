@@ -135,6 +135,8 @@ print('ledger-ok')
 \" | grep -q ledger-ok"
 chk "--keep-until 到期日形态入台账" "rm -f $L; env $BASEENV $PUB --cache stable --keep-until 2027-01-01 $P1 >/dev/null 2>&1 && grep -q '\"keep_until\": \"2027-01-01\"' $L"
 chk "--keep-until 非法形态拒绝 rc=2" "env $BASEENV $PUB --cache stable --keep-until 明年 $P1 2>/dev/null; [ \$? = 2 ]"
+chk "dry-run 末行写明「（演练）核对完成，未发布」，不再说「已发布并验证」（#101 预检提醒）" ": > $FIXTURE_CALLS; env $BASEENV $PUB --cache both --dry-run $P1 > $T/dry2.out 2>&1 && grep -q '（演练）核对完成，未发布' $T/dry2.out && ! grep -q '已发布并验证' $T/dry2.out"
+chk "真发布末行仍是「已发布并验证」" "env $BASEENV $PUB --cache stable $P1 > $T/real.out 2>&1 && grep -q '已发布并验证' $T/real.out"
 chk "dry-run 不写台账" "rm -f $L; env $BASEENV $PUB --cache both --dry-run $P1 >/dev/null 2>&1 && [ ! -e $L ]"
 chk "发布失败（超配额 rc=13）不写台账" "rm -f $L; env $BASEENV UNSTABLE_MAX_BYTES=1 $PUB --cache unstable $P1 >/dev/null 2>&1; [ ! -e $L ]"
 chk "--version 覆盖版本解析" "rm -f $L; env $BASEENV $PUB --cache stable --version 9.9.9 $P1 >/dev/null 2>&1 && grep -q '\"9.9.9\"' $L"
@@ -147,6 +149,63 @@ chk "默认带钥：verify 用同一隔离 store" "grep -q '^NIX store verify --
 chk "--system-config：进 daemon store（无 --to 无 --option）" ": > $FIXTURE_CALLS; env $BASEENV $VER --cache stable --pull --system-config $P1 >/dev/null 2>&1 && grep -q '^NIX copy --from https://example.test/cache $P1\$' $FIXTURE_CALLS && ! grep '^NIX' $FIXTURE_CALLS | grep -q -- '--option' && grep -q '^NIX store verify --no-trust $P1\$' $FIXTURE_CALLS"
 chk "两缓存 404 → FAIL rc=1" ": > $FIXTURE_CALLS; env $BASEENV FIXTURE_CURL_404=1 $VER --cache both $P1 > $T/ver404.out 2>&1; [ \$? = 1 ] && grep -q 'VERIFY-PULL FAIL' $T/ver404.out"
 chk "verify-pull 无路径 rc=2" "env $BASEENV $VER; [ \$? = 2 ]"
+
+# 7. 拒绝名单（#101）：公网两套缓存不得包含带个人凭证的产物；三处发布脚本各带一份同样的名单
+DENA=$REPO/nixos/cache-node/publish-artifact.sh; DENB=$REPO/nixos/cache-node/publish.sh; DENC=$REPO/nixos/unstable-build/publish.sh
+extract() { sed -n '/^PUBLISH_DENY=(/,/^)/p' "$1"; }
+chk "三处发布脚本的拒绝名单逐字一致" "diff <(extract $DENA) <(extract $DENB) && diff <(extract $DENA) <(extract $DENC)"
+chk "名单里只有 store 路径与注释，没有别的形态的内容" "! grep -vE '^\s*(#|$|PUBLISH_DENY=\(|\)|\"/nix/store/[a-z0-9]{32}-[A-Za-z0-9._+\-]*\")' <(extract $DENA)"
+mkdir -p "$T/store/qf3px2hywhi0gdfldvljwpdz1ssby134-chromium-unwrapped-158.0.8127.107"
+P3="$T/store/qf3px2hywhi0gdfldvljwpdz1ssby134-chromium-unwrapped-158.0.8127.107"
+chk "publish-artifact.sh：名单路径 dry-run 拒绝 rc=2、报「拒绝名单」、不调 nix" ": > $FIXTURE_CALLS; env $BASEENV $PUB --cache stable --dry-run $P3 > $T/deny1.out 2>&1; [ \$? = 2 ] && grep -q '拒绝名单' $T/deny1.out && ! grep -q '^NIX' $FIXTURE_CALLS"
+chk "publish-artifact.sh：名单路径真发布同样拒绝、不 rsync、不写台账" "rm -f $L; : > $FIXTURE_CALLS; env $BASEENV $PUB --cache both $P3 > $T/deny2.out 2>&1; [ \$? = 2 ] && ! grep -qE '^(NIX|RSYNC)' $FIXTURE_CALLS && [ ! -e $L ]"
+chk "publish-artifact.sh：--paths-file 里混入名单路径也拒绝" "printf '%s\n' $P1 $P3 > $T/paths.txt; env $BASEENV $PUB --cache stable --dry-run --paths-file $T/paths.txt > $T/deny3.out 2>&1; [ \$? = 2 ] && grep -q '拒绝名单' $T/deny3.out"
+chk "publish-artifact.sh：不在名单里的路径照常（dry-run rc=0）" "env $BASEENV $PUB --cache stable --dry-run $P2 > $T/deny4.out 2>&1 && ! grep -q '拒绝名单' $T/deny4.out"
+# unstable-build/publish.sh（整目录 rsync；用假缓存目录 + 夹具的 rsync 桩）
+UP=$REPO/nixos/unstable-build/publish.sh; U=$T/ucache; mkdir -p "$U/nar"
+printf 'StoreDir: /nix/store\n' > "$U/nix-cache-info"
+printf 'StorePath: /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-linux-7.3.8\nURL: nar/x.nar.zst\nSig: k:s\n' > "$U/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"
+UPENV="PATH=$T/bin:/usr/bin:/bin UNSTABLE_CACHE=$U UNSTABLE_VPS=example.test UNSTABLE_VPS_CACHE=/x/ UNSTABLE_VPS_STATUS=/y/"
+chk "unstable publish.sh：目录里有名单 narinfo → rc=1、报拒绝、未 rsync" ": > $FIXTURE_CALLS; cp $U/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $U/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; env $UPENV bash $UP > $T/up1.out 2>&1; [ \$? = 1 ] && grep -q '拒绝发布' $T/up1.out && grep -q 'qf3px2hy' $T/up1.out && ! grep -q '^RSYNC' $FIXTURE_CALLS"
+chk "unstable publish.sh：没有名单 narinfo → 照常发布，且仍是 #94 的两遍同步（先 nar 后索引）" "rm $U/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; : > $FIXTURE_CALLS; env $UPENV bash $UP > $T/up2.out 2>&1 && [ \$? = 0 ] && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 2 ] && grep -q '^RSYNC -aW --partial --bwlimit=450 .*ucache/nar/ example.test:/x/nar/' $FIXTURE_CALLS && grep -q -- '--exclude nar/' $FIXTURE_CALLS"
+# cache-node/publish.sh（路径写死：拷一份到临时目录，把缓存目录/私钥/身份文件/挂载检查换成临时的，只验证拒绝发生在任何 git/nix 之前）
+cat > "$T/bin/mountpoint" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$T/bin/git" <<'EOF'
+#!/usr/bin/env bash
+echo "GIT $*" >> "$FIXTURE_CALLS"
+exit 0
+EOF
+chmod +x "$T/bin/mountpoint" "$T/bin/git"
+CP=$T/publish-cn.sh; C=$T/cncache; mkdir -p "$C/nar" "$T/cnsrc"
+sed -e "s#^CACHE=/srv/loongarch64nix-cache\$#CACHE=$C#" -e "s#^SRC=/srv/loongarch64nix-src\$#SRC=$T/cnsrc#" \
+    -e "s#^KEY=/etc/nix/loongarch64nix.secret\$#KEY=$T/stable.secret#" -e "s#^IDENTITY=/root/identity/identity.json\$#IDENTITY=$T/stable.secret#" \
+    "$DENB" > "$CP"
+grep -q "^CACHE=$C\$" "$CP" && grep -q "^SRC=$T/cnsrc\$" "$CP" || bad "cache-node/publish.sh 临时副本的路径替换没生效"
+printf 'StorePath: /nix/store/x\n' > "$C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"
+CPENV="PATH=$T/bin:/usr/bin:/bin FIXTURE_CALLS=$T/calls.log"
+chk "cache-node/publish.sh：缓存源目录里有名单 narinfo → rc=1、报拒绝、未到 git/nix" ": > $FIXTURE_CALLS; cp $C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; env $CPENV bash $CP > $T/cn1.out 2>&1; [ \$? = 1 ] && grep -q '拒绝发布' $T/cn1.out && ! grep -qE '^(GIT|NIX|RSYNC)' $FIXTURE_CALLS"
+# 签名之后、同步之前的第二道闸：让 nix 桩在 copy 时把名单里的 narinfo 写进缓存源目录（模拟某个闭包把它带了进来），
+# 脚本必须在 rsync 前拒绝。要让临时副本走到 nix copy，还需补上身份脚本的桩与 nix-cache-info。
+mkdir -p "$T/cnsrc/nixos/scripts"
+for f in apply-local-identity.sh check-identity-before-switch.sh; do printf '#!/usr/bin/env bash\nexit 0\n' > "$T/cnsrc/nixos/scripts/$f"; chmod +x "$T/cnsrc/nixos/scripts/$f"; done
+cat > "$T/bin/nix" <<'EOF'
+#!/usr/bin/env bash
+echo "NIX $*" >> "$FIXTURE_CALLS"
+if [[ "$*" == *"copy --to"* ]]; then
+  printf 'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 40\n' > "$CP_CACHE_DIR/nix-cache-info"
+  [ -n "${CP_CACHE_PLANT:-}" ] && printf 'StorePath: /nix/store/x\nURL: nar/x.nar.zst\nSig: k:s\n' > "$CP_CACHE_PLANT"
+fi
+exit 0
+EOF
+chmod +x "$T/bin/nix"
+CPENV2="PATH=$T/bin:/usr/bin:/bin FIXTURE_CALLS=$T/calls.log CP_CACHE_DIR=$C"
+chk "cache-node/publish.sh：签名后缓存源目录出现名单 narinfo（闭包带进来的）→ rsync 前拒绝 rc=1、未 rsync" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo bash $CP > $T/cn4.out 2>&1; [ \$? = 1 ] && grep -q '签名后缓存源目录里出现拒绝名单' $T/cn4.out && ! grep -q '^RSYNC' $FIXTURE_CALLS && grep -q '^NIX copy' $FIXTURE_CALLS"
+chk "cache-node/publish.sh：签名后没有名单 narinfo → 走到 rsync（名单未误拦）" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$T/never-planted.narinfo bash $CP > $T/cn5.out 2>&1; ! grep -q '拒绝发布' $T/cn5.out && grep -q '^RSYNC' $FIXTURE_CALLS"
+chk "cache-node/publish.sh：名单里的 sandbox 路径同样被拦" "rm $C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; cp $C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $C/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v.narinfo; env $CPENV bash $CP > $T/cn2.out 2>&1; [ \$? = 1 ] && grep -q 'rzvfq9fz' $T/cn2.out"
+chk "cache-node/publish.sh：没有名单 narinfo 时放行到后续步骤（走到 git 即证名单未误拦）" "rm $C/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v.narinfo; : > $FIXTURE_CALLS; env $CPENV bash $CP > $T/cn3.out 2>&1; ! grep -q '拒绝发布' $T/cn3.out && grep -q '^GIT' $FIXTURE_CALLS"
 
 echo
 echo "===== 夹具结果：$PASS 过 / $FAIL 失败 ====="
