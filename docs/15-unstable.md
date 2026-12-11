@@ -1389,3 +1389,26 @@ electron/DSH 等**专项构建产物**不进队列，统一走通用发布脚本
     expr 追加 `llvmPackages_23.openmp` 进 buildInputs（`…overrideAttrs (o: { buildInputs = … ++ [ pkgs.llvmPackages_23.openmp ]; })`），
     修正后 drv `bq72nh8a…`（与失败 drv `f72nzgw0…` 不同），复跑 `--retry` 补建。OpenMP 类依赖（gegl/babl 之于 gimp）
     属同一风险族，首夜逐包观察。
+
+## 15.22 撞 5 小时上限后的自动接续（#97，2026-12-11）
+
+背景：全量重建一个 rev 时 5h 窗口装不下（2026-12-11 06:02 超时实证），以前要人工接续。现在的机制：
+
+- **时间线**：主段 01:00（预算 270 分钟，最晚 06:00 收）→ 接续段 07:30（预算 240，最晚 12:30 收）→
+  当天最后一段 13:00（预算 240，队列仍未完结则写台账+告警剩余清单）。段间不重叠；run.py 的 flock
+  保证到点而未结束的段让后一段秒退，不会起第二个构建实例。每段硬上限 5h 兜底（正常段在预算内自己收）。
+  **白天关机/重启错过的接续段不补跑**（两个接续定时器 `Persistent=false`；否则补跑的段会经 flock
+  挤掉主段——主段拿不到锁秒退、当天无最后一段告警；错过等第二天即可）。主段的 Persistent 保持不变。
+- **三处收尾**：① 临到期不开大包——某包上次耗时超过本段剩余预算就不在本段开工（留给下一段，
+  不写记录不算尝试；无历史则照常）；② 无新编不重复发布——本段无新编且段前队列就已完结时跳过发布与
+  同步（段前未完结则照常发布，发布前几段的成果）；③ 删除传播先索引后数据——保留脚本 `--rsync` 拆两遍
+  （先索引层含删除、后数据层），与新增的「先数据后索引」方向相反、各自安全。
+- **机制**：run.py `--budget-minutes/--segment/--queue-complete`（#99）；服务脚本由模块的
+  `mkSegService` 生成器产出三段（`loongarch64nix-unstable-build` + `-cont1` + `-cont2`）；
+  **队列完结才发布**（`--queue-complete` 退出码 0 才走 publish+retention，不发残缺批次）。
+- **台账与状态页**：每段结束写 `segments.jsonl`（段号/起止/尝试/完成/失败/剩余）；progress.md
+  在分段模式下多一行「第几段、剩余几个、下一段几点」。
+- **人工干预入口**：`python3 run.py --rev <rev> --only <包> --retry`（定向重跑，照旧）；
+  想看还剩什么：`python3 run.py --rev <rev> --queue-complete`；段历史：`cat /srv/unstable-build/segments.jsonl`。
+- **RUNBOOK 的「人工接续」一节建议改写**（该文件另有归属，文本见 #97 Thread）：超时不再意味着
+  「今晚发不出去」——先看 segments.jsonl 与状态页，后续段会自动接续；只有最后一段告警才需要人介入。

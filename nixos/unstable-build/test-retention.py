@@ -265,6 +265,65 @@ chk("不带新参数：行为一致（rc=0，无 segments.jsonl，输出无「�
     rc == 0 and not os.path.exists(os.path.join(b5, "segments.jsonl")) and "段：" not in out, out)
 chk("不带新参数：三包全完成", runmod.queue_remaining(Q3, "r1", [json.loads(l) for l in open(os.path.join(b5, "state.jsonl"))]) == [])
 
+# ==================== #116：临到期不开大包 / 删除传播先索引后数据 ====================
+
+# ⑦ 临到期不开大包：bb 先编（processed=1），aa 历史耗时 10 分钟 > 剩余预算 → 本段不开
+b6 = os.path.join(T2, "b6")
+os.makedirs(b6, exist_ok=True)
+with open(os.path.join(b6, "queue.jsonl"), "w") as f:
+    for q in [{"pkg": "bb"}, {"pkg": "aa"}, {"pkg": "cc"}]:
+        f.write(json.dumps(q) + "\n")
+with open(os.path.join(b6, "state.jsonl"), "w") as f:
+    # aa 的历史耗时 600 秒（旧 rev 的 ok 记录；输出路径不存在不影响 last_duration_s 的读取）
+    f.write(json.dumps({"ts": OLD, "pkg": "aa", "rev": "r0", "status": "ok",
+                        "out": ["/nonexistent"], "duration_s": 600}) + "\n")
+rc, out = run97(b6, ["--budget-minutes", "5", "--segment", "1"], [{"pkg": "bb"}, {"pkg": "aa"}, {"pkg": "cc"}])
+state6 = [json.loads(l) for l in open(os.path.join(b6, "state.jsonl"))]
+chk("临到期不开大包：aa 被跳过且提示留给下一段", "留给下一段" in out and "aa" in out, out)
+chk("大包未在本段开工（aa 无新记录），其余照编", not any(r["pkg"] == "aa" and r["rev"] == "r1" for r in state6)
+    and any(r["pkg"] == "bb" and r["status"] == "ok" for r in state6)
+    and any(r["pkg"] == "cc" and r["status"] == "ok" for r in state6), state6)
+# 预算充足时大包照开
+b7 = os.path.join(T2, "b7")
+rc, out = run97(b7, ["--budget-minutes", "90", "--segment", "1"], [{"pkg": "aa"}])
+state7 = [json.loads(l) for l in open(os.path.join(b7, "state.jsonl"))]
+chk("预算充足时大包照开（行为不变）", any(r["pkg"] == "aa" and r["status"] == "ok" for r in state7), out)
+
+# ⑧ 删除传播先索引后数据（stub rsync 记录调用顺序）
+T3 = tempfile.mkdtemp(prefix="ret-rsync-")
+C3 = os.path.join(T3, "cache")
+os.makedirs(os.path.join(C3, "nar"))
+# 缓存里放两条 narinfo（删一条后还剩一条，过 min_narinfo 门槛）：一条过期（会被删）+ 一条新（保留）
+h_old = mknarinfo(C3, "/nix/store/ffffffffffffffffffffffffffffffff-oldpkg-1.0", 1000)
+h_new = mknarinfo(C3, "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-newpkg-2.0", 1000)
+with open(os.path.join(C3, "nar", h_old + ".nar.xz"), "w") as f:
+    f.write("x")
+with open(os.path.join(C3, "nar", h_new + ".nar.xz"), "w") as f:
+    f.write("y")
+S3 = os.path.join(T3, "state.jsonl")
+write_jsonl(S3, [{"ts": OLD, "pkg": "oldpkg", "rev": "r1", "status": "ok",
+                  "out": ["/nix/store/ffffffffffffffffffffffffffffffff-oldpkg-1.0"]},
+                 {"ts": YOUNG, "pkg": "newpkg", "rev": "r1", "status": "ok",
+                  "out": ["/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-newpkg-2.0"]}])
+RSLOG = os.path.join(T3, "rsync.log")
+with open(os.path.join(STUBBIN, "rsync"), "w") as f:
+    f.write("#!/usr/bin/env bash\necho \"$*\" >> \"%s\"\n" % RSLOG)
+os.chmod(os.path.join(STUBBIN, "rsync"), 0o755)
+env3 = dict(os.environ)
+env3["PATH"] = STUBBIN + ":" + env3["PATH"]
+p3 = subprocess.run([sys.executable, os.path.join(HERE, "retention.py"),
+                     "--state", S3, "--cache", C3, "--rsync", "--min-narinfo", "1"],
+                    capture_output=True, text=True, env=env3)
+calls = open(RSLOG).read().splitlines() if os.path.exists(RSLOG) else []
+chk("删除传播两遍同步", p3.returncode == 0 and len(calls) == 2, (p3.returncode, calls, p3.stderr[-200:]))
+chk("先索引后数据：① --delete --exclude nar/ ② nar/ 目录",
+    len(calls) == 2 and "--delete" in calls[0] and "nar/" in calls[0] and "exclude" in calls[0]
+    and calls[1].endswith("/nar/") or (len(calls) == 2 and "nar/" in calls[1]), calls)
+# 明确：第一遍不带 nar 数据目录、第二遍只带 nar
+chk("顺序精确：第一遍排除 nar/，第二遍只推 nar/",
+    len(calls) == 2 and "--exclude nar/" in calls[0] and calls[1].split()[0] == "-aW"
+    and "/nar/" in calls[1], calls)
+
 print()
 print(f"===== 夹具结果：{PASS} 过 / {FAIL} 失败 =====")
 sys.exit(0 if FAIL == 0 else 1)

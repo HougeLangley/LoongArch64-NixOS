@@ -137,8 +137,15 @@ def queue_remaining(queue, rev, state, max_attempts=2):
     return rem
 
 
+def last_duration_s(pkg, state):
+    """该包最近一次成功构建的耗时（秒）；没有历史则 None（#116 临到期不开大包用）。"""
+    durs = [r.get("duration_s") for r in state
+            if r.get("pkg") == pkg and r.get("status") == "ok" and r.get("duration_s")]
+    return durs[-1] if durs else None
+
+
 def write_segment(segment, rev, seg_t0, attempted, ok_count, fail_count, remaining, final_alerted=False):
-    """段记录（#97）：段号、起止时间、本段尝试数、本段完成数、本段失败数、剩余数。"""
+    """段记录（#97）：段号、起止时间、本段尝试数、完成数、失败数、剩余数。"""
     rec = {
         "segment": segment, "rev": rev,
         "ts_start": datetime.datetime.fromtimestamp(seg_t0, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -346,6 +353,14 @@ def main():
             print(f"[预算] 本段已用 {used_s} 分钟 > 预算 {args.budget_minutes} 分钟，"
                   f"段 {seg_no} 体面收尾（未完成的包交给后续段）")
             break
+        # #116：临到期不开大包——该包上次耗时超过本段剩余预算就不在本段开工（留给下一段；
+        # 不写记录、不算尝试）；没有历史耗时则照常开（无法预知）。只在有预算的分段模式下生效。
+        if args.budget_minutes > 0 and processed > 0:
+            remain_min = args.budget_minutes - (time.time() - seg_t0) / 60
+            last_s = last_duration_s(pkg, state)
+            if last_s is not None and last_s / 60 > remain_min:
+                print(f"[预算] {pkg} 上次耗时 {last_s/60:.1f} 分钟 > 本段剩余 {remain_min:.1f} 分钟，留给下一段")
+                continue
         permanent = False
         cmd = build_cmd(pkg, rev, args.allow_unfree, args.dry_run, item.get("expr"))
         logf = os.path.join(LOGDIR, f"{pkg}-{rev[:8]}.log")

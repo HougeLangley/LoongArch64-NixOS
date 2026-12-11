@@ -63,6 +63,108 @@ let
       --exit "''${EXIT_CODE:-}" || true
     exit 0
   '';
+  # #97：三段共用的服务脚本生成器（体面收尾 → 完结判定 → 完结才发布）。
+  mkSegService =
+    {
+      name ? null, # 段名（只用于单元命名，生成器内不用）
+      segment,
+      budget,
+      final ? false,
+      nextNote,
+      description,
+    }:
+    {
+      inherit description;
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      path = tools;
+      serviceConfig = {
+        Type = "oneshot";
+        Nice = 10;
+        IOSchedulingClass = "idle";
+        # 每段硬上限 5h 兜底（正常段在预算内自己体面收尾，到不了这里）
+        TimeoutStartSec = "5h";
+        # #91：超时/信号被杀也进台账并告警（trap ERR 覆盖不到 SIGTERM）
+        ExecStopPost = stopPost;
+      };
+      script = ''
+        set -Eeuo pipefail
+        export UNSTABLE_NOTIFY=${notify}
+        export UNSTABLE_ALERT_WEBHOOK=${cfg.alertWebhook}
+        export UNSTABLE_ALERT_WEBHOOK_FILE=${cfg.alertWebhookFile}
+        export UNSTABLE_NEXT_SEGMENT=${lib.escapeShellArg nextNote}
+        STEP=build
+        trap 'rc=$?; ${notify} --stage "''${STEP:-service}" --error "service step failed (exit $rc)" --exit "$rc" || true; exit $rc' ERR
+        install -d -m755 ${cfg.base} ${cfg.base}/logs ${cfg.cacheDir}
+        install -m644 ${queue} ${cfg.base}/queue.jsonl
+        REV="$(${revResolve})"
+        if ! printf '%s' "$REV" | grep -qE '^[0-9a-f]{40}$'; then
+          echo "WARN：解析出的 rev 非法（'$REV'），跳过本轮构建" >&2
+          exit 0
+        fi
+        if ! nix flake metadata "github:loongson-community/nixpkgs/$REV" --json >/dev/null 2>&1; then
+          echo "WARN：rev $REV 无法通过 nix flake metadata 校验（不存在/网络问题），跳过本轮构建" >&2
+          exit 0
+        fi
+        echo "使用 rev：$REV（rev 文件：${cfg.revFile}，钉死回退：${cfg.rev}）"
+        # #116：本段开始前先记一次「队列是否已完结」（只读）——后面据此判断要不要重复发布
+        ALREADY_COMPLETE=0
+        if UNSTABLE_BASE=${cfg.base} python3 ${runPy} --rev "$REV" --queue-complete >/dev/null 2>&1; then
+          ALREADY_COMPLETE=1
+        fi
+        UNSTABLE_BASE=${cfg.base} \
+        UNSTABLE_CACHE=${cfg.cacheDir} \
+        UNSTABLE_KEY=${cfg.keyFile} \
+          python3 ${runPy} --rev "$REV" --budget-minutes ${toString budget} --segment ${toString segment} ${lib.optionalString final "--final-segment"}
+        # #97：队列完结才发布（不发残缺批次）；未完结则安静收尾，留待下一段
+        if UNSTABLE_BASE=${cfg.base} python3 ${runPy} --rev "$REV" --queue-complete; then
+          # #116：本段无新编、且本段开始前队列就已完结 → 跳过发布与同步（不多跑一次 VPS 同步）
+          OKSEG=$(python3 -c "import json; print(json.loads(open('${cfg.base}/segments.jsonl').readlines()[-1]).get('ok', 0))" 2>/dev/null || echo 1)
+          if [ "$OKSEG" -gt 0 ] || [ "$ALREADY_COMPLETE" = "0" ]; then
+            STEP=publish
+            ${publish}
+            STEP=retention
+            python3 ${retentionPy} \
+              --state ${cfg.base}/state.jsonl \
+              --cache ${cfg.cacheDir} \
+              --days ${toString cfg.retentionDays} \
+              --rsync --vps ${cfg.vps}
+          else
+            echo "本段无新编的包且队列早已完结，跳过发布与同步（#116）"
+          fi
+        else
+          echo "本段收尾：队列未完结，剩余包留待下一段（见 segments.jsonl 与状态页）"
+        fi
+      '';
+    };
+  # 三段定义：段号、预算、当天是否最后一段、状态页上的「下一段」提示文字
+  segments = [
+    {
+      name = "build";
+      segment = 1;
+      budget = builtins.head cfg.segmentBudgets;
+      final = false;
+      nextNote = "07:30";
+      description = "NixOS-Unstable 批构（主段）：构建队列 → 每包签名入独立缓存 → 完结后增量发布 → 7 天保留";
+    }
+    {
+      name = "build-cont1";
+      segment = 2;
+      budget = builtins.elemAt cfg.segmentBudgets 1;
+      final = false;
+      nextNote = "13:00";
+      description = "NixOS-Unstable 批构（接续段 2）：主段没编完的包接着编（#97）";
+    }
+    {
+      name = "build-cont2";
+      segment = 3;
+      budget = builtins.elemAt cfg.segmentBudgets 2;
+      final = true;
+      nextNote = "明天 01:00";
+      description = "NixOS-Unstable 批构（当天最后一段，#97）";
+    }
+    ];
+  contSegments = builtins.tail segments;
 in
 {
   options.services.loongarch64nix-unstable = {
@@ -122,91 +224,75 @@ in
       default = 7;
       description = "保留天数（PMO 2026-12-03 决策：最近 7 天）";
     };
+    # #97：分段接续。主段 01:00 不变（预算 270 分钟）；接续段 07:30、13:00（预算各 240）。
+    # 时间线：主段最晚 06:00 收、段 2 最晚 12:30 收、段 3 起 13:00——段间不重叠；
+    # run.py 自带 flock：到点而未结束的段会让后一段秒退，不会起第二个构建实例。
+    segmentBudgets = lib.mkOption {
+      type = lib.types.listOf lib.types.int;
+      default = [ 270 240 240 ];
+      description = "各段的时间预算（分钟）：主段/接续段 1/接续段 2";
+    };
+    segmentCalendars = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "*-*-* 07:30:00" "*-*-* 13:00:00" ];
+      description = "接续段定时器时间（主段保持 01:00 不变，不在此列）";
+    };
   };
 
   config = lib.mkIf cfg.enable {
-    systemd.services.loongarch64nix-unstable-build = {
-      description = "NixOS-Unstable 批构：构建队列 → 每包签名入独立缓存 → 增量发布 → 7 天保留";
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      path = tools;
-      serviceConfig = {
-        Type = "oneshot";
-        Nice = 10;
-        IOSchedulingClass = "idle";
-        # 构建窗口 01:00–06:00（PMO 决策）：01:00 + ≤15m 随机延迟后起算，5h 上限 ≈ 06:15 前结束
-        TimeoutStartSec = "5h";
-        # #91：超时/信号被杀也进台账并告警（trap ERR 覆盖不到 SIGTERM）
-        ExecStopPost = stopPost;
+    # #97：主段 + 两个接续段由同一生成器产生；主段名字与定时器保持不变
+    systemd.services = {
+      loongarch64nix-unstable-build = mkSegService (builtins.head segments);
+      loongarch64nix-unstable-rev-check = lib.mkIf cfg.revFollow {
+        description = "查 loong-master head 并更新 unstable rev 文件（失败保持旧值）";
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        path = tools;
+        serviceConfig = {
+          Type = "oneshot";
+          Nice = 10;
+        };
+        script = ''
+          set -euo pipefail
+          install -d -m755 ${cfg.base}
+          ${revCheck}
+        '';
       };
-      script = ''
-        set -Eeuo pipefail
-        export UNSTABLE_NOTIFY=${notify}
-        export UNSTABLE_ALERT_WEBHOOK=${cfg.alertWebhook}
-        export UNSTABLE_ALERT_WEBHOOK_FILE=${cfg.alertWebhookFile}
-        STEP=build
-        trap 'rc=$?; ${notify} --stage "''${STEP:-service}" --error "service step failed (exit $rc)" --exit "$rc" || true; exit $rc' ERR
-        install -d -m755 ${cfg.base} ${cfg.base}/logs ${cfg.cacheDir}
-        install -m644 ${queue} ${cfg.base}/queue.jsonl
-        REV="$(${revResolve})"
-        if ! printf '%s' "$REV" | grep -qE '^[0-9a-f]{40}$'; then
-          echo "WARN：解析出的 rev 非法（'$REV'），跳过本轮构建" >&2
-          exit 0
-        fi
-        if ! nix flake metadata "github:loongson-community/nixpkgs/$REV" --json >/dev/null 2>&1; then
-          echo "WARN：rev $REV 无法通过 nix flake metadata 校验（不存在/网络问题），跳过本轮构建" >&2
-          exit 0
-        fi
-        echo "使用 rev：$REV（rev 文件：${cfg.revFile}，钉死回退：${cfg.rev}）"
-        UNSTABLE_BASE=${cfg.base} \
-        UNSTABLE_CACHE=${cfg.cacheDir} \
-        UNSTABLE_KEY=${cfg.keyFile} \
-          python3 ${runPy} --rev "$REV"
-        STEP=publish
-        ${publish}
-        STEP=retention
-        python3 ${retentionPy} \
-          --state ${cfg.base}/state.jsonl \
-          --cache ${cfg.cacheDir} \
-          --days ${toString cfg.retentionDays} \
-          --rsync --vps ${cfg.vps}
-      '';
-    };
+    } // lib.listToAttrs (map
+      (s: lib.nameValuePair "loongarch64nix-unstable-${s.name}" (mkSegService s))
+      contSegments);
 
-    systemd.timers.loongarch64nix-unstable-build = {
-      description = "每日 01:00（随机延迟 ≤15 分钟）构建 NixOS-Unstable 增量";
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnCalendar = "*-*-* 01:00:00";
-        Persistent = true;
-        RandomizedDelaySec = "15m";
+    systemd.timers = {
+      loongarch64nix-unstable-build = {
+        description = "每日 01:00（随机延迟 ≤15 分钟）构建 NixOS-Unstable 增量";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "*-*-* 01:00:00";
+          Persistent = true;
+          RandomizedDelaySec = "15m";
+        };
       };
-    };
-
-    systemd.services.loongarch64nix-unstable-rev-check = lib.mkIf cfg.revFollow {
-      description = "查 loong-master head 并更新 unstable rev 文件（失败保持旧值）";
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      path = tools;
-      serviceConfig = {
-        Type = "oneshot";
-        Nice = 10;
+      loongarch64nix-unstable-rev-check = lib.mkIf cfg.revFollow {
+        description = "每日 00:30 更新 unstable rev（01:00 构建前）";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "${cfg.revCheckCalendar}";
+          Persistent = true;
+          RandomizedDelaySec = "5m";
+        };
       };
-      script = ''
-        set -euo pipefail
-        install -d -m755 ${cfg.base}
-        ${revCheck}
-      '';
-    };
-
-    systemd.timers.loongarch64nix-unstable-rev-check = lib.mkIf cfg.revFollow {
-      description = "每日 00:30 更新 unstable rev（01:00 构建前）";
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnCalendar = "${cfg.revCheckCalendar}";
-        Persistent = true;
-        RandomizedDelaySec = "5m";
-      };
-    };
+    } // lib.listToAttrs (lib.imap0
+      (i: s: lib.nameValuePair "loongarch64nix-unstable-${s.name}" {
+        description = "${s.description}（定时器）";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = builtins.elemAt cfg.segmentCalendars i;
+          # 白砚 #97 验收建议：接续段只是追进度，错过的段不补跑——否则重启后补跑的段会
+          # 经 flock 挤掉主段（主段拿不到锁秒退、当天无最后一段告警），与「段间不叠」相悖。
+          Persistent = false;
+          RandomizedDelaySec = "5m";
+        };
+      })
+      contSegments);
   };
 }

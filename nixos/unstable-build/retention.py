@@ -242,9 +242,17 @@ def main():
         if n < args.min_narinfo:
             print(f"本地仅 {n} 条 narinfo（< {args.min_narinfo}），跳过对 VPS 的 --delete（安全门槛）")
             return 0
-        print(f"== rsync --delete → {args.vps}:{args.vps_cache} ==")
-        subprocess.run(["rsync", "-aW", "--delete", "--bwlimit=450",
+        # #116：删除传播先删索引、后删数据（与 #94 新增的「先数据后索引」方向相反才安全——
+        # 先删索引：路径立刻 404，客户端当「不在缓存」处理；先删数据则会拿到索引却拉不到数据）。
+        # 两遍各自仍带 --delete；narinfo 的新增落在第一遍也无窗口，因为本调用在发布之后跑、数据早已在。
+        print(f"== rsync ① 先索引层（含删除）→ {args.vps}:{args.vps_cache} ==")
+        subprocess.run(["rsync", "-aW", "--delete", "--exclude", "nar/", "--bwlimit=450",
                         args.cache + "/", f"{args.vps}:{args.vps_cache}"], check=True)
+        nar_dir = os.path.join(args.cache, "nar")
+        if os.path.isdir(nar_dir):
+            print(f"== rsync ② 后数据层（含删除）→ {args.vps}:{args.vps_cache.rstrip('/')}/nar/ ==")
+            subprocess.run(["rsync", "-aW", "--delete", "--bwlimit=450",
+                            nar_dir + "/", f"{args.vps}:{args.vps_cache.rstrip('/')}/nar/"], check=True)
     return 0
 
 
