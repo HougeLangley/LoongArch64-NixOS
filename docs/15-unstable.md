@@ -343,6 +343,8 @@ nix path-info --store https://loongarch64nix.homebrewloongarch64.site/cache-unst
 
 ### 15.6.1 组件与数据文件（都在笔记本 `/srv/unstable-build/`）
 
+> 本节为设计稿：下面的文件格式是设计稿当时的写法（如 `queue.jsonl`），与现行格式不同；现行格式以 [`../nixos/unstable-build/README.md`](../nixos/unstable-build/README.md) 为准。
+
 | 文件 | 作用 |
 |---|---|
 | `queue.jsonl` | 待构建队列，一行一个 JSON：`{"attr":"python3","rev":"c5553051…","priority":10,"reason":"wave1"}` |
