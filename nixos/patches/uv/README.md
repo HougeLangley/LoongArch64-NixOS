@@ -1,4 +1,4 @@
-# uv 构建失败的本地修复：给 linux-raw-sys 补 loongarch64 的 FIEMAP 常量（#109）
+# uv 构建失败的本地修复：给 linux-raw-sys 补 loongarch64 的 FIEMAP 常量
 
 写给第一次接触这个问题的人：先看「根因」，再看「改了什么」和「怎么验证」，最后是「什么时候可以删掉这个修复」。
 
