@@ -1,0 +1,118 @@
+# 26. 台式机的登录：一人一把钥匙与临时自动登录
+
+适用机器：龙芯台式机（`root@192.168.50.14`）。做这件事的原因见 #110：以前所有成员共用一把钥匙，事后查不出一次操作是谁做的；
+维护窗口里要多次重启，不想每次都等人坐到机器前登录。2026-12-11 实施。
+
+## 26.1 一人一把登录钥匙
+
+每名成员一把独立的 ED25519 钥匙。**私钥只放在宿主机**（192.168.50.29）上运行成员的那个账号的家目录里：`~/.ssh/team/<成员>.key`，权限 600；
+私钥内容不进仓库、不进对话、不打印。公钥登记在台式机本地身份文件 `/root/identity/identity.json` 的 `authorizedKeys` 里
+（这个文件不入库），经身份回填脚本写进系统配置，root 与普通用户两个账号都能用。
+
+| 成员 | 钥匙文件（宿主机） | 公钥指纹（SHA256） |
+|---|---|---|
+| 青岚 | `team/qinglan.key` | `MQEA4sNDlnz2uDPQgRsOmF5ur5Oxf/JV/xiCes13DYs` |
+| 玄策 | `team/xuance.key` | `gKT6Dj7bQ7lLGMunkVCFRoi9Gw8El/lojVA/qyTVSIY` |
+| 玄策2 | `team/xuance2.key` | `Gn9l+Y8GVrAGWpLyzUZWMvjd5wGj1tX1Qu9kpEWHxaA` |
+| 观澜 | `team/guanlan.key` | `wMYjF3ZRTqotCKEpeno23rnbt4Svml2hWHqOayjXeW4` |
+| 知微 | `team/zhiwei.key` | `1kBStUqGkC9a4sku76KfDlvh9rh00sruKA50eM5rmnw` |
+| 白砚 | `team/baiyan.key` | `DUuz795mXS0igKMbTr7lK7zuUHp34I+PAFAbfggEB+Q` |
+| 墨渊 | `team/moyuan.key` | `ibd+2HLitmrRV6s73DJe44SDOyM9VnwQ5J9BV908sr4` |
+
+另有三把不是本卡加的、本卡没有动：
+
+- Human 自己的 ED25519：身份文件里一把（指纹 `3DYpb3CjolAlEhowCLiy0jhe6Iz14xuQ0v4/6LA4bhM`），`/root/.ssh/authorized_keys` 里另有一把（指纹 `Y0CE0SiDoTXrDAeL5HbkjL5wKr6CIx0vIIQyIaXauQE`）；
+- 所有成员以前共用的 RSA（指纹 `f7a43DUW1JYB8C9RSXsTdwHsnrQXgkmm3ZqIa49bgn0`）。**它还没有停用**，等七名成员都用自己的钥匙登录过之后，
+  由 PMO 决定是否停用（见 26.4 的待办）。
+
+用自己那把钥匙登录：
+
+```bash
+ssh -i ~/.ssh/team/<自己的文件名>.key root@192.168.50.14
+```
+
+钥匙类型：ED25519 可用。2026-12-11 在台式机上用一把临时钥匙在真正的 sshd 上试登成功（客户端与服务端都是 OpenSSH 10.6）；
+早先文档里「ed25519 被拒」是装机时 liveUSB 上旧客户端的问题。
+
+如实说明：七把私钥都在宿主机的同一个目录下，技术上谁都能拿到别人的钥匙。所以归因靠两样东西——各人只用自己那把的纪律，
+加上系统日志里的指纹对照；在共用钥匙停用之前，这只是一个约定，还没有强制力。
+
+## 26.2 怎么查一次登录是谁
+
+每次公钥登录，sshd 都会在系统日志里记下钥匙的指纹（日志级别 INFO 就够，不需要改 sshd 配置）：
+
+```bash
+ssh root@192.168.50.14 'journalctl -u sshd --since "-10 min" | grep "Accepted publickey"'
+# … Accepted publickey for root from 192.168.50.29 ssh2: ED25519 SHA256:DUuz795mXS0igKMbTr7lK7zuUHp34I+PAFAbfggEB+Q
+```
+
+拿指纹到 26.1 的表里对：上面这把是「白砚」。指纹对不上的就是共用钥匙或 Human 自己的钥匙——查不出具体是谁。
+
+对照表可以直接从宿主机的公钥生成（只列指纹，不碰私钥）：
+
+```bash
+for f in ~/.ssh/team/*.key.pub; do ssh-keygen -lf "$f"; done
+```
+
+## 26.3 给新成员加一把、停用某一把
+
+授权列表不是直接改系统的文件，而是改台式机的本地身份文件，再走一遍回填和切换（和换用户名、换公钥是同一条路）：
+
+```bash
+# 在台式机上（root）
+cp -a /root/identity/identity.json /root/identity/identity.json.bak-$(date +%Y%m%d-%H%M)
+# 加一把：往 authorizedKeys 数组里追加一行完整公钥（注释写清是谁，例如 member:名字 #编号 台式机登录钥匙）
+# 停一把：从同一个数组里删掉那一行
+# 用 jq 改，例如追加： jq --rawfile k /路径/新公钥.pub '.authorizedKeys += ($k | split("\n") | map(select(length>0)))' \
+#        /root/identity/identity.json > /root/identity/identity.json.new && mv /root/identity/identity.json.new /root/identity/identity.json
+nix shell nixpkgs#python3 -c bash /root/k110/apply-local-identity.sh /root/nixos-git/nixos /root/identity/identity.json   # 回填（脚本来自仓库 nixos/scripts/，台式机上的副本在 /root/k110/；需要 python3）
+bash /root/k110/check-identity-before-switch.sh /root/nixos-git/nixos                                                       # 自检（同一个目录）
+# 然后照常：求值新闭包 → 登记放行 → 切换，都走 /root/deploy/deploy-gate.sh（docs/22）
+```
+
+切换时保持一条已经连着的会话不断开，切换后先确认旧方式还能登录，再确认新钥匙能用。
+
+每次同步部署树（git pull / checkout）之后，身份回填要重跑一遍——回填写进的是已跟踪文件的本地修改，会被同步覆盖。
+`/root/.ssh/authorized_keys`（Human 自己那把）不受这些操作影响。
+
+## 26.4 临时自动登录（维护窗口内有效）
+
+状态：**从第 48 代（2026-12-11 13:30）起开启**，并已用一次真实重启验证：重启后没有人坐到机器前，系统自动进入了桌面
+（日志 `pam_unix(gdm-autologin:session): session opened for user …`，`loginctl` 里该会话 `Service=gdm-autologin`、`Active=yes`）。
+
+这是 Human 2026-12-11 同意的临时设置（原话：「可以打开，我最近几天不用龙芯台式机」）；他 12 月 4 日出于隐私把它关掉了。
+
+- 开关在哪：`nixos/modules/desktop/autologin.nix` 里的 `maintenanceWindowAutoLogin`。公开仓库里是 `false`；
+  台式机的部署树里被改成了 `true`（本地修改，不入库）。登录的用户名沿用 `gnome.nix` 里的那一个（由身份回填改成真实用户名）。
+- 防止被误提交：部署树的 `.git/hooks/pre-commit` 里有一段守卫，把这个文件以 `true` 暂存会被拒绝并提示怎么撤销。
+- 同步部署树之后开关会变回 `false`（那是已跟踪文件的本地修改）：窗口还没结束就重新改成 `true` 再切换一次。
+
+**窗口结束时关闭——待办，负责人：青岚（PMO 指定）。** 步骤：
+
+```bash
+# 在台式机上（root）：把部署树里的开关改回 false，再走一遍门槛切换；自动登录在下一次开机时不再生效
+sed -i 's/^  maintenanceWindowAutoLogin = true;.*/  maintenanceWindowAutoLogin = false;/' /root/nixos-git/nixos/modules/desktop/autologin.nix
+export NIX_CONFIG="experimental-features = nix-command flakes"
+cd /root/nixos-git/nixos && nix build --no-link --print-out-paths '.#nixosConfigurations.loongarch64.config.system.build.toplevel'
+/root/deploy/deploy-gate.sh release --closure <上一步输出的路径> --operator 青岚 --note "维护窗口结束，关闭自动登录"
+/root/deploy/deploy-gate.sh switch --closure <同上> --operator 青岚 --dry-run && /root/deploy/deploy-gate.sh switch --closure <同上> --operator 青岚
+grep AutomaticLogin /etc/gdm/custom.conf      # 应只剩 AutomaticLoginEnable=false
+```
+
+**重启后的待办（#114 留下，负责人青岚）：删掉 3 个被开机那一代钉住的入口相关路径。** 放弃带凭据 chromium（#114）时，
+台式机上有 3 个路径删不掉——入口包、setuid 沙箱助手及其包装程序。它们不含凭据，只是被「开机时那一代」（第 48 代）的回收根
+（`/nix/var/nix/gcroots/booted-system`）钉着。下一次重启之后执行一条命令即可：
+
+```bash
+nix-store --delete $(cat /root/k114-剩余待删-重启后.txt)      # 清单里是当时算好的、不再被引用的路径；个别若仍被引用会报错，跳过即可
+```
+
+**另一个待办，交 PMO 决定：是否停用共用钥匙。** 七名成员都用自己的钥匙登录过之后，从身份文件的 `authorizedKeys` 里删掉共用 RSA
+那一行，按 26.3 走一遍回填和切换即可；停用后没有自己钥匙的人就登不上了，所以要先确认七个人都验证过。
+
+## 26.5 出问题时怎么退回去
+
+- 钥匙：身份文件每次改动前都留了备份（`/root/identity/identity.json.bak-*`，最近一次 `identity.json.bak-before-k110-20261211-1328`）。
+  把备份拷回去，重跑回填、自检、切换。
+- 自动登录：见 26.4 的关闭步骤；或者把系统切回第 47 代（没有自动登录）。
+- 最坏情况（钥匙全都不管用）：SSH 只允许公钥登录，只能到机器跟前用控制台和密码登录；密码没有在本卡里改过。

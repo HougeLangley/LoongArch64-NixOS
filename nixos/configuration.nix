@@ -32,6 +32,7 @@
     ./modules/desktop/fonts.nix
     ./modules/desktop/input.nix
     ./modules/desktop/apps.nix
+    ./modules/desktop/autologin.nix # 自动登录的开关（默认关；维护窗口临时打开的方法见文件头；#110）
     ./modules/services/v2raya.nix
     home-manager-input.nixosModules.home-manager
     (
