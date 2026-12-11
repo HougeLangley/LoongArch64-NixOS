@@ -11,6 +11,8 @@
 #
 # 哪些东西不从源码重建、为什么（详见 docs/20）：
 #   1. Electron：上游 Electron 没有 loongarch64 发行包，用龙芯社区移植版（darkyzhou/electron-loong64）。
+#      内核原生插件 node-addon-require-builtin 只认特定的 Electron 版本，所以 electronVersion 与插件白名单
+#      （两个龙芯补丁）必须在求值期就对上，对不上直接报错，见下面 electronWhitelistCheck（#98）。
 #   2. resources 里的内置插件：前端完整构建（vite）在龙芯上还卡在 @tailwindcss/oxide 的原生模块；
 #      这部分是与架构无关的 JS，官方包里就是同一提交（27f9236 / v0.34.0）的构建产物。
 #   3. prebuilt/shell.mjs：应用在编译期用 include_str! 内嵌的壳层脚本，由 `pnpm build:shell` 产出
@@ -80,6 +82,32 @@ let
   # 上游标签 v0.34.0 对应的提交
   rev = "27f92361eaa0d4109adbaefcb8ca71a6d9bf21bf";
   electronVersion = "43.7.7";
+
+  # 与内核原生插件核对（#98）：dsh 内核启动必需的 node-addon-require-builtin 只认特定 Electron 版本——龙芯上要两处补丁
+  # 都认同一个版本（nixos/patches/dsh-node-addon-loongarch/0002 运行时指纹表、0003 龙芯 getter 形状），少一处运行时
+  # 就拒绝加载（2026-12-10 桌面版起不来就是 0002 缺）。版本集合由 dsh-core-loongarch64 经 passthru 透传、在求值期从
+  # 补丁文本解析。这里必须命中；断言结果拼在 ELECTRON_RS_VERSION 后面——通过时是空串（不改 env 值、不改产物哈希），
+  # 不通过时 throw，任何求值/构建都会先撞上它，坏不到用户的双击上。
+  electronWhitelistCheck =
+    let
+      accepted = dsh-core-loongarch64.acceptedElectronVersions or null;
+    in
+    if accepted == null then
+      throw ''
+        deepseek-harness-desktop：拿不到内核原生插件认可的 Electron 版本集合
+        （dsh-core-loongarch64.acceptedElectronVersions 缺失）。dsh-core-loongarch64 是否还是本仓库的输出、
+        并带着 node-addon-require-builtin-loongarch64 的 passthru？''
+    else if builtins.elem electronVersion accepted then ""
+    else
+      throw ''
+        deepseek-harness-desktop：Electron ${electronVersion} 不在 dsh 内核原生插件认可的版本里。
+          桌面包用的 Electron：${electronVersion}（本文件的 electronVersion）
+          插件 node-addon-require-builtin（龙芯补丁）两处都认的版本：{${lib.concatStringsSep ", " accepted}}
+          （运行时指纹表 ${builtins.baseNameOf dsh-core-loongarch64.electronFingerprintPatch}；
+            龙芯 getter 形状 ${builtins.baseNameOf dsh-core-loongarch64.electronGetterShapePatch}）
+          带这个版本发布，桌面版会在启动时报「unsupported Electron runtime fingerprint」起不来。
+          升 Electron 或 dsh 内核前，先给两处补丁加上这个版本，再改 electronVersion。'';
+
   productName = "DSH Tauri";
   # Rust 工程所在子目录（仓库根目录没有 Cargo.toml）
   cargoRoot = "apps/desktop/src-tauri";
@@ -192,7 +220,8 @@ rustPlatform.buildRustPackage {
   env = {
     # 纯字符串可以直接放 env；带 shell 变量的值要放到 preBuild 里 export（env 里的 $ 不会被展开，
     # 第一次沙箱构建就是栽在这上面：XDG_CACHE_HOME 变成字面量 "$NIX_BUILD_TOP/xdg-cache"，不是绝对路径）
-    ELECTRON_RS_VERSION = electronVersion;
+    # 末尾拼的是求值期断言的结果（见 electronWhitelistCheck）：通过时为空串，env 值与改动前完全相同
+    ELECTRON_RS_VERSION = electronVersion + electronWhitelistCheck;
     # rustc 1.99 在龙芯上编某些 crate 会偶发栈溢出崩溃（"you can increase rustc's stack size by setting
     # RUST_MIN_STACK=…"；2026-12-10 同一份代码先在 png 0.18 上崩、设 64MB 后又在 pxfm 0.1.30 上崩），
     # 把编译线程栈放大到 256MB（只是虚拟地址预留，按需提交）

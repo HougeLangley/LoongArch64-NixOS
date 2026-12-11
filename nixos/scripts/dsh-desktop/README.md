@@ -18,5 +18,29 @@
 | `verify-pull-on-laptop.sh` | 在笔记本（缓存节点）上验证 unstable 缓存里的新桌面包：以 unstable 公钥为信任锚，把整个闭包拉进一次性商店并校验签名。它没有参与构建、不受 nix narinfo 负缓存影响（在构建机上验证要先清缓存，脚本已代劳，见 docs/20） |
 | `verify-pull-from-unstable-cache.sh` | 以 unstable 公钥为信任锚，把包的闭包从服务器拉进一次性商店并校验（发布后的端到端验证） |
 | `build-nix-package.sh` | 用 Nix 沙箱构建 `.#deepseek-harness-desktop`（正式的打包路径，见 `packages/deepseek-harness-desktop/`） |
+| `check-electron-whitelist.sh` | 只求值、不构建：证明「桌面包的 Electron 版本」与「内核原生插件认可的版本」在求值期被强制一致（#98，见下一节） |
 
 `../kernel-build-chain.sh` 是另一条线（#83 内核）：先编内核包，成功后自动编系统闭包。
+
+## Electron 版本与内核插件白名单的一致性检查（#98）
+
+桌面版能不能起来，取决于包里的 Electron 运行时版本是否在 dsh 内核原生插件 `node-addon-require-builtin` 认可的范围里。
+在龙芯上这由两个补丁共同决定：`nixos/patches/dsh-node-addon-loongarch/0002-…runtime-fingerprint.patch`（运行时指纹表）
+和 `0003-…clang-getter-shape.patch`（龙芯解码器认的 getter 形状），两处都得认同一个版本，少一处运行时就拒绝加载
+（2026-12-10 桌面版起不来，就是 0002 缺了 43.7.7）。
+
+配方里的做法是**求值期断言**：`packages/node-addon-require-builtin-loongarch64/default.nix` 在求值时解析两个补丁文本，取出
+都认的版本集合（`passthru.acceptedElectronVersions`，并断言两处补丁自身一致）；`dsh-core-loong64` 原样透传；
+`deepseek-harness-desktop` 里的 `electronVersion` 不在集合里就 `throw`，报错写明「Electron X 不在内核原生插件认可的版本里」
+和两边各认哪些版本。断言通过时不改任何派生项输入，产物路径与改动前完全一致。
+
+```bash
+# 在龙芯机器上（有 nix、能取到 flake.lock 里钉的 nixpkgs 即可；纯求值，不构建）
+bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh
+bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh --expect-path /nix/store/…-deepseek-harness-desktop-0.34.0
+```
+
+四个用例，全部只跑 `nix eval`：① 正向——真实配方求值通过，打印产物路径与白名单；② 把 `electronVersion` 改成 44.7.0
+（官方有、龙芯补丁不认）→ 求值必须失败并指明 44.7.0 与白名单；③ 改成 99.0.0 → 同上；④ 删掉 0003 里 43.7.7 的 getter
+样本 → 两处补丁不自洽，求值必须失败。任何一条不符预期脚本以非零退出；反向用例都在临时拷贝上改，不碰真实仓库。
+升 Electron 或 dsh 内核时的顺序：先给两处补丁加上新版本，再改桌面包的 `electronVersion`；忘了就会在这里或求值时被拦下。

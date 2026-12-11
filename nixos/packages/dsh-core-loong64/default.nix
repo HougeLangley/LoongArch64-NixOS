@@ -5,6 +5,8 @@
 #   - node-addon-require-builtin-linux-loong64-gnu（内核启动必需）
 #   - @deepseek-ai/node-addon-system-linux-loong64（会话写租约的 flock 插件、沙箱 Landlock 启动器）
 # 这两个平台包分别由同级输出 node-addon-require-builtin-loongarch64、node-addon-system-loongarch64 从源码构建，经参数传进来。
+# require-builtin 插件只认特定的 Electron 版本（运行时指纹表 + 龙芯 getter 形状，见它的文件头）；这里用 passthru 把
+# 它认可的版本集合原样透传给 deepseek-harness-desktop 做求值期断言（#98），不改 installPhase，产物路径不受影响。
 #
 # 布局：$out/lib/node_modules 是一棵完整的 node_modules 树——入口是 node_modules/@deepseek-ai/dsh/lib/bin.js，
 # 它的依赖有的在 dsh/node_modules/ 下面，有的被 npm 提升到这一层（2026-12-11 实测：带锁文件安装后
@@ -78,6 +80,16 @@ stdenv.mkDerivation {
 
     runHook postInstall
   '';
+
+  # 内核原生插件认可的 Electron 版本（来自 node-addon-require-builtin-loongarch64 的 passthru，求值期从补丁文本解析）；
+  # passthru 不进派生项哈希。flock/Landlock 插件（node-addon-system）是纯 N-API、没有运行时版本检查，不需要。
+  passthru = {
+    inherit (node-addon-require-builtin-loongarch64)
+      acceptedElectronVersions
+      electronFingerprintPatch
+      electronGetterShapePatch
+      ;
+  };
 
   # node-pty（终端功能依赖，龙芯同样没有预编译件）：npm 自带 node-gyp，给了 nodejs 的头文件目录就不用联网。
   # 这是普通派生项，编出来的 .node 的 RPATH 指向商店里的 glibc / gcc 是允许的（固定输出里才不行）。
