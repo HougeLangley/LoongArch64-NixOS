@@ -1,16 +1,24 @@
 # unstable 管线失败处理 Runbook（#81）
 
 目标：构建/发布/保留任一环节失败时，**先被主动告知，再按固定流程在最短时间内定位与修复**。
-本文件是团队处理 unstable 失败的标准流程；对应 `docs/15-unstable.md` §15.19。
+本文件是团队处理 unstable 失败的标准流程；对应 `docs/15-unstable.md` §15.19（§15.19.6–15.19.8 为 #91 的补充）。
 
 ## 1. 告警长什么样
 
 - 服务端：systemd 服务失败时由 `notify-failure.sh` 写失败台账并（若配置）发 webhook；
   告警内容固定包含：**阶段（build/publish/retention/service）、包名、错误首行、退出码、rev、日志路径、状态页链接**。
+- **超时/被信号杀掉的服务级失败**（#91 新增）：build 服务的 `ExecStopPost` 读取 systemd 服务结果
+  （`$SERVICE_RESULT`），只在 `trap ERR` 覆盖不到的结果（`timeout`/`signal` 等）时记账，例如：
+  `stage=service`、`error=构建服务以 timeout 结束（trap ERR 覆盖不到，经 ExecStopPost 记账）`。
+  `exit-code` 情形仍由 `trap ERR` 记账（跳过防重复）；`success` 不记。
 - 台账位置（笔记本）：`/srv/unstable-build/failures.jsonl`（结构化）、`/srv/unstable-build/failures.md`（最近 20 条）。
+- **触达字段（#91 新增）**：每条记录含 `delivery`（ok=接口接受、fail=发送失败、skipped=未配置 webhook）
+  与 `http`（接口返回码或 `curl_error`）。**验收标准是有人收到，不是接口返回成功**——看到
+  `delivery≠ok` 时按 §6 排查。
 - 状态页（公网）：
   - 构建进度：`https://loongarch64nix.homebrewloongarch64.site/status/unstable-build.md`
   - 失败台账：`https://loongarch64nix.homebrewloongarch64.site/status/unstable-failures.md`
+  - 失联检查快照：`https://loongarch64nix.homebrewloongarch64.site/status/deadman.json`（#91）
 - journal：`journalctl -u loongarch64nix-unstable-build.service -n 100`（每次告警同时打 `ALERT ...` 行）。
 
 ## 2. 告警通道配置（选最可靠、易维护）
@@ -31,16 +39,22 @@ chmod 600 /etc/nix/loongarch64nix-unstable-webhook
 
 未配置 webhook 时：告警仍写 journal + 台账 + 状态页（`ALERT_WEBHOOK_SKIPPED`），不会静默丢失。
 
+**当前状态（2026-12-11 实测）**：现有 webhook 端点从笔记本侧不可达（主机名解析失败，见 §6.4），
+真实告警从未触达过人；端点待 Human 拍板修正后重跑触达演练。
+
 ## 3. 标准处理流程（发现 → 诊断 → 修复 → 验证 → 发布）
 
 1. **发现**：收到告警（journal/状态页/webhook）→ 打开失败台账确认阶段与包名。
 2. **诊断**：
    ```bash
-   tail -1 /srv/unstable-build/failures.jsonl            # 最新失败（stage/pkg/error/exit/log）
+   tail -1 /srv/unstable-build/failures.jsonl            # 最新失败（stage/pkg/error/exit/log/delivery/http）
    tail -50 /srv/unstable-build/logs/<pkg>-<rev8>.log    # 该包完整构建日志
    journalctl -u loongarch64nix-unstable-build.service --since "-30min" | tail -50
    ```
    先区分失败层：eval 错误（缺依赖/平台/unfree）vs build 错误（编译/测试）vs 发布错误（rsync/配额）。
+   **若记录是 `stage=service` 且错误含「以 timeout/signal 结束」（#91）**：说明服务被系统终止（超时或信号），
+   不是某个包构建失败——查 journal 同时间段的「timed out / Terminating」确认，再按 §4 处理残留
+   （没跑完的包用 `--only --retry` 接续，发布没跑就手动补跑）。
 3. **修复**：按 `docs/15 §15.18` 的做法改 `nixos/unstable-build/queue.jsonl` 里该包的 `expr`（或补丁/版本）：
    - eval/平台类：换可用表达式、补平台 patch、或标 B 类放弃；
    - 测试类：`doCheck=false` 定向 override（如 tlottie）；
@@ -67,10 +81,62 @@ chmod 600 /etc/nix/loongarch64nix-unstable-webhook
 | `hash mismatch` | 源码/vendor hash 过期 | 用 nix 报出的 `got:` 更新 hash |
 | `quota` / `超出 20G 配额` | 缓存超限 | 跑 retention/清理旧批次后重发 |
 | `another run active` | 上一轮未结束/锁未释放 | 确认无 run.py 进程后删除 lock 或等其结束 |
+| `构建服务以 timeout/signal 结束`（#91） | 服务被系统终止 | 查 journal 确认超时/信号；`--only --retry` 接续尾部包；手动补跑 publish |
 
 ## 5. 防呆与边界
 
 - 单实例锁（flock）：并发触发不会互相踩踏；
 - 永久失败标记（platform/unfree/removed）：默认不再重试，`--retry-permanent` 才强试；
 - 告警失败不阻断构建（webhook 超时 10s，异常只记录）；
-- 台账最多保留最近 20 条展示（jsonl 追加不删，便于审计）。
+- 台账最多保留最近 20 条展示（jsonl 追加不删，便于审计）；
+- `ExecStopPost` 只补「trap ERR 覆盖不到」的结束方式（#91），`exit-code` 不重复记账（见 §1）。
+
+## 6. 告警触达与失联检查（#91）
+
+### 6.1 触达验收
+
+告警的验收标准是**有人收到**。每次告警的发出成败写在台账的 `delivery`/`http` 字段：
+- `delivery=ok` + `http=2xx`：接口已接受（仍不等于人看到，最终确认靠 Human 回话）；
+- `delivery=fail`：按 §6.4 排查链路；
+- `delivery=skipped`：未配置 webhook，告警只到 journal/台账/状态页。
+
+### 6.2 触达演练（只发一次）
+
+```bash
+UNSTABLE_BASE=/srv/unstable-build /path/to/notify-failure.sh \
+  --stage service --pkg "演练" \
+  --error "演练：告警触达演练，收到请知悉；无需处理"
+```
+发完看 stderr 的 `ALERT_WEBHOOK_OK/FAIL` 与台账新行的 `delivery/http`；
+在线程写明发出时间与接口返回，请 Human 确认是否收到。**只发一次，避免骚扰**。
+
+### 6.3 失联检查报警来了怎么办
+
+`deadman-check` 报警「unstable 状态页失联」= 状态文件超 26h 未更新：
+
+1. 确认笔记本是否在线：`ping 192.168.50.244` / SSH 可达性；不在线优先恢复网络（Wi-Fi 掉线曾发生）。
+2. 在线则查定时器：`systemctl list-timers loongarch64nix-*` 与 `journalctl -u loongarch64nix-unstable-build.service --since "-26h"`——
+   是服务没跑还是跑了但没发布。
+3. 恢复后状态文件会随下一次巡检/发布自动刷新，报警自然消除；`/srv/http/status/deadman.json` 可对外复查。
+4. 若 VPS 本身不可达：失联检查管不到（边界，见 §15.19.8）。
+
+### 6.4 webhook 不可达的排查（不打印地址）
+
+按顺序在笔记本上探测，全程不打印 webhook 地址与令牌：
+
+1. **解析**：从 `/etc/nix/loongarch64nix-unstable-webhook` 取主机名（shell 变量，不 echo），
+   `getent hosts "$H"`——解析失败即断点在 DNS/名字（2026-12-11 实测即此情形：裸机名无解析，
+   台式机与宿主机同样解析失败）；
+2. **直连**：`curl --max-time 10 -o /dev/null -w '%{http_code}'`（POST 一个 probe JSON）——`000` 为连不上；
+3. **代理**：笔记本有本地代理端口（127.0.0.1:20170/20171）时经 `-x` 重试一次；
+4. **端口性质**：若 TCP 通但 POST 失败，确认该端口上跑的是什么服务（2026-12-11 实测疑似 IP 的
+   对应端口是 v2rayA 代理，不是 HTTP webhook 端点）；
+5. 按结果：名字解析问题→在系统配置里**声明式**加主机名映射（不手改 /etc/hosts），先用
+   `curl --resolve "$H:$PORT:$IP"` 验证可行再部署；端点不存在→请 Human 决定告警发到哪里。
+
+## 7. 维护与回归
+
+- `nixos/unstable-build/test-alert.sh`：notify-failure.sh 的离线夹具（7 断言：2xx/5xx/进程级失败/
+  未配置/老格式记录兼容/webhook 地址与令牌不外泄），改动告警脚本后必跑；
+- `nixos/cache-node/deadman-check.sh --dry-run`：失联检查演练模式（可用 `DEADMAN_NOW` 覆盖当前时间，
+  用临时目录模拟过期状态文件），改动后必跑。

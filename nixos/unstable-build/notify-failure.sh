@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # 失败发现与告警（#81）：构建/发布/保留失败时写失败台账、同步状态页、并按配置发 webhook。
+# #91 扩展：台账记录新增 delivery（ok/fail/skipped）与 http 字段——「告警发出后有没有被接口接受」要有据可查。
 #
 # 用法：
 #   notify-failure.sh --stage build|publish|retention|service --pkg <名> --error "<首行>" \
 #                     [--exit N] [--rev <rev>] [--log <路径>]
 # 行为：
-#   1. 追加记录到 $BASE/failures.jsonl（结构化，供团队/脚本消费）；
-#   2. 刷新 $BASE/failures.md（最近 20 条，发布到 VPS 状态页）；
-#   3. 若配置了 webhook（UNSTABLE_ALERT_WEBHOOK 或 UNSTABLE_ALERT_WEBHOOK_FILE 文件），
-#      POST JSON（兼容 ntfy / 通用 webhook；Telegram bot 用 /bot<token>/sendMessage 时见 RUNBOOK）；
+#   1. 若配置了 webhook（UNSTABLE_ALERT_WEBHOOK 或 UNSTABLE_ALERT_WEBHOOK_FILE 文件），
+#      POST JSON（兼容 ntfy / 通用 webhook；Telegram bot 用 /bot<token>/sendMessage 时见 RUNBOOK），
+#      并记录接口返回的 HTTP 状态码；
+#   2. 追加记录到 $BASE/failures.jsonl（结构化，含 delivery 与 http 字段，供团队/脚本消费）；
+#   3. 刷新 $BASE/failures.md（最近 20 条，含「触达」列，发布到 VPS 状态页）；
 #   4. 永远把告警打到 stderr（journal 可查）；webhook 失败只记录、不影响构建。
+# 注意：全程不打印 webhook 地址和任何令牌。
 set -uo pipefail
 
 BASE=${UNSTABLE_BASE:-/srv/unstable-build}
@@ -32,7 +35,7 @@ while [[ $# -gt 0 ]]; do
     --exit) EXITCODE="${2:-}"; shift 2 ;;
     --rev) REV="${2:-}"; shift 2 ;;
     --log) LOGPATH="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
@@ -48,12 +51,42 @@ fi
 esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 SHORT=${ERR:0:220}
 
-REC=$(printf '{"ts":"%s","stage":"%s","pkg":"%s","error":"%s","exit":"%s","rev":"%s","log":"%s","status_url":"%s"}' \
+TEXT="[unstable 构建失败] 阶段=${STAGE} 包=${PKG:-<service>} 退出=${EXITCODE:-?} 错误=${SHORT:-<无首行>} 状态页=${STATUS_URL} 失败台账=${FAIL_URL}"
+echo "ALERT $TEXT" >&2
+
+# 先发 webhook 并记录接口返回，再落台账（台账必须含「发出成败」与 HTTP 状态码）
+DELIVERY="skipped"
+HTTP="-"
+if [ -n "$WEBHOOK" ]; then
+  BODY=$(printf '{"text":"%s","stage":"%s","pkg":"%s","error":"%s","exit":"%s","rev":"%s","status_url":"%s"}' \
+    "$(esc "$TEXT")" "$(esc "$STAGE")" "$(esc "$PKG")" "$(esc "$SHORT")" "$(esc "$EXITCODE")" \
+    "$(esc "$REV")" "$(esc "$STATUS_URL")")
+  HTTP_RAW=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X POST \
+    -H 'Content-Type: application/json' --data "$BODY" "$WEBHOOK" 2>/dev/null || true)
+  if printf '%s' "$HTTP_RAW" | grep -qE '^[0-9]{3}$'; then
+    HTTP="$HTTP_RAW"
+  else
+    HTTP="curl_error"
+  fi
+  case "$HTTP" in
+    2*) DELIVERY="ok" ;;
+    *)  DELIVERY="fail" ;;
+  esac
+  if [ "$DELIVERY" = "ok" ]; then
+    echo "ALERT_WEBHOOK_OK（http=$HTTP，接口已接受；是否被人看到需人工确认）" >&2
+  else
+    echo "ALERT_WEBHOOK_FAIL（http=$HTTP，已记录台账，不阻断构建）" >&2
+  fi
+else
+  echo "ALERT_WEBHOOK_SKIPPED（未配置 webhook；台账已写）" >&2
+fi
+
+REC=$(printf '{"ts":"%s","stage":"%s","pkg":"%s","error":"%s","exit":"%s","rev":"%s","log":"%s","status_url":"%s","delivery":"%s","http":"%s"}' \
   "$TS" "$(esc "$STAGE")" "$(esc "$PKG")" "$(esc "$SHORT")" "$(esc "$EXITCODE")" "$(esc "$REV")" \
-  "$(esc "$LOGPATH")" "$(esc "$STATUS_URL")")
+  "$(esc "$LOGPATH")" "$(esc "$STATUS_URL")" "$(esc "$DELIVERY")" "$(esc "$HTTP")")
 printf '%s\n' "$REC" >> "$BASE/failures.jsonl"
 
-# failures.md：最近 20 条
+# failures.md：最近 20 条（含「触达」列；老记录没有 delivery 字段时显示「-」）
 python3 - "$BASE/failures.jsonl" "$BASE/failures.md" "$STATUS_URL" "$FAIL_URL" <<'PY'
 import json, sys
 src, out, status_url, fail_url = sys.argv[1:5]
@@ -74,30 +107,16 @@ lines = [
     f"- 状态页：{status_url}",
     f"- 本页：{fail_url}",
     f"- 最近失败：{len(rows)} 条（最多保留 20 条）",
+    "- 触达列含义：ok=接口接受（不等同人看到）、fail=发送失败、skipped=未配置 webhook、-=老记录无此字段",
     "",
-    "| 时间(UTC) | 阶段 | 包 | 退出码 | 错误首行 | rev | 日志 |",
-    "|---|---|---|---|---|---|---|",
+    "| 时间(UTC) | 阶段 | 包 | 退出码 | 错误首行 | rev | 触达 | http |",
+    "|---|---|---|---|---|---|---|---|",
 ]
 for r in reversed(rows):
     err = (r.get("error") or "").replace("|", "\\|")[:140]
-    lines.append(f"| {r.get('ts','')} | {r.get('stage','')} | {r.get('pkg','-')} | {r.get('exit','-')} | {err} | {r.get('rev','-')} | {r.get('log','-')} |")
+    lines.append(f"| {r.get('ts','')} | {r.get('stage','')} | {r.get('pkg','-')} | {r.get('exit','-')} | {err} | {r.get('rev','-')} | {r.get('delivery','-')} | {r.get('http','-')} |")
 with open(out, "w") as f:
     f.write("\n".join(lines) + "\n")
 PY
 
-TEXT="[unstable 构建失败] 阶段=${STAGE} 包=${PKG:-<service>} 退出=${EXITCODE:-?} 错误=${SHORT:-<无首行>} 状态页=${STATUS_URL} 失败台账=${FAIL_URL}"
-echo "ALERT $TEXT" >&2
-
-if [ -n "$WEBHOOK" ]; then
-  BODY=$(printf '{"text":"%s","stage":"%s","pkg":"%s","error":"%s","exit":"%s","rev":"%s","status_url":"%s"}' \
-    "$(esc "$TEXT")" "$(esc "$STAGE")" "$(esc "$PKG")" "$(esc "$SHORT")" "$(esc "$EXITCODE")" \
-    "$(esc "$REV")" "$(esc "$STATUS_URL")")
-  if curl -fsS --max-time 10 -X POST -H 'Content-Type: application/json' --data "$BODY" "$WEBHOOK" >/dev/null 2>&1; then
-    echo "ALERT_WEBHOOK_OK" >&2
-  else
-    echo "ALERT_WEBHOOK_FAIL（已记录台账，不阻断构建）" >&2
-  fi
-else
-  echo "ALERT_WEBHOOK_SKIPPED（未配置 webhook；台账已写）" >&2
-fi
 exit 0

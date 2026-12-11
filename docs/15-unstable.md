@@ -1258,6 +1258,56 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
 - 服务级 trap 依赖 bash `set -E`（已启用）；run.py 内部单包失败不会中断整轮构建（继续处理后续包）；
 - 告警不是「失败即重启」：不自动重试修复，必须按 Runbook 人工/代理介入（避免坏表达式反复重建）。
 
+### 15.19.6 超时与被信号终止的台账覆盖（#91，2026-12-11）
+
+- **背景**：12-11 06:02 构建服务撞 `TimeoutStartSec=5h` 被 SIGTERM 杀掉（journal「start operation timed out.
+  Terminating.」），`trap ERR` 不覆盖信号杀，台账无记录、无人收到告警（§15.21.1 已如实登记此缺口）。
+- **机制**：模块给 build 服务新增 `ExecStopPost`（系统单元收尾步骤），读取 systemd 提供的服务结果变量
+  `$SERVICE_RESULT`：`success` 正常结束不记；`exit-code` 已由 `trap ERR` 记账告警（跳过防重复）；其余结果
+  （timeout/signal/watchdog 等）写台账并调告警脚本。只改 `nixos/modules/unstable-build.nix` 与
+  `notify-failure.sh`，`run.py` 未动。
+- **受控测试（2026-12-11，笔记本临时单元 + 临时目录，未动生产）**：
+  - A 情形：oneshot 作业 `TimeoutStartSec=8` 自杀 → journal 复现「start operation timed out. Terminating.」
+    （与真实事故同一签名）→ ExecStopPost 触发 → 台账新增 1 行（`stage=service`、error=「构建服务以
+    timeout 结束（trap ERR 覆盖不到，经 ExecStopPost 记账）」、exit=killed、delivery=skipped）；
+  - B 情形（exit 1）与 C 情形（正常成功）：台账保持 1 行——跳过逻辑验证通过，不产生重复告警。
+- **生效路径**：模块改动经「提交 → 推送 → 笔记本 pull → switch」生效（PMO 安排）；生效前生产单元
+  无 ExecStopPost，超时被杀仍不记账。
+
+### 15.19.7 触达验收标准与真实触达演练（#91）
+
+- **验收标准改为「有人收到」**，不是「接口返回成功」。台账记录自本日起含两个新字段：
+  `delivery`（ok=接口接受、fail=发送失败、skipped=未配置 webhook）与 `http`（接口返回码，或
+  `curl_error`=进程级失败）；`failures.md` 增「触达」列；老记录无字段显示「-」。
+- **12-04「config test - 告警链路已通」记录的现状**：那是接口级测试，且很可能是在别的机器上执行的。
+  2026-12-11 从笔记本侧实测，该 webhook 端点**从未可达**（详见下）。因此 12-04 至 12-11 期间台账里的
+  3 条真实构建失败（uv、ffmpeg-clang23、gimp-clang23）的告警均**未触达任何人**。
+- **真实触达演练（2026-12-11）**：经真实 webhook 链路发出一条标注「演练」的告警（仅一次），接口返回
+  **http=000（连接失败）**，生产台账如实记 `delivery=fail`。诊断（webhook 地址全程未打印）：端点主机为
+  无点号裸机名，笔记本 DNS 解析失败（公网 DNS 正常）；直连与本地代理均 000；其疑似 IP 的对应端口是
+  代理服务而非 HTTP webhook 端点。**结论：告警链路从笔记本侧从未真正通；端点需 Human 拍板修正
+  （换可达端点或补解析），修正后重跑一次触达演练，预期 `ALERT_WEBHOOK_OK`。**
+- **夹具**：`nixos/unstable-build/test-alert.sh`（7 断言：2xx/5xx/进程级失败/未配置/老格式记录兼容/
+  webhook 地址与令牌不外泄），本机全过。
+
+### 15.19.8 分发服务器失联检查（deadman-check，#91）
+
+- **背景**：整条链（rev-check/构建/签名/发布/巡检/告警）都在笔记本上跑；笔记本夜间掉线时所有定时任务
+  都不跑，「没有告警」与「一切正常」看起来一模一样（笔记本 12-10 曾因无线网络离线 3 小时）。
+- **机制**：`nixos/cache-node/deadman-check.sh` 在分发服务器（VPS）上运行，检查 `/srv/http/status/` 下
+  `status.json`（`checked_at`）与 `unstable-build.json`（`updated_at`）的更新时间（JSON 字段优先、
+  文件 mtime 兜底）；任一超过 26h 未更新（或缺失/损坏）→ 经同一 webhook 链路报警，写
+  `/srv/http/status/deadman-alerts.jsonl`（与 `failures.jsonl` 同口径，含 delivery/http 字段），并刷新
+  `deadman.json` 快照（随状态页公开，外部也能看到「失联检查本身还在跑」）。`--dry-run` 演练模式只打印
+  判定与将要发送的告警，不发送、不写文件。
+- **演练验证（2026-12-11，模拟过期时间戳，真实状态文件未改动）**：48h 过期/全部新鲜/文件缺失三情形
+  判定全部正确；stub webhook 全链路（台账 delivery=ok/http=200、快照内容完整、webhook 地址与令牌
+  不外泄）；无 JSON 时间字段时 mtime 兜底验证通过。
+- **安装方式（定时任务，待 PMO 批准后装）**：准备执行的命令清单已贴 #91 Thread；批准后脚本装到
+  VPS、加每小时定时任务、webhook URL 文件（0600）就位后再做一次端到端验证。
+- **边界**：本检查发现的是「状态页不更新」；若 VPS 本身宕机则无法自告警（更深一层的外部监督属后续
+  可选事项）。
+
 ## 15.20 自定义产物的发布出口（#84，2026-12-10）
 
 unstable 队列（queue.jsonl + run.py）只管 nixpkgs loong-master 的普通包。chromium、内核变体、

@@ -45,6 +45,24 @@ let
     set -uo pipefail
     ${builtins.readFile ../unstable-build/notify-failure.sh}
   '';
+  # #91：构建服务被超时/信号杀掉时，trap ERR 覆盖不到，经服务收尾步骤读取服务结果记账。
+  # success=正常结束不记；exit-code=trap ERR 已记账告警，跳过避免重复；
+  # 其余（timeout/signal/watchdog 等）记台账并调告警脚本。
+  stopPost = pkgs.writeShellScript "loongarch64nix-unstable-build-stoppost" ''
+    export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
+    export UNSTABLE_BASE=${cfg.base}
+    export UNSTABLE_ALERT_WEBHOOK=${cfg.alertWebhook}
+    export UNSTABLE_ALERT_WEBHOOK_FILE=${cfg.alertWebhookFile}
+    set -uo pipefail
+    RESULT="''${SERVICE_RESULT:-unknown}"
+    case "$RESULT" in
+      success|exit-code) exit 0 ;;
+    esac
+    ${notify} --stage service --pkg loongarch64nix-unstable-build \
+      --error "构建服务以 $RESULT 结束（trap ERR 覆盖不到，经 ExecStopPost 记账；结果来自 systemd 服务状态）" \
+      --exit "''${EXIT_CODE:-}" || true
+    exit 0
+  '';
 in
 {
   options.services.loongarch64nix-unstable = {
@@ -118,6 +136,8 @@ in
         IOSchedulingClass = "idle";
         # 构建窗口 01:00–06:00（PMO 决策）：01:00 + ≤15m 随机延迟后起算，5h 上限 ≈ 06:15 前结束
         TimeoutStartSec = "5h";
+        # #91：超时/信号被杀也进台账并告警（trap ERR 覆盖不到 SIGTERM）
+        ExecStopPost = stopPost;
       };
       script = ''
         set -Eeuo pipefail
