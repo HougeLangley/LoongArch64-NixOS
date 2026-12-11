@@ -6,7 +6,7 @@
 - 素材来源：docs/06（探测）、docs/07（配方与构建，§5 补丁 / §7 问题 / §8 素材）、docs/08（部署）、docs/07 §6（v2raya 2.5.16 打包）
 - 提交账号：GitHub 用户 HougeLangley（总卡给的 token，权限 `repo`；token 与明文口令均未写入任何 issue / PR / 提交）
 
-## 1. 反馈清单（已提交，9 条，覆盖 7 个上游；第 9 条为 2026-11-30 追加）
+## 1. 反馈清单（已提交，13 条，覆盖 9 个上游；第 1–9 条为 2026-11-30 首轮，第 10–13 条为 2026-12-12 追加）
 
 | # | 上游 | 形式 | 链接 | 解决的真实问题 | 复现 / 证据 |
 |---|---|---|---|---|---|
@@ -17,10 +17,14 @@
 | 5 | **v2rayA/v2rayA** | issue #2157 | https://github.com/v2rayA/v2rayA/issues/2157 | release tag 的 `gui/yarn.lock` 有 7 条 `registry.npmmirror.com` URL，给按官方 registry 打包的下游造成困扰；建议发版前统一 registry 或加 lint | `curl …/v2.5.16/gui/yarn.lock | grep -oE "https://[a-z0-9.-]+/" | sort | uniq -c` → 640 yarnpkg / 7 npmmirror（实测） |
 | 6 | **loongson-community/nixpkgs** | issue #18 | https://github.com/loongson-community/nixpkgs/issues/18 | `pkgs.mpv` 在龙芯上连评估都过不了：包装的 `passthru.tests` 强制求值整个 `mpvScripts`（含 deno / openjdk 依赖），且默认 `youtubeSupport` 拉入依赖 deno 的 yt-dlp；建议测试惰性化 / 可选化 | `nix eval nixpkgs#mpv.drvPath` → Refusing to evaluate package 'deno-2.9.8'（docs/07 §4） |
 | 7 | **loongson-community/nixpkgs** | issue #19 | https://github.com/loongson-community/nixpkgs/issues/19 | `pkgs.v2raya` 停在 2.2.7.5；上游 2.5.16 改为自带 `v2raya_core`、不再用外部 v2ray/xray；附上在龙芯验证过的完整 Nix 表达式与四个哈希 | 实测：v2rayA --version 2.5.16、v2raya_core 2.5.16（docs/07 §6） |
-| 9 | **dsh-tauri/deepseek-harness-desktop** | issue #1653（2026-11-30） | https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653 | 功能请求：把 WebView 运行时做成 Cargo 构建期 feature（默认 Electron，可选 wry），让没有 Electron 发行版的平台（龙芯 LoongArch64：Electron 44.7.0 只有 x64/arm64，AOSC 亦无 electron 包）能自行用 wry 构建、由龙芯社区维护；明确不要求团队重新支持 wry（尊重 #1434 / PR #1307 的立场）；若不接受，询问是否接受社区 fork。英文正文 + 中文摘要，按其 feature_request 模板 | docs/07 §13、docs/11 §3.5：v0.34.0 的 lib.rs 全是 `ElectronRuntime`、无 wry 分支 |
+| 9 | **dsh-tauri/deepseek-harness-desktop** | issue #1653（2026-11-30） | https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653 | 功能请求：把 WebView 运行时做成 Cargo 构建期 feature（默认 Electron，可选 wry），让没有 Electron 发行版的平台（龙芯 LoongArch64：Electron 44.7.0 只有 x64/arm64，AOSC 亦无 electron 包）能自行用 wry 构建、由龙芯社区维护；明确不要求团队重新支持 wry（尊重 #1434 / PR #1307 的立场）；若不接受，询问是否接受社区 fork。英文正文 + 中文摘要，按其 feature_request 模板 | docs/07 §13、docs/11 §3.5：v0.34.0 的 lib.rs 全是 `ElectronRuntime`、无 wry 分支；Electron 43.7.7 路线已跑通（见 docs/20） |
+| 10 | **dsh-tauri/deepseek-harness-desktop** | Discussions #1745（分类 Show and tell） | https://github.com/dsh-tauri/deepseek-harness-desktop/discussions/1745 | 龙芯构建经验帖：用社区 Electron 43.7.7 + 三处龙芯补丁在 NixOS 上从源码构建桌面包并日常运行；写明上游需知的三件事（构建期 Electron 版本可指定、内核原生插件认 Electron 指纹、默认走 X11 后端）与限制 | 全文与逐句出处见 `nixos/packages/deepseek-harness-desktop/UPSTREAM-EXPERIENCE.md`（草稿经 Human 过目后发出） |
+| 11 | **hairyf/electron-rs** | PR #25 评论 | https://github.com/hairyf/electron-rs/pull/25#issuecomment-7627831524 | 龙芯实跑验证反馈：ELECTRON_MIRROR／自定义下载源合并后，我们用社区 electron-loong64 v43.7.7 实际构建运行成功 | 实测记录见 docs/20 |
+| 12 | **hairyf/tauri-runtime-electron** | PR #25 评论 | https://github.com/hairyf/tauri-runtime-electron/pull/25#issuecomment-7627833937 | 版本机制实跑有效；并报告 Wayland 原生后端在 AMD 显卡上 GPU 进程启动即崩、需走 X11 后端的实测 | 实测记录见 docs/20 |
+| 13 | **dsh-tauri/deepseek-harness-desktop** | issue #1653 评论 | https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653#issuecomment-7627836443 | 跟进短评：经验帖已发（Discussions #1745）、两条子仓库反馈已提；node-addon 补丁指向 Discussion #14682 与补丁分支 | 见 §10 与 §13 |
 | 8 | **loongson-community/nixpkgs** | issue #20 | https://github.com/loongson-community/nixpkgs/issues/20 | `linuxPackages_latest` 7.3.6 的 `CONFIG_ARCH_MMAP_RND_BITS_MAX=20`，但运行时写 `vm.mmap_rnd_bits=19/20` → EINVAL（14–18 可写）；nixpkgs 按 CONFIG 值写 20 导致 `switch-to-configuration` 退出码 4。附上游 v7.3 代码阅读（只有 riscv 运行时改写）与两种待排查方向（内核补丁 clamp / config 与镜像不一致） | docs/08 §9.3 真机实测（2026-11-29 07:3x） |
 
-「至少 2 个不同上游」：实际覆盖 **7 个不同上游（9 条 issue）**（tuigreet、cpptrace、caelestia-dots/cli、caelestia-dots/shell、v2rayA、loongson-community/nixpkgs、dsh-tauri），全部为可访问的公开链接（HTTP 201 创建）。
+以上为首轮记录。2026-12-12 追加 4 条后：共 **13 条、覆盖 9 个上游**（新增 hairyf/electron-rs 与 hairyf/tauri-runtime-electron 两个子仓库），追加条目见 §13。
 
 提交时的纪律：每条 issue 用英文写、给复现命令与证据、不含内网地址 / 口令 / token；提交前用 GitHub 搜索确认无重复（各仓库 loongarch / mmap_rnd / cpptrace / npmmirror 关键词均为 0 条）。
 
@@ -38,6 +42,7 @@ mmap_rnd_bits 一条最初归因存疑（nixpkgs 是读内核 configfile 的 `CO
 - **tuigreet#261**：维护者 NotAShelf 2026-11-28T17:03Z 评论「I don't believe in loongarch」并 CC @amaanq；我们 2026-11-29 12:56Z 礼貌回复（龙芯真实性 + 确切错误 + 一行修复 + 已构建运行 + 可提供日志/PR）。**维护者 2026-11-29 13:57Z 回复「I know your time is valuable, so is mine. Have the decency to respect mine or take this elsewhere. You will be banned from this repository if you continue using a LLM to communicate.」并于 13:59Z 关闭 issue（closed/completed）——补丁未被接受、未合入。**处置：不再回复该 issue（尊重维护者明确要求、避免封禁），补丁继续由我们下游维护（`nixos/patches/utmp-raw-loongarch64.patch`）；如实记录并作为团队教训（对外沟通用简短人话，避免模板化/长段 LLM 风格）。
 - **caelestia-dots/cli#194** 与 **shell#2366**：起初仅 github-actions 机器人评论（要求标题加 `[BUG]`/`[FEATURE]`/`[CRASH]` 前缀），非维护者提问；已按机器人要求给两条标题加 `[BUG]` 前缀，**改后机器人评论已自动消失（当前 comments=0）**，规则满足。
 - **dsh-tauri#1653**：维护者 hairyf 2026-11-30T10:32Z 给出方向性回复（迁移 wry 很难、不建议基于现有版本迭代；他们在探索 bun/dshb、考虑转 npm 源 @dshb/dsh、考虑 tauri v3 + CEF；可行方向：① 基于 v0.25.2（最后的 wry 版本）refork 迭代 ② 等 dsh.fast 发布）。我们 12:02Z 简短回复：说明龙芯现状（Electron 无产物、node-addon-* 缺 linux-loong64 绑定、正源码构建）、确认 refork v0.25.2 可行、询问 v0.25.2 的 wry 是否仍接受 bug/PR 或视为冻结自维护。
+  - **后续（2026-12-05～12-12）**：维护者 12-05 调用其 AI 代理调查龙芯 Electron 构建后，裁定在两个子仓库提 issue/PR 的路径并授权（electron-rs：ELECTRON_MIRROR＋删除架构白名单；tauri-runtime-electron：按平台传入下载地址与版本）；主 issue 于 **2026-12-08 关闭（completed）**，诉求转交两个子仓库路径。2026-12-12 我们在 #1653 下发跟进短评（见 §13）。electron-rs 与 tauri-runtime-electron main 现已各自落地相应改动（浅克隆实测）。
 - **其余 6 条**（cpptrace#339、cli#194、shell#2366、v2rayA#2157、nixpkgs#18/#19/#20）：截至本轮无任何评论/回应，按卡面要求不催促上游，只记录观察状态（cli/shell 的机器人前缀评论已按规则处理后消失）。
 
 ## 4. 被拒 / 待改进 / 后续计划
@@ -199,3 +204,29 @@ nixpkgs 同版二进制同样如此）；greetd 真实 TTY 不受影响。
 - 目的：给维护者与后来读者一个明确收尾，同时把「不再跟进、下游维护」的决定留痕；
 - 与我方记录一致：补丁继续由下游维护（`nixos/patches/utmp-raw-loongarch64.patch`），对外不再联系上游；
 - 链接：<https://github.com/tuigreet/tuigreet/issues/261>
+
+## 13. 2026-12-12 的四条对外发出与 node-addon 渠道确认（知微）
+
+凌晨按 Human 要求把龙芯构建经验贡献给上游，共对外发出 4 条（均由主理人用令牌对应账号发出，正文先给
+Human 过目、脱敏自检通过）：
+
+1. 经验帖：dsh-tauri/deepseek-harness-desktop 的 Discussions #1745（分类 Show and tell）——龙芯上用
+   社区 Electron 43.7.7 + 三处龙芯补丁从源码构建桌面包并日常运行的完整经验（构建期 Electron 版本可
+   指定、内核原生插件认 Electron 指纹、默认走 X11 后端三件事与限制）。
+   链接：https://github.com/dsh-tauri/deepseek-harness-desktop/discussions/1745
+2. 评论：hairyf/electron-rs PR #25 下——龙芯实跑验证反馈（我们用社区 electron-loong64 v43.7.7 实际
+   构建运行成功）。
+   链接：https://github.com/hairyf/electron-rs/pull/25#issuecomment-7627831524
+3. 评论：hairyf/tauri-runtime-electron PR #25 下——版本机制实跑有效；并报告 Wayland 原生后端在 AMD
+   显卡上 GPU 进程启动即崩（已符号化到 Chromium 源码行）、需走 X11 后端规避的实测。
+   链接：https://github.com/hairyf/tauri-runtime-electron/pull/25#issuecomment-7627833937
+4. 评论：dsh-tauri/deepseek-harness-desktop issue #1653 下的跟进短评——告知经验帖与两条子仓库反馈已发。
+   链接：https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653#issuecomment-7627836443
+
+node-addon 一条如实记录：dsh-node-addon-require-builtin 限制外部创建 PR（本轮再次实测：页面写明
+Pull request creation is restricted，创建接口对任何人返回 404）；补丁与说明已在 2026-12-01 经
+deepseek-ai/deepseek-harness 的 Discussion #14682 提出（截至 2026-12-12 01:00 仍无回复，见 §10）。
+本轮未重复提交，只在 #1653 的跟进短评里指向了它与补丁分支；§10 的结论保持有效。
+
+教训：规划对外提交前必须先通读本文档（本仓库自己的上游反馈总账）——本轮的调研与提交计划没有查它，
+把 2026-12-01 已经做过的事（node-addon 渠道）又规划了一遍。
