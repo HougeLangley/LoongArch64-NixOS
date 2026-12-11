@@ -29,7 +29,7 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | 上游版本巡检与自动更新 | ✅ 管线运行中（stable 每日发布 + unstable 夜间跟随构建） | `docs/14-autoupdate.md`、`docs/15-unstable.md` |
 | 自定义产物即时发布 | ✅ 已落地（chromium / 内核 / DSH 桌面等专项产物一条命令签名发布，客户端脚本验证拉取） | `docs/20-instant-update.md` |
 | 切换系统的放行门槛 | ✅ 已落地并实测：没有「试启动通过」的放行记录就拒绝切换；演练模式、机器锁、审计留痕 | `docs/22-deploy-gate.md` |
-| Chromium 158（常规版） | ✅ 龙芯源码构建成功并发布双缓存（未装进台式机）；曾有的 Google 登录变体已彻底放弃并全部删除（历史见 `docs/21-known-issues.md` §21.3） | `docs/18-chromium.md` |
+| Chromium 158（龙芯移植，不含 Google 凭证） | ✅ 由笔记本管线构建并发布到两套二进制缓存；带 Google 凭证的版本已于 2026-12-11 彻底放弃，并从台式机与笔记本上全部删除（见 `docs/18-chromium.md` 的状态与 `docs/21-known-issues.md` §21.3）；台式机默认浏览器是 Firefox | `docs/18-chromium.md` |
 | 内核 7.3.8（clang-23 + full-LTO + 实时） | ✅ 台式机运行中；7.3.7 回滚启动项实测可用 | `docs/19-kernel.md` |
 | 原生 DeepSeek Harness 桌面 0.34.0 | ✅ Nix 包已装进台式机并发布缓存（dsh 内核全源码构建，无入库二进制） | `docs/20-dsh-desktop.md` |
 | 笔记本 3A6000 基础系统 | ✅ 已安装运行（含 harmonia 缓存） | `docs/12-laptop.md` |
@@ -120,7 +120,7 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 | QQ 3.2.35 | ✅ 实机运行（扫码登录界面） | 同上 |
 | LibreOffice（无 Java） | ✅ 源码构建并运行（中文渲染、编辑、保存实测） | 替代已弃用的 WPS 365；不依赖 openjdk，构建产物见 docs/07-caelestia-build.md §12 |
 | telegram-desktop 7.4.4 | ✅ 源码构建并运行 | 龙芯上 GCC 不稳定（三次崩溃位置互不相同），改用 clang 21.1.8 stdenv 构建；unstable 缓存另有 7.4.7 可持续更新（见 `docs/15-unstable.md`） |
-| DeepSeek Harness 桌面 | ✅ 原生 Nix 包运行（0.34.0，已装进台式机系统） | 上游桌面版运行时是 Electron（龙芯用社区移植版 43.7.7），且 DSH 内核的 `node-addon-*` 原生模块只发 x64/arm64 预编译件。本仓库把宿主与内核全部从源码打成 Nix 包（配方 `nixos/packages/deepseek-harness-desktop/`，龙芯补丁在 `nixos/patches/dsh-electron-loongarch/` 与 `nixos/patches/dsh-node-addon-loongarch/`），布局与官方离线包一致、随包带内核。**旧的 Firefox 套壳启动器已从系统移除**，应用菜单「DeepSeek Harness」是唯一入口。⚠️ **不要执行 `npm update -g @deepseek-ai/dsh`**：升级本机 dsh 内核目前只能靠 npm，但本机 dsh 的原生插件带有龙芯补丁，npm 更新会把它覆盖掉，桌面版随之起不来——在长期方案落地前先不要升级（原因与恢复办法见 `docs/20-dsh-desktop.md`）。已知问题：GPU 进程崩溃导致图片区域花屏，见 `docs/21-known-issues.md` |
+| DeepSeek Harness 桌面 | ✅ 原生 Nix 包运行（0.34.0，已装进台式机系统） | 上游桌面版运行时是 Electron（龙芯用社区移植版 43.7.7），且 DSH 内核的 `node-addon-*` 原生模块只发 x64/arm64 预编译件。本仓库把宿主与内核全部从源码打成 Nix 包（配方 `nixos/packages/deepseek-harness-desktop/`，龙芯补丁在 `nixos/patches/dsh-electron-loongarch/` 与 `nixos/patches/dsh-node-addon-loongarch/`），布局与官方离线包一致、随包带内核。**旧的 Firefox 套壳启动器已从系统移除**，应用菜单「DeepSeek Harness」是唯一入口。桌面应用只用随包自带的 dsh 内核，不依赖本机用户目录里的 dsh（2026-12-11 起龙芯宿主补丁关闭了本地内核探测），`npm update -g @deepseek-ai/dsh` 不会再让桌面版起不来——原先「先不要升级本机 dsh」的提醒不再适用于桌面版（说明与验证见 `docs/20-dsh-desktop.md` §20.9）。已知问题：GPU 进程崩溃导致图片区域花屏，见 `docs/21-known-issues.md` |
 
 实机截图：[微信登录](docs/images/34-wechat-login-loongarch64.png)、[QQ 登录](docs/images/34-qq-login-loongarch64.png)、[LibreOffice 中文渲染](docs/images/51-libreoffice-headless-zh-render.png)、[LibreOffice Writer](docs/images/52-writer-committed.png)、[telegram 欢迎页](docs/images/34-telegram-welcome-loongarch64.png)、[DSH 原生运行](docs/images/44-dsh-native-gui.png)。兼容层原理、模块签名踩坑、四轮编译对照见 [docs/07 §12](docs/07-caelestia-build.md)，新旧世界 ABI 与调研过程见 [docs/11](docs/11-app-research.md)。
 
@@ -170,15 +170,17 @@ LoongArch64-NixOS/
 │   ├── 15-unstable.md             # NixOS-Unstable 跟进与夜间构建管线（独立 unstable 源）
 │   ├── 16-pnpm.md                 # pnpm 的 LoongArch64 支持（上游已官方支持，含维护方案）
 │   ├── 17-gnome.md                # GNOME 51 桌面（当前默认桌面）的构建与部署
-│   ├── 18-chromium.md             # Chromium 158 龙芯构建（补丁层次、Google 登录版、发布）
+│   ├── 18-chromium.md             # Chromium 158 龙芯构建（补丁层次、发布；带凭证版本已放弃，见文中状态）
 │   ├── 19-kernel.md               # 内核 7.3.8：clang-23 + full-LTO + PREEMPT_RT 实时版
 │   ├── 20-dsh-desktop.md          # 原生 DeepSeek Harness 桌面的移植、打包与发布
 │   ├── 20-instant-update.md       # 即时更新管线：自定义产物发布与客户端拉取验证
 │   ├── 21-known-issues.md         # 已知问题与复查条件总表（现象/规避/材料/复查条件/负责人）
 │   ├── 22-deploy-gate.md          # 切换系统的放行门槛：无「试启动通过」记录不能切换
 │   ├── 23-troubleshooting.md      # 排错速查表：现象 → 实际是什么 → 怎么办 → 详细位置
-│   ├── 24-chromium-google-desktop.md # 含凭证 chromium 的方案记录（该线已放弃，仅存历史）
+│   ├── 24-chromium-google-desktop.md # 含凭证 chromium 的台式机方案（已作废，仅存历史）
 │   ├── 25-writing-guide.md          # 团队写作规范：一个作者、只写一处、统一写法
+│   ├── 26-desktop-access.md         # 台式机登录：一人一把钥匙与临时自动登录
+│   ├── 27-desktop-updates.md        # 台式机应用指向 unstable 源新版：覆盖层维护方法
 │   └── images/                    # 真机截图（2560×1440）
 └── nixos/                         # NixOS 配方（flake）
     ├── README.md                  # 配方逐文件说明与可改项
@@ -296,10 +298,9 @@ cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=
 Chromium 可以：158.0.8127.107 已在龙芯笔记本上从源码构建成功并发布到 stable/unstable 两套缓存。
 曾有一个支持 Google 账户登录的变体，因不能像 Google Chrome 那样正常使用已彻底放弃（含凭证的产物
 已从两台机器与公网缓存全部删除，对应 OAuth 项目已由 Human 在 Google 侧删除、凭证已失效，
-见 `docs/21-known-issues.md` §21.3）。台式机系统默认不安装 chromium，
+见 `docs/21-known-issues.md` §21.3）。台式机默认浏览器是 Firefox，系统默认不安装 chromium，
 需要时可从缓存拉取（配方与发布记录见 `docs/18-chromium.md`，拉取方法见 `docs/20-instant-update.md`）。
-台式机系统默认不安装 chromium，需要时可从缓存拉取（配方与发布记录见 `docs/18-chromium.md`，
-拉取方法见 `docs/20-instant-update.md`）。Electron 应用方面，官方不发龙芯版 Electron，本仓库用
+Electron 应用方面，官方不发龙芯版 Electron，本仓库用
 龙芯社区移植版 Electron 43.7.7 把 DeepSeek Harness 桌面做成了原生包（`docs/20-dsh-desktop.md`）；
 obsidian、android-studio 等其余 Electron 应用可按同一路线移植，目前未做。
 逐项原因与替代路线见 `docs/07-caelestia-build.md` §4、`docs/11-app-research.md`，未回避。

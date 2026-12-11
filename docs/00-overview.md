@@ -423,9 +423,10 @@ Electron 43.7.7 + 随包 dsh 内核（带锁文件、`npm ci` 可复现），内
 
 - 包已装进台式机系统并发布到 unstable 缓存；应用菜单「DeepSeek Harness」是唯一入口——更早的
   「Firefox 打开 Web 界面」套壳启动器已退役并从系统移除。
-- ⚠️ **不要执行 `npm update -g @deepseek-ai/dsh`**：升级本机 dsh 内核目前只能靠 npm，但本机用户目录下的 dsh 带有龙芯补丁的原生插件，
-  npm 更新会把它覆盖掉，桌面版随之启动失败——在长期方案落地前先不要升级；原因与恢复办法（含被改动文件的备份与回退命令）见
-  [`20-dsh-desktop.md`](20-dsh-desktop.md)。
+- 桌面应用在龙芯上只用随包内核（2026-12-11 起）：宿主补丁让本地核心探测在龙芯上直接返回「没有本地内核」，
+  本机 PATH / 用户目录里的 dsh 不再被优先使用；设置里显式选过「本地内核」也只会被忽略、不会被改写。
+  本机 dsh 与桌面版从此无关，`npm update -g` 不再影响桌面版（原先「先不要升级本机 dsh」的提醒不再适用）；
+  说明与验证见 [`20-dsh-desktop.md`](20-dsh-desktop.md) §20.9。
 - 已知问题：Electron 43.7.7 的 GPU 进程在本机启动即崩，退回软件渲染后图片区域花屏——见
   [`21-known-issues.md`](21-known-issues.md)，上游材料在 `20-dsh-desktop.md` §20.8。
 
@@ -466,7 +467,7 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 
 | 开机后无法登录：SSH 能握手认证但不派生会话（命令无输出），`systemctl` 报「传输端点尚未连接」，网页类服务仍 200 | 新代次启动时 PID 1（systemd）异常——重型变体闭包实测出现过一次 | 断电重启，在启动菜单**选上一个可用代次**（如桌面代次 Gen 4，不要选默认的新代次）；恢复后 `journalctl -b -1` 取卡死时刻日志再排查（`08` §11 有本次事件的完整记录） |
 
-| DSH 桌面双击后停在启动失败页，且本机执行过 `npm update -g @deepseek-ai/dsh` | 本机 dsh 里带龙芯补丁的原生插件被 npm 更新覆盖，Electron 节点模式下拒绝加载 | 按 [`20-dsh-desktop.md`](20-dsh-desktop.md) 的说明恢复；以后不要执行该命令（原因见 8.8） |
+| DSH 桌面双击后停在启动失败页 | 桌面应用只用随包内核（2026-12-11 起），与「本机执行过 `npm update -g @deepseek-ai/dsh`」无关 | 看桌面日志里内核进程入口是否指向包内 `resources/dsh`；仍起不来按 [`20-dsh-desktop.md`](20-dsh-desktop.md) 排查（背景见 8.8） |
 | DSH 桌面文字正常、图片区域是噪点（花屏） | Electron 43.7.7 龙芯移植版的 GPU 进程启动即崩，退回软件渲染后的显示问题 | 见 [`21-known-issues.md`](21-known-issues.md)：等上游修复；设 `TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu` 可避开启动时的三次崩溃（不治花屏） |
 
 ## 10. 文档索引
@@ -491,13 +492,15 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 | [`15-unstable.md`](15-unstable.md) | NixOS-Unstable 跟进与夜间构建管线（独立 unstable 源、失败告警发 ntfy 私有频道） |
 | [`16-pnpm.md`](16-pnpm.md) | pnpm 的 LoongArch64 支持（上游已官方支持，含自维护方案） |
 | [`17-gnome.md`](17-gnome.md) | GNOME 51 桌面（当前默认桌面）的构建与部署 |
-| [`18-chromium.md`](18-chromium.md) | Chromium 158 龙芯构建：补丁层次、Google 登录版、凭证轮换/撤回处置手册（§18.9） |
+| [`18-chromium.md`](18-chromium.md) | Chromium 158 龙芯构建：补丁层次、发布；带 Google 凭证的版本已彻底放弃（状态行与处置手册 §18.9） |
 | [`19-kernel.md`](19-kernel.md) | 内核 7.3.8：clang-23 + full-LTO + PREEMPT_RT 实时版 |
 | [`20-dsh-desktop.md`](20-dsh-desktop.md) | 原生 DeepSeek Harness 桌面的移植、打包与发布 |
 | [`20-instant-update.md`](20-instant-update.md) | 即时更新管线：自定义产物发布与客户端拉取验证 |
 | [`21-known-issues.md`](21-known-issues.md) | 已知问题与复查条件总表 |
 | [`22-deploy-gate.md`](22-deploy-gate.md) | 切换系统的放行门槛：无「试启动通过」记录不能切换 |
 | [`23-troubleshooting.md`](23-troubleshooting.md) | 排错速查表：现象、实际是什么、怎么办、详细位置 |
-| [`24-chromium-google-desktop.md`](24-chromium-google-desktop.md) | 含 Google 凭证 chromium 的方案记录（该线已放弃，仅存历史） |
+| [`24-chromium-google-desktop.md`](24-chromium-google-desktop.md) | 含 Google 凭证 chromium 的台式机自行编译方案（已作废，仅存历史） |
 | [`25-writing-guide.md`](25-writing-guide.md) | 团队写作规范：一个作者、只写一处、统一写法 |
+| [`26-desktop-access.md`](26-desktop-access.md) | 台式机登录：一人一把钥匙与临时自动登录 |
+| [`27-desktop-updates.md`](27-desktop-updates.md) | 台式机应用指向 unstable 源新版：覆盖层的维护方法 |
 | [`../nixos/README.md`](../nixos/README.md) | 配方逐文件说明、构建/安装命令、可改项 |

@@ -10,8 +10,10 @@
 
 | 看到什么现象 | 实际是什么 | 现在怎么办 | 详细位置 |
 |---|---|---|---|
-| DSH 桌面双击后停在启动失败页，而这台机器上执行过 `npm update -g @deepseek-ai/dsh` | 本机 dsh 里带龙芯补丁的原生插件被 npm 更新覆盖，Electron 模式下拒绝加载 | 按文档里的恢复办法把带补丁的插件文件换回去（原文件有 `.bak-20261201` 备份）；以后不要执行 `npm update -g @deepseek-ai/dsh` | [`20-dsh-desktop.md`](20-dsh-desktop.md)（真机实测与「还没做完」第 2 条）、[`21-known-issues.md`](21-known-issues.md) §21.6 |
+| 双击 DSH 桌面停在启动失败页 | 桌面应用只用随包内核（2026-12-11 起），与「这台机器执行过 `npm update -g @deepseek-ai/dsh`」无关 | 看桌面日志里内核进程入口是否指向包内 `resources/dsh`；仍起不来按文档排查 | [`20-dsh-desktop.md`](20-dsh-desktop.md) §20.9、[`21-known-issues.md`](21-known-issues.md) §21.6（已关闭） |
 | DSH 桌面文字、图标正常，但插图区域是雪花噪点 | Electron 43.7.7（龙芯社区移植版）的 GPU 进程启动即崩、退回软件渲染后的显示问题；与内核无关 | 功能不受影响，先用着（已决定等上游修复）；想避开启动时的三次崩溃可在会话里设 `TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu`（不治花屏） | [`21-known-issues.md`](21-known-issues.md) §21.1、[`20-dsh-desktop.md`](20-dsh-desktop.md) §20.8 |
+| 想找「带 Google 登录」的 chromium，或台式机菜单里 Chromium（Google 登录）入口不见了 | 带凭证的版本已于 2026-12-11 彻底放弃并全部删除；台式机默认浏览器是 Firefox | 不要再找；需要浏览器用 Firefox，需要常规 chromium 从二进制缓存安装 | [`21-known-issues.md`](21-known-issues.md) §21.3、[`18-chromium.md`](18-chromium.md) |
+| 常规 chromium 启动就崩（SIGILL，或装了沙箱助手后子进程被杀） | 龙芯移植版的沙箱问题：带沙箱启动崩在取沙箱路径（SIGILL），setuid 助手装上后 seccomp-BPF 层又杀沙箱子进程 | 装 setuid 沙箱助手并加 `--disable-seccomp-filter-sandbox` 启动（保留第一层沙箱）；真正的修法在移植版的 seccomp 策略 | [`21-known-issues.md`](21-known-issues.md) §21.10、[`../nixos/scripts/chromium/README.md`](../nixos/scripts/chromium/README.md)「已知问题」一节 |
 | 微信 / QQ 启动报 `GLIBC_2.27 not found` | 旧世界 ABI 应用没有走 liblol 兼容加载器（自己敲了二进制路径） | 从应用菜单里启动（菜单项已接好兼容层） | [`00-overview.md`](00-overview.md) §8.6 与 §9 |
 | 换显示器或换机器后黑屏、显示器提示「无信号 / 超出范围」 | caelestia 变体的显示器模式写死为 `HDMI-A-1 / 2560x1440@144`，与你的显示器不符 | 先按 `@120` 降刷新率试；按自己显示器的输出名与时序改配方里那一行；黑屏后的三种恢复方法在文档里 | [`07-caelestia-build.md`](07-caelestia-build.md)「显示器配置（必读）」、[`21-known-issues.md`](21-known-issues.md) §21.7 |
 | 重启后进不了桌面 / 机器断网失联 | 启动项或网络配置问题，机器本身多半没坏 | 屏幕亮：`Ctrl+Alt+F3` 切文本终端登录后回退；黑屏死机：长按电源，启动菜单选旧代次 | [`17-gnome.md`](17-gnome.md) §17.6（恢复流程） |

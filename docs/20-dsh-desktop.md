@@ -1,7 +1,7 @@
-# 20. 原生 DSH 桌面（deepseek-harness-desktop）的 LoongArch64 移植与打包（#82 第二项）
+# 20. 原生 DSH 桌面（deepseek-harness-desktop）的 LoongArch64 移植与打包
 
 > 读者：要继续把龙芯版原生 DSH 桌面做完（打成 Nix 包并发布）的人。
-> 状态（2026-12-11 04:00）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），配方带锁文件可复现、dsh 内核的两个龙芯原生平台包都从源码构建（仓库不再带入库二进制）；已装进台式机系统（第 45 代）并发布到 unstable 缓存。已知问题：Electron 43.7.7（龙芯社区版）GPU 进程在本机启动即崩，退回软件渲染后图片区域花屏——根因在 Electron 龙芯移植版，Human 决定先忍、等上游修复（材料见 20.8）。**
+> 状态（2026-12-11）：**原生 DSH 桌面已做成 Nix 包（布局同官方离线包、随包龙芯内核），配方带锁文件可复现、dsh 内核的两个龙芯原生平台包都从源码构建（仓库不再带入库二进制）；已装进台式机系统并发布到 unstable 缓存。2026-12-11 起桌面应用在龙芯上只用随包内核，不依赖本机 PATH 或用户目录里的 dsh（见 20.9）。已知问题：Electron 43.7.7（龙芯社区版）GPU 进程在本机启动即崩，退回软件渲染后图片区域花屏——根因在 Electron 龙芯移植版，Human 决定先忍、等上游修复（材料见 20.8）。**
 
 ## 20.1 目标
 
@@ -43,7 +43,9 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 - **Electron 运行时目录**由上游构建脚本在编译期生成（品牌化：主程序改名 `DSH Tauri`，附桥接脚本 `main.cjs` 等，标记文件 `electron-rs.json`）。electron-rs 先查缓存 `<XDG_CACHE_HOME>/electron/linux-loong64/<版本>/`，命中就不联网。
 - **运行时唯一**：内核与 pnpm 都用 Electron 的 Node 模式跑（`ELECTRON_RUN_AS_NODE=1`），不能用系统 node 替代——所以内核里的原生插件必须认这颗 Electron（20.2 第 4、5 项）。
 - **三项运行期依赖**（`resources/manifest.jsonc`）：`dsh`（内核）、`pnpm`（≥11.7.0）、`git`（>2.53；官方托管下载只有 x64/arm64，龙芯用系统 git）。
-- **内核走「本地核心」**（上游原生支持，不用改它的下载器），要同时满足三点（都是实测出来的）：
+- **内核走「本地核心」**（上游原生支持，不用改它的下载器）。2026-12-11 起，龙芯上的这条本地
+  探测路径已被补丁 0004 关闭、桌面一律用随包内核（见 20.9）；下面三点是关闭之前实测出的上游
+  行为，留作理解上游机制（其它架构仍如此）。满足三点时（都是实测出来的）：
   1. PATH 或 `~/.local/bin`（或环境变量 `DSH_CLI_PATH`）里有用户自己装的 `dsh`，版本在 0.2 系列且 ≥ 0.2.2-rc.1；
   2. 应用设置里核心格式为「目录型」（`.store.dat` 的 `core_asar: false`）。默认是 asar，而托管目录为空时默认值会被判成「格式不符＝未安装」，又去联网下载然后失败。**注意** `installed / port / auto_start / language` 这几项没有默认值，少写一项整份设置就被丢弃回落默认；
   3. PATH 里有 pnpm（有就不装捆绑版）。
@@ -58,6 +60,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 
 - `dsh-electron-loongarch/0001-electron-rs-support-loongarch64.patch`、`0002-tauri-runtime-electron-version-env.patch`：相对上游仓库根目录；打在 `crates/electron-rs`、`crates/tauri-runtime-electron` 两个子模块上。
 - `dsh-electron-loongarch/0003-tauri-default-directory-core-on-loongarch64.patch`：宿主在龙芯上默认目录型内核（`config/setting.rs` 的 `default_core_asar`），其余架构不变。
+- `dsh-electron-loongarch/0004-loong64-desktop-uses-bundled-core-only.patch`：宿主在龙芯上不再探测本地内核（`local_core()` 直接返回「没有本地内核」），桌面一律用随包内核；见 20.9。
 - `dsh-node-addon-loongarch/0001-native-add-LoongArch64-loong64-runtime-probing.patch`：早先已有的龙芯运行时探测补丁（上游 PR 内容）。
 - `dsh-node-addon-loongarch/0002-accept-electron-43.7.7-runtime-fingerprint.patch`：`packages/native/src/runtime_context/runtime_profile.cc` 的 Electron 白名单加 `{"43.7.7", 24, 21, 0, "15.0.245.31-electron.0"}`。
 - `dsh-node-addon-loongarch/0003-loong64-accept-electron-clang-getter-shape.patch`：`runtime_probe/` 的龙芯解码器窗口 32 → 64 字节（新增常量 `kLoong64GetterCodeWindowBytes`，三段式 16/32/64 逐级尝试），并把 Electron 里取到的真实字节加进 `test/getter_fixtures.inc` 与自测。
@@ -94,13 +97,13 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 | 17:17 | `tailwindcss-oxide-loongarch64` 沙箱构建通过（编译 2 分 38 秒） |
 | 18:13 | `dsh-core-loongarch64` 构建通过（npm 纯 JS 本体固定输出；node-pty 在沙箱里用 node-gyp 从源码编译；两个平台包哈希校验通过） |
 | 20:01 | `deepseek-harness-desktop` 首次构建通过（宿主编译 28 分 51 秒，`auto-patchelf: 0 dependencies could not be satisfied`），包级冒烟直接进主界面 |
-| 20:09–21:03 | 把 Electron 运行时改回官方布局 `runtime/linux-loong64/` 后重编（中间被台式机为 #83 切换内核的重启打断一次、rustc 偶发栈溢出打断一次）；21:03:24 最终包 `/nix/store/75skll6wirgjqqi2izjhiy0j8rcf92fr-deepseek-harness-desktop-0.34.0`（1.1GB），包级冒烟通过，截图 `docs/images/82-dsh-desktop-nix-package-main-ui-loongarch64.png` |
+| 20:09–21:03 | 把 Electron 运行时改回官方布局 `runtime/linux-loong64/` 后重编（中间被台式机切换内核的重启打断一次、rustc 偶发栈溢出打断一次）；21:03:24 最终包 `/nix/store/75skll6wirgjqqi2izjhiy0j8rcf92fr-deepseek-harness-desktop-0.34.0`（1.1GB），包级冒烟通过，截图 `docs/images/82-dsh-desktop-nix-package-main-ui-loongarch64.png` |
 
 包级冒烟的做法（`nixos/scripts/dsh-desktop/smoke-test-nix-package.sh`）：不走走 FHS 环境、不用任何手工产物、不预置设置，
 直接运行包里的 `bin/deepseek-harness-desktop`（无头 Xvfb + 远程调试端口读页面）。通过标准：日志里
 `dsh = …/lib/DSH Tauri/resources/dsh`、`pnpm = …/resources/pnpm`、`Runtime files already present…`、`Harness process spawned`、
 `dsh web: http://127.0.0.1:3080/…`，页面在 `http://127.0.0.1:3080/?…dshDesktop=1` 且出现「新会话 / 插件 / 自动化任务」。
-耗时拆解（以最终包 21:04 那次为准，日志时间戳）：启动后约 5 秒窗口出现（`created window main`），约 9 秒内置插件装完（`Preinstall plugins installed successfully`，仅首次运行有这一步），随后**停在引导页等人点「跳过」**；点击后 1 秒内拉起内核（`Starting Harness process`），再约 13 秒 `dsh web` 就绪、主界面出现。也就是从双击到可用大约 20–30 秒；之前记的「约 80 秒」是把等点击的时间算进去了，已在 #82 Thread 更正。
+耗时拆解（以最终包 21:04 那次为准，日志时间戳）：启动后约 5 秒窗口出现（`created window main`），约 9 秒内置插件装完（`Preinstall plugins installed successfully`，仅首次运行有这一步），随后**停在引导页等人点「跳过」**；点击后 1 秒内拉起内核（`Starting Harness process`），再约 13 秒 `dsh web` 就绪、主界面出现。也就是从双击到可用大约 20–30 秒；之前记的「约 80 秒」是把等点击的时间算进去了，已在当时的会话线程更正。
 
 发布与安装（都已完成）：
 
@@ -113,7 +116,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 - 应用正常进入主界面（`dsh web: http://127.0.0.1:3080/…`，页面标题「DeepSeek Harness」）。它用的是**本机已有的本地 dsh**（`~/.local/lib/node_modules/@deepseek-ai/dsh`，0.2.3-alpha.2）和已有数据——宿主的规则是「本机找得到 dsh 就优先用本地内核」，随包内核排在后面。
 - **有本地 dsh 时首次启动会失败**：`node-addon-require-builtin unsupported: unsupported Electron runtime fingerprint: Node 24.21.0 … (supported Electron versions: 43.0.0, 44.0.0, 44.7.0, 45…)`。本地 dsh 的龙芯版 require-builtin 插件是 12-01 的旧构建，白名单里没有 Electron 43.7.7；它在系统 Node 下正常（终端 `dsh`、旧的浏览器版启动器都不受影响），在 Electron 的节点模式下拒绝加载。
   - 本次处理：把本地 dsh 里的 `node_modules/node-addon-require-builtin-linux-loong64-gnu/prebuilt/linux-loong64-gnu-napi-v9.node` 换成带三个龙芯补丁的同版本构建（Nix 包里用的那个），原文件备份为 `*.bak-20261201`。验证：系统 Node 下 `dsh --version`、Electron 节点模式下同一份 dsh 都返回 `0.2.3-alpha.2`，桌面正常启动。
-  - 长期方案二选一（待定）：A. 单独发布带补丁的 require-builtin 平台包供替换；B. 给宿主打补丁，本地内核启动失败时自动改用随包内核（更彻底，需重编宿主）。
+  - 长期方案二选一（当时待定，已按 B 落地：2026-12-11 起桌面只用随包内核，见 20.9）：A. 单独发布带补丁的 require-builtin 平台包供替换；B. 给宿主打补丁，本地内核启动失败时自动改用随包内核（更彻底，需重编宿主）。
 - **显卡加速不可用**：Electron 的 GPU 进程启动即崩（`exit_code=132`，SIGILL），3 次后退回软件渲染，页面里 WebGL 不可用。**7.3.7 旧内核上同样崩 3 次**（见 docs/19 §19.7 的 A/B），与内核无关，是 Electron 43.7.7（龙芯社区版）+ RX580 + Mesa 26.3.1 的既有问题。`--disable-gpu-sandbox`、`--disable-features=Vulkan`、`--use-angle=gl` 无效；`--in-process-gpu` 会让主进程自己崩。应用靠软件渲染可用，但界面动画和滚动会吃 CPU。
 - 「无法创建默认工作区」在真机上不出现：应用用 `xdg-user-dir DOCUMENTS` 找「文档」目录，真机上返回 `~/文档`（存在、可写）；无头环境里那条提示是临时主目录没有 XDG 配置造成的。
 
@@ -140,7 +143,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 还没做完的（按顺序）：
 
 1. 显卡加速：Electron 43.7.7 的 GPU 进程为何在本机 IMMEDIATE_CRASH（需要带符号的构建或上游协助），或换更新的 Electron 龙芯移植版——修好之前花屏会一直在（Human 已知情并接受）。上游材料在 20.8。
-2. 本地 dsh 兼容问题的长期方案（上面 A / B 二选一）。**回退方法**（这是对 Human 本机环境的一处改动）：`~/.local/lib/node_modules/@deepseek-ai/dsh/node_modules/node-addon-require-builtin-linux-loong64-gnu/prebuilt/` 里原文件备份为 `linux-loong64-gnu-napi-v9.node.bak-20261201`，想撤销就 `cp -a linux-loong64-gnu-napi-v9.node.bak-20261201 linux-loong64-gnu-napi-v9.node`（在该目录下执行）；不回退时的代价只是「桌面版启动时用本地 dsh 会报不支持 Electron」，回退后本地 dsh 恢复原样、桌面版需改用随包内核。
+2. ~~本地 dsh 兼容问题的长期方案（上面 A / B 二选一）~~：已按 B 落地（2026-12-11，桌面只用随包内核，见 20.9）。当时对 Human 本机环境的那处替换仍留有记录：`~/.local/lib/node_modules/@deepseek-ai/dsh/node_modules/node-addon-require-builtin-linux-loong64-gnu/prebuilt/` 里原文件备份为 `linux-loong64-gnu-napi-v9.node.bak-20261201`，想恢复本机 dsh 原样就 `cp -a linux-loong64-gnu-napi-v9.node.bak-20261201 linux-loong64-gnu-napi-v9.node`（在该目录下执行）；这份替换现在只影响本机 dsh 自己（替换后的插件让本机 dsh 在 Electron 节点模式下也能运行，官方原件在终端 `dsh` 所用的系统 Node 下正常），与桌面版无关。
    - 桌面包的 Electron 版本与内核插件白名单现在在求值期强制一致（不一致就在构建机报错，到不了桌面）；验证命令：`bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh`；升级顺序：先给两处龙芯补丁加上新版本，再改 electronVersion，详见 nixos/scripts/dsh-desktop/README.md。
 3. 每次拉起内核后会记一条 `DSH_UPDATE_CHECK_FAILED … Unsupported platform`（联网查不到龙芯版 dsh 发行版，随即 `update check skipped`），无害；要清爽可给龙芯加「不做更新检查」的宿主补丁。
 4. 三个龙芯补丁（electron-rs 认识 loongarch64、Electron 版本用环境变量、龙芯默认目录型内核）与 node-addon 的两个补丁反馈上游。
@@ -148,7 +151,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 ## 20.8 已知问题与限制
 
 - Electron 只能到 43.7.7（官方桌面按 44.7.0 设计）；上游内核插件的 Electron 白名单需要打补丁跟进，以后龙芯社区出新版 Electron 还要再加一行并重跑两个自测。
-- 「检查内核更新」在龙芯上永远提示不支持（没有官方龙芯内核发行版）。升级本机 dsh 内核目前只能靠 npm，但 npm 更新会覆盖带龙芯补丁的插件文件、桌面版随之起不来（见上面的真机实测）——在长期方案（A/B 二选一，待 Human 决定）落地之前**先不要升级**。
+- 「检查内核更新」在龙芯上永远提示不支持（没有官方龙芯内核发行版）。升级本机 dsh 内核目前只能靠 npm；2026-12-11 起桌面应用只用随包内核，npm 更新覆盖本机 dsh 的插件文件已不再影响桌面启动（见 20.9），原先「先不要升级本机 dsh」的提醒不再适用于桌面版。
 - 冒烟里看到 `dsh-taiwind: Stylesheet request failed (400)`（插件样式表接口一次请求失败）和几条 `cannot get property "uiSession.sessionStatus" without inject` 前端报错，界面可用，原因待查。
 - **Electron 43.7.7（龙芯社区版）的 GPU 进程在本机启动即崩 → 没有显卡加速、图片区域花屏**（2026-12-11 真机确认，最重要的一条；Human 知情并决定先忍，等上游修复）。下面是可直接交给上游（darkyzhou/electron-loong64）的材料：
   - 环境：Loongson 3A6000-HV（8 核，`cpucfg lam lam_bh scq ual fpu lsx lasx crc32 lspw lvz lbt_x86 lbt_arm lbt_mips`），AMD RX580（`POLARIS10 0x1002:0x6FDF`，amdgpu），Mesa 26.1.3 / libgallium-26.3.1，GNOME 51（Mutter 51.1）Wayland 会话；内核 7.3.7（gcc）与 7.3.8（clang + LTO + 实时）上都复现，排除内核因素。同机的微信（自带 Chromium 内核）在无头环境里也报 GPU 进程初始化失败，但它的真机表现没有验证。
@@ -159,3 +162,15 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
   - 有效但只是规避：`--disable-gpu`（GPU 进程不启动，零崩溃，启动不再卡 3 秒；代价是 WebGL 不可用——默认路径下同样不可用——以及没有硬件加速）。
   - 复现：`cd` 到任意目录，在 GNOME Wayland 会话里以普通用户运行 `"/nix/store/<…>-deepseek-harness-desktop-0.34.0/lib/DSH Tauri/runtime/linux-loong64/DSH Tauri" --enable-logging=stderr --remote-debugging-port=9222`（或直接 `deepseek-harness-desktop`），约 5 秒内看到三次 exit_code=132；`coredumpctl list` 能看到对应记录。
 - 许可证：上游是 MIT 加一条附加条款（禁止商业性二次开发），不是 OSI 开源许可证，Nix 里按「非自由但可再分发」登记。
+
+## 20.9 桌面应用在龙芯上只用随包内核（2026-12-11 起）
+
+宿主补丁 `0004-loong64-desktop-uses-bundled-core-only.patch` 让本地核心探测在 loongarch64 上
+直接返回「没有本地内核」：本机 PATH / 用户目录里的 dsh 不再被优先使用；设置里显式选过「本地内核」
+也只会被忽略、不会被改写。本机 dsh 与桌面版从此无关，`npm update -g` 不再影响桌面版。
+
+验证（2026-12-11，台式机）：三组对照（本机有打过补丁的 dsh / 临时 PATH 放未打补丁的官方 dsh /
+完全没有 dsh）都在无头冒烟里进到主界面，harness 入口都在包内 `resources/dsh`；求值期断言
+（`bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh`）4 项全过；真实 Wayland 会话
+15 秒到主界面。升级 Electron 或 dsh 内核时仍要过该断言，但不必再手工替换本机 dsh 的插件文件。
+原先「先不要升级本机 dsh」的提醒可以改成：桌面应用不依赖本机 dsh。
