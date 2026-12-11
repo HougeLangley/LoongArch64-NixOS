@@ -58,6 +58,9 @@ bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh --expect-path /nix/st
 
 验证命令（在龙芯机上，纯求值）：`bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh`。
 三组对照的冒烟（无头、不预置设置、进主界面为准）用 `smoke-test-nix-package.sh`（OUT=新包路径），分别在三份 env 下跑：
+冒烟脚本自带 Xvfb 并设置 DISPLAY，2026-12-11 起包装层默认走 X11 后端，无头冒烟不受影响；若绕过脚本手工经 SSH 启动应用，
+环境里没有图形会话变量时需自备 X 服务（如 Xvfb），指向真实会话则要同时带上 DISPLAY 与 XAUTHORITY（权限文件每次会话不同，
+可从该会话的进程环境里取）；两者缺一会启动失败。
 (a) 默认 PATH（本机有打过补丁的 dsh）；(b) PATH 前置一个临时目录，里面放一份未打补丁的官方 `dsh`；(c) PATH 里没有 dsh、HOME 指向空目录。
 判定：三组都进主界面，且 harness 进程的入口都在包内 `resources/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js`（不在用户目录）。
 

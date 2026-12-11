@@ -132,7 +132,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
   - **查清的一个坑（两次复现后定位）**：在**构建机自己**上，发布刚完成的一小时内用 nix 查新路径会立刻报「not valid」，而 curl 取 narinfo 是 200、别的机器同时正常。原因：Nix 2.35 把二进制缓存的查询结果缓存在磁盘上（`~/.cache/nix/binary-cache-v8.sqlite`，设置项 `narinfo-cache-negative-ttl = 3600`）——构建过程中 nix 已经向各个替代源查过这个还不存在的输出路径，404 被缓存一小时，之后就直接用缓存回答、不再联网（strace 里看不到任何网络请求）。验证前先删掉这个缓存文件（没有 nix 进程在跑时删是安全的），或换一台没参与构建的机器。04:23 删掉后台式机上的这个文件，查询立刻正常，端到端验证随即通过（04:31 `LOOKUP_RC=0` / `PULL_EXIT=0` / `VERIFY_RC=0`，带签名校验）。
 - **踩过的写法问题（这一轮新增）**：注释不能插在 `wrapProgram … \` 的续行命令中间（会把命令拆断：`--suffix: command not found`）；从商店拷来的预编译件是只读的，跨设备 `mv` 前要再 `chmod -R u+w`；清理自己的测试进程只能按「root 用户 + 商店路径」匹配，按进程名会连用户正在用的窗口一起杀（01:48 实际发生过）。
 - 一个查看时的小坑：`readlink -f /run/current-system/sw/bin/xxx` 在 `xxx` 不存在时也会打印一个解析后的路径，判断「有没有这个命令」要用 `ls` 或 `test -e`。
-- **花屏与 GPU**（已修复，2026-12-11）：GPU 进程崩溃导致图片花屏的根因已定位（Electron 43.7.7 的 Wayland DMA-BUF 导入路径求值期检查失败），修法是包装层默认让应用走 X11（XWayland）后端、GPU 加速保留；修复后默认启动 GPU 进程零崩溃、画面清晰（定稿说明见 20.8；默认值位置与覆盖方法见 `nixos/scripts/dsh-desktop/README.md`）。
+- **花屏与 GPU**（已修复，2026-12-11）：GPU 进程崩溃导致图片花屏的根因已定位（Electron 43.7.7 的 Wayland DMA-BUF 导入路径求值期检查失败），修法是包装层默认让应用走 X11（XWayland）后端、GPU 加速保留；修复后默认启动 GPU 进程零崩溃、画面清晰（定稿说明见 20.8；默认值位置、覆盖方法与经 SSH 手工启动的环境要求见 `nixos/scripts/dsh-desktop/README.md`）。
 - 查清的一件事：DevTools 协议读到的页面自身像素是干净的，花屏出在 Electron 退回软件渲染之后的显示路径上；GNOME 不允许程序化截屏，屏幕上的效果只能人工目视确认。
 
 - **入库的二进制平台包已全部去掉（03:30，随最终包一起发布）**：两个龙芯原生平台包都改成 Nix 沙箱从源码构建的 flake 输出，`nixos/packages/dsh-core-loong64/prebuilt/` 目录已删除。
