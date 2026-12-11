@@ -23,9 +23,6 @@
     KeepFree = "20G";
   };
 
-  # 用户会话的 GSettings 覆盖要生效，覆盖包必须携带被覆盖键的 schema：gsettings-desktop-schemas
-  # （org.gnome.desktop.* 基础键）与 gnome-settings-daemon（电源键）。默认列表为空，不显式列出时
-  # 这些覆盖不会编进覆盖包（2026-12-11 实测：第 54 代覆盖包只有 desktop.* 一类）。
   # 覆盖包携带的 schema 来源（基础键 gsettings-desktop-schemas、电源键 gnome-settings-daemon）。
   # 注意：本 nixpkgs+glib 组合上「额外覆盖」机制实测空转（覆盖不进编译库，含主题类默认值），
   # 用户会话默认值改走 dconf 系统数据库（见下方 user 配置档）；此列表保留，为机制将来修复后备用。
@@ -106,9 +103,10 @@
     settings."org/gnome/settings-daemon/plugins/power" = {
       sleep-inactive-ac-type = "nothing";
       sleep-inactive-battery-type = "nothing";
-      # 超时是 uint32：裸数字在 dconf 模块转 GVariant 时类型不明，必须显式标类型（lib.gvariant 的构造器名是 mkUint32）
-      sleep-inactive-ac-timeout = lib.gvariant.mkUint32 0;
-      sleep-inactive-battery-timeout = lib.gvariant.mkUint32 0;
+      # 超时键必须与电源插件 schema 的类型一致（int32 有符号）：mkUint32 声明会被 schema 拒绝、
+      # 值回落默认 900（2026-12-11 实测教训）
+      sleep-inactive-ac-timeout = lib.gvariant.mkInt32 0;
+      sleep-inactive-battery-timeout = lib.gvariant.mkInt32 0;
     };
   }];
 
@@ -118,8 +116,9 @@
     settings."org/gnome/settings-daemon/plugins/power" = {
       sleep-inactive-ac-type = "nothing";
       sleep-inactive-battery-type = "nothing";
-      sleep-inactive-ac-timeout = lib.gvariant.mkUint32 0;
-      sleep-inactive-battery-timeout = lib.gvariant.mkUint32 0;
+      # 类型必须与电源插件 schema 一致（int32），见登录界面处的说明
+      sleep-inactive-ac-timeout = lib.gvariant.mkInt32 0;
+      sleep-inactive-battery-timeout = lib.gvariant.mkInt32 0;
     };
   }];
 }
