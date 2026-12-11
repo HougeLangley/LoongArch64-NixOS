@@ -1,0 +1,353 @@
+#!/usr/bin/env bash
+# 切换系统的放行门槛（#90）：加机器锁 + 核对「试启动通过」记录，再放行真正的命令。
+#
+# 为什么要有它（docs/22-deploy-gate.md）：2026-12-11 01:39 有一个会话从部署树切换了系统，装进去的是还没试启动过的
+# 半成品（第 43 代，启动即失败），02:13 才被换掉。当时只有两条约束——线程里口头报「试启动通过」、机器上的
+# /root/EXECUTOR-LOCK 文件约定——都不拦人。本脚本把它变成机器门槛：
+#   - 切换系统、往部署树同步配方、垃圾回收，三个动作都要先拿到同一把机器锁（flock -n），拿不到立即退出；
+#   - 切换系统之前，目标系统闭包必须出现在放行记录里（试启动通过后由负责人登记），否则拒绝执行；
+#   - 每一步都写审计日志（谁、什么时候、对哪个闭包、放行还是拒绝、绕过的原因）。
+# 真正的切换命令本身不变；本脚本只负责前后加锁和核对。
+#
+# 用法（详见 docs/22-deploy-gate.md）：
+#   deploy-gate.sh release  --closure <系统闭包路径> --operator <名字> [--note 说明] [--evidence 证据] [--dry-run]
+#         试启动通过后登记放行。记录里写闭包路径、时间、执行人。
+#   deploy-gate.sh switch   [--closure <系统闭包路径>] [--operator <名字>] [--dry-run] [-- <原有切换命令…>]
+#         切换系统。原有的切换命令会对部署树重新求值并切到求值结果，所以核对的就是这个求值结果；
+#         --closure 只是交叉核对（登记的闭包必须就是求值结果，否则拒绝、什么都不执行）。
+#         核对通过才执行原有切换命令；成功后这条放行记录自动作废（状态改为 CONSUMED；
+#         命令成功但当前系统不是它时标成 MISMATCH，要人来看）。带自定义命令时必须同时给 --closure。
+#   deploy-gate.sh sync     --operator <名字> [--dry-run] -- <同步命令…>
+#         往部署树同步配方。只加锁与留痕，不核对放行（同步之后本来就要重新试启动）。
+#   deploy-gate.sh gc       --operator <名字> [--dry-run] -- <回收命令…>
+#         垃圾回收。只加锁与留痕。
+#   deploy-gate.sh revoke   --closure <系统闭包路径> --operator <名字> [--note 原因]
+#         撤销一条还没用掉的放行记录（登记错了、或之后又改了配方）。
+#   deploy-gate.sh status
+#         看锁被谁占着、有哪些放行记录、最近的审计记录。
+#   deploy-gate.sh bypass   --reason <原因> --operator <名字> [--wait <秒>] -- <命令…>
+#         故障恢复用：跳过放行核对执行命令（仍然要拿锁，可等待），必须写原因，审计里标 BYPASS。
+#
+# --dry-run：只演练不执行。会走完加锁、核对、打印将要执行的命令，然后放锁退出，不运行命令、不作废放行记录。
+#
+# 退出码：0 成功；2 用法或求值出错、或 --closure 与求值结果不一致；3 锁被别人占着；4 没有对应的放行记录；5 绕过但没写原因；
+#         其余 = 被包装命令自己的退出码。
+#
+# 可用环境变量覆盖默认位置（测试夹具用）：DEPLOY_DIR（默认 /root/deploy）、DEPLOY_FLAKE（部署树路径，默认
+# /root/nixos-git/nixos）、DEPLOY_ATTR（配置名，默认 loongarch64）、DEPLOY_CURRENT_SYSTEM（默认 /run/current-system）、
+# DEPLOY_OPERATOR。
+set -uo pipefail
+
+DEPLOY_DIR="${DEPLOY_DIR:-/root/deploy}"
+DEPLOY_FLAKE="${DEPLOY_FLAKE:-/root/nixos-git/nixos}"   # 部署树（flake）的路径
+DEPLOY_ATTR="${DEPLOY_ATTR:-loongarch64}"                 # nixosConfigurations 里的配置名
+CURRENT_SYSTEM="${DEPLOY_CURRENT_SYSTEM:-/run/current-system}"
+LOCK="$DEPLOY_DIR/deploy.lock"
+HOLDER="$DEPLOY_DIR/deploy.lock.holder"
+RELEASES="$DEPLOY_DIR/smoke-ok.txt"
+AUDIT="$DEPLOY_DIR/deploy.log"
+FD=9
+
+now() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+die() { echo "✗ $*" >&2; exit 2; }
+logf() {  # logf <动作> <结果> [闭包] [说明] —— 追加一行审计
+  mkdir -p "$DEPLOY_DIR"
+  printf '%s\taction=%s\tresult=%s\tclosure=%s\toperator=%s\t%s\n' \
+    "$(now)" "$1" "$2" "${3:--}" "${OPERATOR:--}" "${4:-}" >> "$AUDIT"
+}
+
+need_operator() {
+  OPERATOR="${OPERATOR:-${DEPLOY_OPERATOR:-}}"
+  [ -n "${OPERATOR:-}" ] || die "必须用 --operator <名字> 写明是谁在操作（大家共用登录密钥，系统无法自动归因；也可设环境变量 DEPLOY_OPERATOR）"
+  case "$OPERATOR" in *[[:space:]]*) die "--operator 里不能有空格";; esac
+}
+
+validate_closure_path() {  # 检查 --closure 给的是不是系统闭包路径的样子
+  case "$1" in
+    /nix/store/*-nixos-system-*) ;;
+    *) die "--closure 要填系统闭包路径（形如 /nix/store/<哈希>-nixos-system-…），收到：$1";;
+  esac
+  [ -e "$1" ] || echo "注意：$1 目前不在本机商店里（还没构建或已被回收）" >&2
+}
+eval_closure() {  # 对部署树求值出「原有切换命令实际会切到的那个闭包」（只求值、不构建）
+  command -v nix >/dev/null || die "找不到 nix，无法求值目标闭包"
+  local out err
+  err="$(mktemp "$DEPLOY_DIR/.eval.err.XXXXXX" 2>/dev/null || mktemp)"
+  if ! out="$(NIX_CONFIG="${NIX_CONFIG:-} experimental-features = nix-command flakes" nix eval --raw \
+        "$DEPLOY_FLAKE#nixosConfigurations.$DEPLOY_ATTR.config.system.build.toplevel" 2>"$err")"; then
+    echo "---- 求值时的报错 ----" >&2; grep -vE "^warning: Git tree" "$err" | head -n 8 >&2; rm -f "$err"
+    die "求值目标系统闭包失败（部署树 $DEPLOY_FLAKE，配置 $DEPLOY_ATTR）"
+  fi
+  rm -f "$err"
+  case "$out" in
+    /nix/store/*-nixos-system-*) ;;
+    *) die "求值结果不像系统闭包路径：$out";;
+  esac
+  echo "$out"
+}
+
+# ---- 放行记录：每行  时间<TAB>闭包<TAB>执行人<TAB>状态<TAB>备注 ----
+# 状态：ACTIVE（可用）/ CONSUMED（已用于一次成功的切换，当前系统就是它）/ MISMATCH（命令成功结束但当前系统不是它，要人来看）/ REVOKED（已撤销）
+release_active() {  # 在放行记录里找这个闭包的 ACTIVE 记录，找到打印该行并返回 0
+  local line
+  [ -f "$RELEASES" ] || return 1
+  line="$(awk -F'\t' -v c="$1" '$2==c && $4=="ACTIVE"' "$RELEASES" | tail -n 1)"
+  [ -n "$line" ] || return 1
+  printf '%s\n' "$line"
+}
+release_count_active() {  # 放行记录里可用记录的条数
+  [ -f "$RELEASES" ] || { echo 0; return; }
+  awk -F'\t' '$4=="ACTIVE"' "$RELEASES" | wc -l
+}
+release_mark() {  # release_mark <闭包> <新状态> <说明>：把这个闭包的全部 ACTIVE 记录改成新状态
+  local tmp; tmp="$(mktemp "$RELEASES.tmp.XXXXXX")"
+  awk -F'	' -v c="$1" -v st="$2" -v t="$(now)" -v who="$OPERATOR" -v n="$3" \
+    'BEGIN{OFS="\t"} $2==c && $4=="ACTIVE" {$4=st; $5=$5 " | " st " 于 " t " 由 " who "：" n} {print}' \
+    "$RELEASES" > "$tmp" && cat "$tmp" > "$RELEASES"; rm -f "$tmp"
+}
+
+# ---- 机器锁 ----
+# 用 flock -n 对锁文件加锁：拿不到立即退出，并告诉来人锁从几点开始被占、怎么查是谁。
+# 持有者的信息（开始时间、进程号、执行人、动作、命令）写在 HOLDER 文件里，正常退出时删除。
+# 进程被强杀时锁会随进程自动释放；HOLDER 文件可能残留——下一个拿到锁的人会发现并清理它（锁能拿到就说明旧持有者已经不在）。
+acquire_lock() {  # acquire_lock <动作> [等待秒数|不等待]
+  mkdir -p "$DEPLOY_DIR"
+  eval "exec $FD>\"\$LOCK\"" || die "打不开锁文件 $LOCK"
+  if [ "${2:-nowait}" = nowait ]; then
+    flock -n "$FD" || return 3
+  else
+    flock -w "$2" "$FD" || return 3
+  fi
+  if [ -e "$HOLDER" ]; then
+    echo "注意：发现上一任持有者留下的信息（进程已不在），已清理：$(tr '\t' ' ' < "$HOLDER")" >&2
+    logf "$1" "stale_holder_cleaned" "${CLOSURE:-}" "$(tr '\t' ' ' < "$HOLDER")"
+  fi
+  LOCK_START="$(now)"
+  write_holder "$1"
+  return 0
+}
+write_holder() {  # 持有者信息：开始时间、进程号、执行人、动作、命令、来源（命令定了之后再写一遍，覆盖旧内容）
+  printf '开始时间\t%s\n进程号\t%s\n执行人\t%s\n动作\t%s\n命令\t%s\n来源\t%s\n' \
+    "$LOCK_START" "$$" "${OPERATOR:-?}" "${1:-?}" "${CMDLINE:-（还没定，见下面的审计）}" "${SSH_CONNECTION:-本地}" > "$HOLDER"
+}
+print_lock_busy() {
+  echo "✗ 已有一个部署动作在执行，本次立即退出（不会两个一起做）。" >&2
+  if [ -e "$HOLDER" ]; then
+    local start pid who action cmd
+    start="$(awk -F'\t' '$1=="开始时间"{print $2}' "$HOLDER")"
+    pid="$(awk -F'\t' '$1=="进程号"{print $2}' "$HOLDER")"
+    who="$(awk -F'\t' '$1=="执行人"{print $2}' "$HOLDER")"
+    action="$(awk -F'\t' '$1=="动作"{print $2}' "$HOLDER")"
+    cmd="$(awk -F'\t' '$1=="命令"{print $2}' "$HOLDER")"
+    echo "  锁从 $start 开始被占；执行人：$who；动作：$action；进程号：$pid" >&2
+    echo "  对方在跑：$cmd" >&2
+    echo "  查是不是还活着：ps -o pid,etime,args -p $pid" >&2
+    echo "  看全部信息：cat $HOLDER" >&2
+  else
+    echo "  持有者信息还没写进 $HOLDER（对方刚拿到锁），或占锁的不是本脚本。" >&2
+    echo "  查谁占着锁：fuser -v $LOCK ；或稍等几秒再看 cat $HOLDER" >&2
+  fi
+  echo "  等它结束再试；确认对方已经不在（进程不存在）才可以重试，不要删锁文件。" >&2
+}
+release_lock() { rm -f "$HOLDER"; eval "exec $FD>&-"; }
+
+# ---- 解析参数 ----
+ACTION="${1:-}"; [ -n "$ACTION" ] || { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+shift
+OPERATOR=""; CLOSURE=""; NOTE=""; EVIDENCE=""; REASON=""; DRYRUN=0; WAIT=0
+CMD=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --operator) OPERATOR="${2:?--operator 需要值}"; shift 2;;
+    --closure) CLOSURE="${2:?--closure 需要值}"; shift 2;;
+    --note) NOTE="${2:?--note 需要值}"; shift 2;;
+    --evidence) EVIDENCE="${2:?--evidence 需要值}"; shift 2;;
+    --reason) REASON="${2:?--reason 需要值}"; shift 2;;
+    --wait) WAIT="${2:?--wait 需要秒数}"; shift 2;;
+    --dry-run) DRYRUN=1; shift;;
+    --) shift; CMD=("$@"); break;;
+    -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    *) die "不认识的参数：$1（用 --help 看用法）";;
+  esac
+done
+CMDLINE="${CMD[*]-}"
+
+run_cmd() {  # 真正执行被包装的命令；返回它的退出码
+  if [ ${#CMD[@]} -eq 0 ]; then
+    echo "✗ 没有给出要执行的命令（写在 -- 之后）" >&2; return 2
+  fi
+  echo "▶ 执行：${CMD[*]}"
+  "${CMD[@]}"
+}
+
+cmd_release() {
+  need_operator
+  [ -n "$CLOSURE" ] || die "release 需要 --closure <系统闭包路径>"
+  case "$CLOSURE" in /nix/store/*-nixos-system-*) ;; *) die "--closure 要填系统闭包路径，收到：$CLOSURE";; esac
+  mkdir -p "$DEPLOY_DIR"
+  local line; line="$(printf '%s\t%s\t%s\tACTIVE\t%s%s' "$(now)" "$CLOSURE" "$OPERATOR" "${NOTE:-}" "${EVIDENCE:+ | 证据：$EVIDENCE}")"
+  if [ "$DRYRUN" = 1 ]; then echo "（演练）将写入放行记录：$line"; return 0; fi
+  echo "$line" >> "$RELEASES"
+  echo "✓ 已登记放行：$CLOSURE（执行人 $OPERATOR，$(now)）"
+  logf release ok "$CLOSURE" "note=${NOTE:-}"
+}
+
+cmd_revoke() {
+  need_operator
+  [ -n "$CLOSURE" ] || die "revoke 需要 --closure <系统闭包路径>"
+  [ -f "$RELEASES" ] || die "还没有放行记录文件 $RELEASES"
+  local tmp; tmp="$(mktemp "$RELEASES.tmp.XXXXXX")"
+  awk -F'\t' -v c="$CLOSURE" -v t="$(now)" -v who="$OPERATOR" -v n="${NOTE:-}" \
+    'BEGIN{OFS="\t"} $2==c && $4=="ACTIVE" {$4="REVOKED"; $5=$5 " | 撤销于 " t " 由 " who "：" n} {print}' \
+    "$RELEASES" > "$tmp" && cat "$tmp" > "$RELEASES"; rm -f "$tmp"
+  echo "✓ 已撤销 $CLOSURE 的放行记录"
+  logf revoke ok "$CLOSURE" "note=${NOTE:-}"
+}
+
+cmd_switch() {
+  need_operator
+  local target="" ev=""
+  if [ -n "${CLOSURE:-}" ]; then validate_closure_path "$CLOSURE"; target="$CLOSURE"; fi
+  if [ ${#CMD[@]} -gt 0 ] && [ -z "$target" ]; then
+    die "带了自定义命令（${CMD[*]}）时必须用 --closure 指明核对哪个系统闭包——脚本无法知道这条命令会切到哪里"
+  fi
+  # 先拿锁再求值：同步部署树与切换共用这把锁，求值时部署树不会被别人改到一半
+  acquire_lock switch nowait || { print_lock_busy; logf switch refused_lock "${target:-}"; exit 3; }
+  trap 'release_lock' EXIT
+  if [ ${#CMD[@]} -eq 0 ]; then
+    # 默认命令会对部署树重新求值并切到求值结果，所以核对的必须是求值结果；
+    # --closure 只是交叉核对：登记的闭包必须就是部署树现在求值出来的那个，否则拒绝、什么都不执行
+    ev="$(eval_closure)" || { echo "（没有执行任何命令）" >&2; logf switch eval_failed "${target:-}"; exit 2; }
+    if [ -n "$target" ] && [ "$ev" != "$target" ]; then
+      echo "✗ 拒绝切换：--closure 与部署树求值结果不一致，没有执行任何命令。" >&2
+      echo "  --closure（放行记录里核对的对象）：$target" >&2
+      echo "  部署树 $DEPLOY_FLAKE 求值出来的（原有切换命令实际会切到的）：$ev" >&2
+      echo "  默认的切换命令切的是后者。请先想清楚要切哪一个：" >&2
+      echo "    · 要切求值结果：先对它试启动，再 $0 release --closure $ev …，然后不带 --closure 执行 switch" >&2
+      echo "    · 部署树还没同步成你要的配方：先 $0 sync …，再重新执行" >&2
+      logf switch refused_crosscheck "$target" "evaluated=$ev"
+      exit 2
+    fi
+    target="$ev"
+  else
+    echo "! 注意：你给了自定义命令，脚本无法知道这条命令会切到哪里。" >&2
+    echo "  核对与事后比对用的闭包是：$target" >&2
+    echo "  请确认「${CMD[*]}」确实切到这个闭包；不确定就不要用自定义命令。" >&2
+    logf switch custom_cmd_notice "$target" "cmd=${CMD[*]}"
+  fi
+  if ! release_active "$target" >/dev/null; then
+    echo "✗ 拒绝切换：放行记录里没有这个系统闭包。" >&2
+    echo "  目标闭包：$target" >&2
+    echo "  放行记录：$RELEASES（$(release_count_active) 条可用）" >&2
+    echo "  正确做法：先对这个闭包做试启动（或包级冒烟），通过后执行：" >&2
+    echo "    $0 release --closure $target --operator <名字> --note <试启动的证据>" >&2
+    echo "  故障恢复确需跳过核对：$0 bypass --reason <原因> --operator <名字> -- <命令>" >&2
+    logf switch refused_no_release "$target"
+    exit 4
+  fi
+  echo "✓ 放行记录核对通过：$(release_active "$target")"
+  if [ ${#CMD[@]} -eq 0 ]; then CMD=(nixos-rebuild switch --flake "$DEPLOY_FLAKE#$DEPLOY_ATTR"); fi
+  CMDLINE="${CMD[*]}"
+  if [ "$DRYRUN" = 1 ]; then
+    echo "（演练）核对已通过，正式执行时将运行：${CMD[*]}"
+    echo "（演练）不执行命令、不作废放行记录，现在释放锁。"
+    logf switch dryrun_ok "$target"
+    exit 0
+  fi
+  write_holder switch
+  run_cmd; local rc=$?
+  if [ "$rc" -eq 0 ]; then
+    local cur; cur="$(readlink -f "$CURRENT_SYSTEM" 2>/dev/null)"
+    [ -n "$cur" ] || cur="$(readlink "$CURRENT_SYSTEM" 2>/dev/null)"   # 目标已被回收时 readlink -f 会失败，退而取链接指向的路径
+    if [ "$cur" = "$target" ]; then
+      release_mark "$target" CONSUMED "切换成功，当前系统就是它"
+      echo "✓ 切换完成，当前系统 = 放行的闭包；这条放行记录已作废。"
+      logf switch ok "$target" "cmd=$CMDLINE"
+    else
+      release_mark "$target" MISMATCH "命令成功结束，但当前系统是 $cur，不是放行的闭包"
+      echo "!! 切换命令成功结束，但当前系统不是放行的闭包——现在跑的是没试启动过的系统：" >&2
+      echo "    放行：$target" >&2; echo "    当前：$cur" >&2
+      echo "    这条放行记录已标成 MISMATCH（$0 status 里会醒目显示）。" >&2
+      echo "    请立刻核对新系统；有问题按故障恢复处理（切回上一个代次），没问题也要重新试启动、重新登记。" >&2
+      logf switch closure_mismatch "$target" "current=$cur cmd=$CMDLINE"
+    fi
+  else
+    echo "✗ 切换命令失败（退出码 $rc）；系统状态请自行核对，放行记录保留未作废。" >&2
+    logf switch cmd_failed "$target" "rc=$rc cmd=$CMDLINE"
+  fi
+  exit "$rc"
+}
+
+cmd_simple() {  # sync / gc：只加锁与留痕
+  need_operator
+  acquire_lock "$1" nowait || { print_lock_busy; logf "$1" refused_lock; exit 3; }
+  trap 'release_lock' EXIT
+  if [ "$DRYRUN" = 1 ]; then
+    echo "（演练）已拿到锁；正式执行时将运行：${CMD[*]-（未给出命令）}"
+    echo "（演练）不执行命令，现在释放锁。"
+    logf "$1" dryrun_ok - "cmd=${CMD[*]-}"
+    exit 0
+  fi
+  CMDLINE="${CMD[*]-}"; write_holder "$1"
+  run_cmd; local rc=$?
+  logf "$1" "$( [ "$rc" -eq 0 ] && echo ok || echo cmd_failed )" - "rc=$rc cmd=$CMDLINE"
+  [ "$1" = sync ] && [ "$rc" -eq 0 ] && echo "提醒：同步了配方之后，切换前要重新试启动并登记放行（$0 release …）。"
+  exit "$rc"
+}
+
+cmd_bypass() {
+  need_operator
+  [ -n "$REASON" ] || { echo "✗ bypass 必须用 --reason 写明为什么跳过放行核对（会记进审计日志）" >&2; logf bypass refused_no_reason; exit 5; }
+  acquire_lock bypass "$WAIT" || { print_lock_busy; logf bypass refused_lock; exit 3; }
+  trap 'release_lock' EXIT
+  echo "! 绕过放行核对执行命令。原因：$REASON" >&2
+  echo "  这一条会以 BYPASS 记进审计日志 $AUDIT，事后请在线程里说明。" >&2
+  if [ "$DRYRUN" = 1 ]; then
+    echo "（演练）正式执行时将运行：${CMD[*]-（未给出命令）}"; logf bypass dryrun - "reason=$REASON"; exit 0
+  fi
+  CMDLINE="${CMD[*]-}"; write_holder "bypass（原因：$REASON）"
+  run_cmd; local rc=$?
+  logf bypass "$( [ "$rc" -eq 0 ] && echo ok || echo cmd_failed )" - "reason=$REASON rc=$rc cmd=$CMDLINE"
+  exit "$rc"
+}
+
+cmd_status() {
+  echo "== 锁：$LOCK"
+  if [ -e "$LOCK" ] && command -v fuser >/dev/null 2>&1; then
+    # 只看有没有人打开着锁文件，不去抢锁（抢锁会让真正的部署动作误以为锁被占）
+    if [ -n "$(fuser "$LOCK" 2>/dev/null)" ]; then
+      echo "  正被占用："; sed 's/^/    /' "$HOLDER" 2>/dev/null || echo "    （持有者信息尚未写入）"
+    else
+      echo "  没有被占"
+      [ -e "$HOLDER" ] && echo "  （有残留的持有者信息文件 $HOLDER，可删除）"
+    fi
+  elif [ -e "$LOCK" ]; then
+    # 没有 fuser：用共享锁探测（只在极短的瞬间持有，不影响别人）
+    if eval "exec $FD<>\"\$LOCK\"" && flock -s -n "$FD"; then
+      echo "  没有被占"; eval "exec $FD>&-"
+      [ -e "$HOLDER" ] && echo "  （有残留的持有者信息文件 $HOLDER，可删除）"
+    else
+      echo "  正被占用："; sed 's/^/    /' "$HOLDER" 2>/dev/null || echo "    （持有者信息尚未写入）"
+    fi
+  else
+    echo "  没有被占（还没有人用过）"
+  fi
+  echo "== 放行记录：$RELEASES"
+  if [ -f "$RELEASES" ]; then
+    awk -F'\t' '{pre=($4=="MISMATCH")?"  !! ":"  "; printf "%s%s  %s  %s  %s  %s\n",pre,$4,$1,$3,substr($2,12,20),$5}' "$RELEASES"
+    grep -q "MISMATCH" "$RELEASES" && echo "  !! 上面标 !! 的记录：切换命令成功结束但当前系统不是放行的闭包，说明现在跑的是没试启动过的系统，需要人来看。"
+  else echo "  （还没有）"; fi
+  echo "== 最近审计：$AUDIT"
+  [ -f "$AUDIT" ] && tail -n 10 "$AUDIT" | sed 's/^/  /' || echo "  （还没有）"
+}
+
+case "$ACTION" in
+  release) cmd_release;;
+  revoke) cmd_revoke;;
+  switch) cmd_switch;;
+  sync|gc) cmd_simple "$ACTION";;
+  bypass) cmd_bypass;;
+  status) cmd_status;;
+  -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//';;
+  *) die "不认识的子命令：$ACTION（用 --help 看用法）";;
+esac
