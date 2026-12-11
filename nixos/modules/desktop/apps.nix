@@ -29,8 +29,6 @@ let
   wowtype = pkgs.callPackage ../../packages/wowtype { };
   # DSH 桌面启动器（#39）：独立 Firefox 应用窗口打开 DeepSeek Harness Web GUI；与上面的 firefox-zh-cn 同一份 Firefox。
   # 放主系统而不是 heavy 变体：它只是一个脚本 + profile 模板 + .desktop，几十 KB，却是 Human 点名的"桌面一键打开 DSH"入口；
-  # DSH 服务端本体不在闭包里（见 packages/dsh-launcher 的说明：启动器会拉起 PATH 里的 dsh）。
-  dsh-launcher = pkgs.callPackage ../../packages/dsh-launcher { firefox = firefox-zh-cn; };
 in
 
 {
@@ -39,7 +37,6 @@ in
   environment.systemPackages = with pkgs; [
     # 浏览 / 办公 / 阅读
     firefox-zh-cn
-    dsh-launcher # DSH 桌面入口（Firefox 应用窗口，#39）
     nodejs # DSH 服务端是 Node 程序（engines: ^24.22.3；nixpkgs nodejs 24.22.3），`dsh` 本体按 npm 全局方式装在用户 ~/.local（#39）
     kdePackages.okular
     kdePackages.gwenview

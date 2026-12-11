@@ -82,7 +82,7 @@ nix flake check
 构建单个：`nix build .#wechat-loongarch64` / `.#qq-loongarch64` / `.#wps-office-loongarch64` / `.#la-ow-syscall` / `.#liblol` / `.#telegram-desktop`。
 - `patches/dsh-node-addon-loongarch/`（#43）：让 DeepSeek Harness 在龙芯原生运行的补丁与安装脚本——LoongArch64 版 getter 机器码解码器
   （`apply.py` 打到 dsh-node-addon-require-builtin a58d359）+ `install.sh`（源码构建 → 组装 `node-addon-require-builtin-linux-loong64-gnu` 平台包 → 装进 DSH 的
-  node_modules）。DSH 本体用 `npm install -g @deepseek-ai/dsh --prefix ~/.local` 装（node ≥ 24.22.3），桌面入口是 `dsh-launcher`（「DSH」图标，独立 Firefox 应用窗口）。
+  node_modules）。DSH 本体用 `npm install -g @deepseek-ai/dsh --prefix ~/.local` 装（node ≥ 24.22.3），桌面入口只有原生 DSH 桌面应用（唯一入口）。
 
 界面语言：系统与应用（Thunar / Kate / Okular / Gwenview / fcitx5 配置工具）为简体中文；Firefox 通过官方 zh-CN 语言包中文化。
 输入法：fcitx5 默认输入法列表 键盘 / 拼音 / WowType，开箱即用；GTK 深色主题为 Adwaita-dark（以 adw-gtk3-dark 之名提供），Thunar 深色模式可读。
