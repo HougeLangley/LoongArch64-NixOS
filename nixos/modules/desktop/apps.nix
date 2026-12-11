@@ -27,8 +27,6 @@ let
   adw-gtk3-dark-compat = pkgs.callPackage ../../packages/adw-gtk3-dark-compat { };
   # WowType（Human 指定的 fcitx5 输入法）：包里既有引擎（share/fcitx5 + lib/fcitx5）也有设置程序 wowtype-config
   wowtype = pkgs.callPackage ../../packages/wowtype { };
-  # DSH 桌面启动器（#39）：独立 Firefox 应用窗口打开 DeepSeek Harness Web GUI；与上面的 firefox-zh-cn 同一份 Firefox。
-  # 放主系统而不是 heavy 变体：它只是一个脚本 + profile 模板 + .desktop，几十 KB，却是 Human 点名的"桌面一键打开 DSH"入口；
 in
 
 {

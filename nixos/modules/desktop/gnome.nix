@@ -14,6 +14,14 @@
   # 这里让 NM 唯一接管，显式关掉 dhcpcd，并在 NM 里为有线口开 autoconnect（默认行为）。
   networking.networkmanager.enable = true;
   networking.useDHCP = lib.mkForce false; # 交给 NM 做 DHCP，避免 dhcpcd 并发管理
+
+  # systemd-coredump 保留上限：MaxUse=2G、KeepFree=20G。含义与取值依据见 docs/19 内核文档的
+  # 台式机磁盘一节；2026-12-11 配置，随下一次切换生效。（注：loong-master 已移除 extraConfig
+  # 选项，现用 settings.Coredump 属性集写法。）
+  systemd.coredump.settings.Coredump = {
+    MaxUse = "2G";
+    KeepFree = "20G";
+  };
   # 声明式有线连接（白砚 #80 验收退回：NM 运行时自建的 profile 只存在 /run/NetworkManager/system-connections/，重启即丢）。
   # NixOS 的 NetworkManager-ensure-profiles.service 每次启动把 profile 生成到
   # /run/NetworkManager/system-connections/ 并 nmcli reload（上游规范位置；nmcli 的 FILENAME 显示为
