@@ -1272,12 +1272,29 @@ electron/DSH 等**专项构建产物**不进队列，统一走通用发布脚本
 
 ## 15.21 clang-23 泳道与 rev 68877f09 全量更新（#85，2026-12-11）
 
-### 15.21.1 rev 68877f09 全量更新（进行中）
+### 15.21.1 rev 68877f09 全量更新（完成）
 
 - 00:34 rev-check 自动 bump：`75ff1aea…` → `68877f09…`；01:02 nightly 批构起跑，70 包在新 rev 下全量重建
-  （done_ok 按 (pkg, rev) 键，旧 rev 的 ok 不计入）。早期样本：cmake/neovim/ffmpeg/mpv 均 ok，
-  新版本可见 ffmpeg 9.0.2 等。完整结果与失败处置补记于本节。
-- 管线机制不变：每包 ok 即签名入 unstable 缓存 → publish 增量 rsync → 台式机 verify-pull 验证（#84 工具）。
+  （done_ok 按 (pkg, rev) 键，旧 rev 的 ok 不计入）。
+- **结果：ok=69 / fail=1**（uv 0.13.10，`error[E0432]`：linux-raw-sys 缺 loongarch64 的 FIEMAP ioctl 常量，
+  与 P4 同类的确定性永久失败；复跑确认）。
+- **超窗事件（如实记录）**：服务 06:02:51 撞 `TimeoutStartSec=5h` 被 SIGTERM——全量 rev 重建首次超窗
+  （telegram 2.6h + zellij 28min + Rust 工具群真编叠加）。尾部 ruff/black/openssl/gnutls 由人工
+  `run.py --only … --retry` 接续完成；publish.sh 手动补跑。**两个管线改进点（留后续卡）**：
+  ① `trap ERR` 不覆盖 SIGTERM 超时杀（本次未产生告警台账，journal 有）——补 EXIT/TERM trap 或 systemd
+  OnFailure；② 5h 窗口装不下全量 rev 重建——放宽到 8h 或 rev-bump 夜单独窗口。
+- 发布：VPS 与本地逐字节一致（4,386,120,223 B / 808 narinfo）；ffmpeg 9.0.2、firefox 162.0 等新版本可见。
+
+### 15.21.3 泳道首夜结果（2026-12-11 08:00–08:25，全部完成）
+
+- **8/8 成功并签名**（全部 clang 23.1.5 真编）：qemu 1437.8s / sqlite 1022.4s / ffmpeg 557.4s / gimp 495.9s /
+  openssl 467.7s / python3 323.6s / zstd 42.5s / xz 36.0s。
+- 两个首败（ffmpeg/gimp，OpenMP 族）修复后 retry 一次通过（根因与修法见 §15.21.2 适配记录）。
+- 发布：publish.sh 增量 rsync 完成，VPS 4,644,331,308 B / 829 narinfo（与本地逐字节一致）。
+- **台式机验证（日常普通用户，--system-config 零覆盖）**：拉取 `ffmpeg-9.0.2-bin`（clang 版）14.3s 完成 +
+  `nix store verify` 过；**实跑 `ffmpeg -version` 输出「built with clang version 23.1.5」**。
+- 泳道产物命中注意（与 override 台账同理）：这些是 `stdenv` 覆盖变体，客户端要命中须用同款 expr
+  （包台账见 §15.7.4 同规则）；`verify-pull.sh --cache unstable --pull <路径>` 按路径验证不受此限。
 
 ### 15.21.2 clang-23 泳道（编译器优化延续至全包）
 
@@ -1304,3 +1321,15 @@ electron/DSH 等**专项构建产物**不进队列，统一走通用发布脚本
   **必须等当夜 gcc 波次跑完再 switch 笔记本**，否则杀掉进行中的构建。switch 后
   `run.py --only ffmpeg-clang23,qemu-clang23,… --rev $(cat /etc/nix/loongarch64nix-unstable-rev)` 定向跑泳道，
   或随次夜 nightly 自动处理。
+- **实际首发采用的是「运行时队列先行」变体**（2026-12-11 06:50）：rev 68877f09 波次 06:31 收完时仓库改动尚未推送
+  （本地 main 领先 origin/main 若干提交），为不当夜等待，把 8 条 clang23 条目**原样**（与仓库逐字节一致）追加进
+  运行时队列 `/srv/unstable-build/queue.jsonl`（先备份 `.bak-85`）并手动 `--only` 起跑；仓库推送+笔记本 switch 后
+  声明式内容与运行时一致，done_ok 键相同、不会重复构建。这是 #79 以来认可的「ad-hoc 先行、声明式随后固化」路径，
+  唯一注意事项：服务每次启动会用 store 队列覆盖运行时文件，未 switch 前的 nightly 不感知泳道条目（不会误建）。
+- **第一批适配记录（泳道首夜的预期功课）**：
+  - ffmpeg-clang23 首跑失败（112s，configure 层）：`vidstab >= 0.98 not found using pkg-config`。
+    根因经最小实验证实：vid.stab 的 `vidstab.pc` 的 `Libs` 带 `-fopenmp`，clang stdenv 的链接路径里没有
+    libomp（wrapper 探针实测 `找不到 -lomp`；gcc 内建 libgomp 所以 stock 无此问题）。修法：
+    expr 追加 `llvmPackages_23.openmp` 进 buildInputs（`…overrideAttrs (o: { buildInputs = … ++ [ pkgs.llvmPackages_23.openmp ]; })`），
+    修正后 drv `bq72nh8a…`（与失败 drv `f72nzgw0…` 不同），复跑 `--retry` 补建。OpenMP 类依赖（gegl/babl 之于 gimp）
+    属同一风险族，首夜逐包观察。
