@@ -6,7 +6,8 @@
 set -u
 E=/tmp/k83-apps; rm -rf "$E"; mkdir -p "$E"; chmod 755 /tmp/k83-apps
 XVFB="$(ls -d /nix/store/*-xorg-server-*/bin/Xvfb 2>/dev/null | head -1)"
-U=hougelangley
+# 使用者不写死在仓库里：环境变量 DESKTOP_USER，没有就按 uid 1000 查（#104 去标识化）
+U="${DESKTOP_USER:-$(getent passwd 1000 | cut -d: -f1)}"; UH="$(getent passwd "$U" | cut -d: -f6)"
 for app in wechat qq; do
   d="$E/$app"; mkdir -p "$d/home" "$d/run" "$d/fb"
   chown -R $U "$d"
