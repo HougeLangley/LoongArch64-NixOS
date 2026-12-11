@@ -37,7 +37,8 @@ loongarch64 的表里没有 `FIEMAP_EXTENT_*` 这组「文件区块映射（fiem
 ## 怎么验证
 
 1. 队列 `uv` 条目的 expr 指向修复表达式后，在笔记本按管线定向重跑：
-   `python3 /srv/unstable-build/run.py --rev $(cat /etc/nix/loongarch64nix-unstable-rev) --only uv --force --retry`；
+   从系统闭包取生效脚本的方法见 `nixos/unstable-build/RUNBOOK.md`「定向重跑」一节
+   （参数加 `--only uv --force --retry`，不要用 `/srv` 下的旧副本）；
    构建日志结尾应有 `[ok] uv`，日志中能看到 `uv-fiemap-loong64` 的 echo。
 2. 签名与发布：run.py 完成后产物带签名进 unstable 缓存，publish 同步到 VPS；
    公网 narinfo 应返回 HTTP 200 且签名为 `loongarch64nix-unstable-cache-1`。

@@ -70,14 +70,17 @@ PUBLISH_DENY=(
 
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
 
-# 失败告警钩子：复用 #81 的统一入口（存在才调，绝不因告警失败而掩盖原始错误）
+# 失败告警钩子：复用统一入口，只用脚本旁 unstable-build/ 里那份（仓库目录运行时必在；
+# 不再找 /srv 下的旧副本；找不到就明确报错并以非零退出，不静默跳过，
+# 调用点对返回值做了保护，绝不因告警失败而掩盖原始错误）
 notify() { # notify <错误首行> <退出码>
   [ "${PUBLISH_ARTIFACT_NO_NOTIFY:-0}" = "1" ] && return 0
-  local nf=""
-  for c in "$(dirname "$(readlink -f "$0")")/../unstable-build/notify-failure.sh" /srv/unstable-build/notify-failure.sh; do
-    [ -x "$c" ] && nf="$c" && break
-  done
-  [ -n "$nf" ] || return 0
+  local nf
+  nf="$(dirname "$(readlink -f "$0")")/../unstable-build/notify-failure.sh"
+  if [ ! -x "$nf" ]; then
+    log "告警脚本不存在：$nf（请从仓库目录运行本脚本，使脚本旁的 unstable-build/ 目录可见）"
+    return 1
+  fi
   UNSTABLE_BASE=${UNSTABLE_BASE:-/srv/unstable-build} "$nf" --stage publish --pkg publish-artifact \
     --error "$1" --exit "$2" || true
 }
@@ -223,7 +226,8 @@ esac
 
 if [ "$rc" != "0" ]; then
   log "发布失败：rc=$rc"
-  notify "publish-artifact 目标=$TARGET 路径数=${#PATHS[@]} 失败" "$rc"
+  notify "publish-artifact 目标=$TARGET 路径数=${#PATHS[@]} 失败" "$rc" \
+    || log "告警未能发出（不影响原发布错误：仍按 rc=$rc 退出）"
   exit "$rc"
 fi
 
