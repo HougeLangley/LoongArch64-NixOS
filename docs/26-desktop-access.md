@@ -75,19 +75,22 @@ bash /root/k110/check-identity-before-switch.sh /root/nixos-git/nixos           
 每次同步部署树（git pull / checkout）之后，身份回填要重跑一遍——回填写进的是已跟踪文件的本地修改，会被同步覆盖。
 `/root/.ssh/authorized_keys`（Human 自己那把）不受这些操作影响。
 
-## 26.4 临时自动登录（维护窗口内有效）
+## 26.4 临时自动登录（已于 2026-12-11 关闭）
 
-状态：**从第 48 代（2026-12-11 13:30）起开启**，并已用一次真实重启验证：重启后没有人坐到机器前，系统自动进入了桌面
-（日志 `pam_unix(gdm-autologin:session): session opened for user …`，`loginctl` 里该会话 `Service=gdm-autologin`、`Active=yes`）。
+状态：**已于 2026-12-11 关闭**。开启与关闭的经过：从第 48 代（2026-12-11 13:30）起开启（当时用一次真实重启验证过
+自动进入桌面：日志 `pam_unix(gdm-autologin:session): session opened for user …`，`loginctl` 里该会话
+`Service=gdm-autologin`、`Active=yes`）；随第 53 代「最后一次更新」切换时改为关闭，2026-12-11 21:08 重启后生效。
+重启后的核对：开机停在登录界面（seat0 只有登录管理器的问候会话，无用户图形会话）、本轮日志里自动登录记录 0 条、
+`/etc/gdm/custom.conf` 无 AutomaticLogin 行、系统 running、失败单元 0、代次与重启前一致。
 
 这是 Human 2026-12-11 同意的临时设置（原话：「可以打开，我最近几天不用龙芯台式机」）；他 12 月 4 日出于隐私把它关掉了。
 
-- 开关在哪：`nixos/modules/desktop/autologin.nix` 里的 `maintenanceWindowAutoLogin`。公开仓库里是 `false`；
-  台式机的部署树里被改成了 `true`（本地修改，不入库）。登录的用户名沿用 `gnome.nix` 里的那一个（由身份回填改成真实用户名）。
+- 开关在哪：`nixos/modules/desktop/autologin.nix` 里的 `maintenanceWindowAutoLogin`。公开仓库里是 `false`；要打开时只在台式机的部署树里改成 `true`（本地修改，不入库）——2026-12-11 关闭后，部署树里已恢复为 false。登录的用户名沿用 `gnome.nix` 里的那一个（由身份回填改成真实用户名）。
 - 防止被误提交：部署树的 `.git/hooks/pre-commit` 里有一段守卫，把这个文件以 `true` 暂存会被拒绝并提示怎么撤销。
-- 同步部署树之后开关会变回 `false`（那是已跟踪文件的本地修改）：窗口还没结束就重新改成 `true` 再切换一次。
+- 同步部署树之后开关会变回 `false`（那是已跟踪文件的本地修改）：需要临时打开时，再改成 `true` 并切换一次。
 
-**窗口结束时关闭——待办，负责人：青岚（PMO 指定）。** 步骤：
+**关闭已完成（2026-12-11）：把开关改回 false 并随第 53 代切换，21:08 重启后生效，当时的执行步骤如下。以后要临时打开，
+把开关改回 `true` 走同样的门槛切换，用完按本节再关。**
 
 ```bash
 # 在台式机上（root）：把部署树里的开关改回 false，再走一遍门槛切换；自动登录在下一次开机时不再生效
@@ -116,5 +119,5 @@ grep AutomaticLogin /etc/gdm/custom.conf      # 应只剩 AutomaticLoginEnable=f
 
 - 钥匙：身份文件每次改动前都留了备份（`/root/identity/identity.json.bak-*`，最近一次 `identity.json.bak-before-k110-20261211-1328`）。
   把备份拷回去，重跑回填、自检、切换。
-- 自动登录：见 26.4 的关闭步骤；或者把系统切回第 47 代（没有自动登录）。
+- 自动登录：已在 2026-12-11 关闭（见 26.4）；要临时打开按 26.4 的步骤操作；或者把系统切回第 47 代（没有自动登录）。
 - 最坏情况（钥匙全都不管用）：SSH 只允许公钥登录，只能到机器跟前用控制台和密码登录；密码没有在本卡里改过。

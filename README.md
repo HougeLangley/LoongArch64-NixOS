@@ -181,7 +181,7 @@ LoongArch64-NixOS/
 │   ├── 23-troubleshooting.md      # 排错速查表：现象 → 实际是什么 → 怎么办 → 详细位置
 │   ├── 24-chromium-google-desktop.md # 含凭证 chromium 的台式机方案（已作废，仅存历史）
 │   ├── 25-writing-guide.md          # 团队写作规范：一个作者、只写一处、统一写法
-│   ├── 26-desktop-access.md         # 台式机登录：一人一把钥匙与临时自动登录
+│   ├── 26-desktop-access.md         # 台式机登录：一人一把钥匙与临时自动登录（已于 2026-12-11 关闭）
 │   ├── 27-desktop-updates.md        # 台式机应用指向 unstable 源新版：覆盖层维护方法
 │   └── images/                    # 真机截图（2560×1440）
 └── nixos/                         # NixOS 配方（flake）
