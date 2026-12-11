@@ -381,6 +381,9 @@ systemctl reboot
 
 ### 8.6 五款国内常用应用与 liblol 兼容层
 
+> 后续变化：WPS 365 因「新建文档卡死」已弃用并移除（根因见 `07` §12），办公改用本仓库源码构建的
+> LibreOffice 无 Java 版；telegram-desktop 也已在 unstable 源持续更新（见 `15-unstable.md`）。
+
 微信、QQ、WPS 的官方龙芯包是"旧世界 ABI"（`GLIBC_2.27` 等符号 + `/lib64/ld.so.1` 解释器），新世界 NixOS 直接运行会报版本错误。本仓库的解法：
 
 - **内核模块** `la_ow_syscall`（AOSC liblol 的一部分）：给新世界内核补旧世界系统调用，随主系统启动加载（`nixos/modules/kernel.nix` 的 `boot.kernelModules`）；
@@ -391,25 +394,42 @@ systemctl reboot
 
 ### 8.7 已知限制（如实记录）
 
-- QQ 音乐：龙芯无官方包（微信/QQ/WPS 已由 liblol 支持，见 8.6）；Chromium 系与 Electron 应用（obsidian、chrome、android-studio）不可构建；
-  LibreOffice（依赖 openjdk）、godot、localsend、obs-studio、steam 同样不可用——原因见 `07` §4。
-- deepseek-harness-desktop：上游桌面版运行时是 Electron（龙芯无 Electron）；但 DSH 本体已通过本地补丁在龙芯**原生运行**（见 8.8），不再列为缺口。
+- QQ 音乐：龙芯无官方包（微信/QQ 已由 liblol 支持，见 8.6）；godot、localsend、obs-studio、steam
+  同样不可用——原因见 `07` §4。
+- Chromium 已不再是限制：158 已在龙芯从源码构建成功并发布到两套缓存（见
+  [`18-chromium.md`](18-chromium.md)）；其余 Chromium 系与 Electron 应用
+  （google-chrome、obsidian、android-studio）仍无官方龙芯构建，可参照 DSH 桌面的路线用
+  龙芯社区移植版 Electron 逐个移植（见 8.8）。
+- LibreOffice 以「无 Java 版」源码构建后可用（不依赖 openjdk），已取代卡死弃用的 WPS 365（见 `07` §12）。
+- deepseek-harness-desktop：已由本仓库做成原生 Nix 包并装进台式机（见 8.8 与
+  [`20-dsh-desktop.md`](20-dsh-desktop.md)），不再列为缺口。
 - GTK 应用使用默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。
-- 未使用 NetworkManager（沿用 dhcpcd），Caelestia 的网络状态小组件不显示。
+- 未使用 NetworkManager（沿用 dhcpcd），Caelestia 的网络状态小组件不显示（GNOME 变体用 NetworkManager，无此限制）。
 - `telegram-desktop` 在 `loongarch64-heavy` 变体里（本地编译数小时，不在默认闭包）；`thunderbird`（需数小时本地编译且被 rustc SIGBUS 打断）与 `krita`（依赖的 mlt 在龙芯 configure 失败）暂缓，原因见 `modules/desktop/heavy-apps.nix` 注释。
 - 部署后若需长期开机直进桌面，可把 greetd 的 autologin 配置从临时（`/run`）迁到持久配置（见 `08` §6/§7）。
+- 当前仍存在的已知问题（DSH 桌面花屏、Electron 版本落后、SSH 密钥类型限制等）与各自的复查条件，
+  集中在 [`21-known-issues.md`](21-known-issues.md)。
 
 
-### 8.8 DeepSeek Harness 桌面（原生运行，2026-11-30）
+### 8.8 DeepSeek Harness 桌面（原生 Nix 包，2026-12-11 起）
 
-上游 `dsh-tauri/deepseek-harness-desktop` 的 WebView 运行时是 Electron（龙芯没有 Electron 发行版），而且 DSH 本体依赖的 `@deepseek-ai/node-addon-*` 原生模块只发布 linux-x64 / linux-arm64 预编译件，发布版不带源码——直接装会报 `No usable native binding found`。
+上游 `dsh-tauri/deepseek-harness-desktop` 的 WebView 运行时是 Electron（官方没有龙芯发行版，现用龙芯社区
+移植版 43.7.7），且 DSH 内核依赖的 `@deepseek-ai/node-addon-*` 原生模块只发布 linux-x64 / linux-arm64
+预编译件。本仓库的解法是**全部从源码打成 Nix 包**：Rust 宿主（dsh-tauri v0.34.0）+ 龙芯社区版
+Electron 43.7.7 + 随包 dsh 内核（带锁文件、`npm ci` 可复现），内核需要的两个龙芯原生平台包也在沙箱里
+从源码构建（仓库不含入库二进制）。龙芯补丁在 `nixos/patches/dsh-electron-loongarch/`（宿主三件）与
+`nixos/patches/dsh-node-addon-loongarch/`（内核原生模块，含 LoongArch64 架构解码器移植）。
+布局与官方离线包一致，配方在 `nixos/packages/deepseek-harness-desktop/`。
 
-本仓库的解法（`nixos/patches/dsh-node-addon-loongarch/`，9 文件）：
+- 包已装进台式机系统并发布到 unstable 缓存；应用菜单「DeepSeek Harness」是唯一入口——更早的
+  「Firefox 打开 Web 界面」套壳启动器已退役并从系统移除。
+- ⚠️ **不要执行 `npm update -g @deepseek-ai/dsh`**：升级本机 dsh 内核目前只能靠 npm，但本机用户目录下的 dsh 带有龙芯补丁的原生插件，
+  npm 更新会把它覆盖掉，桌面版随之启动失败——在长期方案落地前先不要升级；原因与恢复办法（含被改动文件的备份与回退命令）见
+  [`20-dsh-desktop.md`](20-dsh-desktop.md)。
+- 已知问题：Electron 43.7.7 的 GPU 进程在本机启动即崩，退回软件渲染后图片区域花屏——见
+  [`21-known-issues.md`](21-known-issues.md)，上游材料在 `20-dsh-desktop.md` §20.8。
 
-- **N-API 构建**：从公开源码在龙芯上构建 `require-builtin` / `internal-loader` 的 loong64 产物，装成与上游同形态的平台包；
-- **架构解码器移植**：插件会按架构解码 node 内部 getter 的机器码，x64/arm64 各有解码器、龙芯没有——补丁反汇编 `node::PrincipalRealm::builtin_module_require()` 后实现了 LoongArch64 版（帧记录 + `ld.d` + `ret` 识别，未识别的指令 fail-closed）。
-
-使用：系统菜单「DSH」→ 启动器探测 3080 端口，没起就 `systemd-run --user` 拉起 `dsh web`，从日志抓带 token 的链接打开独立应用窗口。**首次访问必须用带 token 的链接**（启动器自动处理），之后靠 `dsh-auth-*` cookie（30 天）；手动访问 `http://127.0.0.1:3080` 会看到「Connect to this Host」401 页，这不是故障。DSH 本体装在用户 `~/.local`（不在系统闭包），`npm update -g` 后需重跑安装脚本；沙箱/会话持久化需要的 `node-addon-system` 已接入（#66：npm 包自带 `src/flock.c`，一条 `cc` 即可编出 loong64 平台包，无需 pnpm 工作区或 musl 交叉工具链；沙箱 Landlock 启动器改 glibc 静态链接）——背景与验证见 docs/08 §20。
+打包、验证、发布的完整记录与待办见 [`20-dsh-desktop.md`](20-dsh-desktop.md)。
 
 ### 8.9 上游反馈
 
@@ -446,6 +466,9 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 
 | 开机后无法登录：SSH 能握手认证但不派生会话（命令无输出），`systemctl` 报「传输端点尚未连接」，网页类服务仍 200 | 新代次启动时 PID 1（systemd）异常——重型变体闭包实测出现过一次 | 断电重启，在启动菜单**选上一个可用代次**（如桌面代次 Gen 4，不要选默认的新代次）；恢复后 `journalctl -b -1` 取卡死时刻日志再排查（`08` §11 有本次事件的完整记录） |
 
+| DSH 桌面双击后停在启动失败页，且本机执行过 `npm update -g @deepseek-ai/dsh` | 本机 dsh 里带龙芯补丁的原生插件被 npm 更新覆盖，Electron 节点模式下拒绝加载 | 按 [`20-dsh-desktop.md`](20-dsh-desktop.md) 的说明恢复；以后不要执行该命令（原因见 8.8） |
+| DSH 桌面文字正常、图片区域是噪点（花屏） | Electron 43.7.7 龙芯移植版的 GPU 进程启动即崩，退回软件渲染后的显示问题 | 见 [`21-known-issues.md`](21-known-issues.md)：等上游修复；设 `TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu` 可避开启动时的三次崩溃（不治花屏） |
+
 ## 10. 文档索引
 
 | 文档 | 内容 |
@@ -454,8 +477,23 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 | [`01-environment.md`](01-environment.md) | 目标机器探测、网络与代理实测、抹盘目标判定 |
 | [`02-build.md`](02-build.md) | Nix 安装、配方逐项说明、构建过程与实测输出、给安装卡的输入 |
 | [`03-install.md`](03-install.md) | 抹盘前核对、分区表、`nixos-install` 命令与退出码、首启证据、踩坑与复装 |
+| [`04-github.md`](04-github.md) | GitHub 建仓与推送记录 |
+| [`05-acceptance.md`](05-acceptance.md) | 对照总卡要求的 17 项验收核对表 |
 | [`06-caelestia-probe.md`](06-caelestia-probe.md) | 桌面可行性探测：组件清单、loong-master 包可用性、风险与移植路线 |
 | [`07-caelestia-build.md`](07-caelestia-build.md) | 桌面配方、vendor 三包、utmp-raw 补丁、构建记录、上游反馈素材 |
 | [`08-caelestia-deploy.md`](08-caelestia-deploy.md) | 部署序列、进桌面取证、遇到的问题、回滚与已知限制 |
 | [`09-upstream-feedback.md`](09-upstream-feedback.md) | 对 6 个上游的 8 条反馈（链接、复现、被拒记录） |
+| [`10-desktop-acceptance.md`](10-desktop-acceptance.md) | caelestia 桌面交付的验收核对表 |
+| [`11-app-research.md`](11-app-research.md) | 五款国内常用应用的调研与可行性方案（新旧世界 ABI 背景） |
+| [`12-laptop.md`](12-laptop.md) | 龙芯笔记本 3A6000：装机、缓存服务、headless 清理 |
+| [`13-binary-cache.md`](13-binary-cache.md) | 二进制缓存站点：构建、签名、分发、客户端接入 |
+| [`14-autoupdate.md`](14-autoupdate.md) | 上游版本巡检与自动更新管线（nvchecker + 定时器） |
+| [`15-unstable.md`](15-unstable.md) | NixOS-Unstable 跟进与夜间构建管线（独立 unstable 源、失败告警） |
+| [`16-pnpm.md`](16-pnpm.md) | pnpm 的 LoongArch64 支持（上游已官方支持，含自维护方案） |
+| [`17-gnome.md`](17-gnome.md) | GNOME 51 桌面（当前默认桌面）的构建与部署 |
+| [`18-chromium.md`](18-chromium.md) | Chromium 158 龙芯构建：补丁层次、Google 登录版、发布记录 |
+| [`19-kernel.md`](19-kernel.md) | 内核 7.3.8：clang-23 + full-LTO + PREEMPT_RT 实时版 |
+| [`20-dsh-desktop.md`](20-dsh-desktop.md) | 原生 DeepSeek Harness 桌面的移植、打包与发布 |
+| [`20-instant-update.md`](20-instant-update.md) | 即时更新管线：自定义产物发布与客户端拉取验证 |
+| [`21-known-issues.md`](21-known-issues.md) | 已知问题与复查条件总表 |
 | [`../nixos/README.md`](../nixos/README.md) | 配方逐文件说明、构建/安装命令、可改项 |

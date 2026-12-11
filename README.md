@@ -23,12 +23,20 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | NixOS 配方 | ✅ 已完成 | `nixos/` |
 | 构建系统闭包 | ✅ 已通过 | `docs/02-build.md` |
 | 抹盘安装到 NVMe | ✅ 已完成并首启验证 | `docs/03-install.md` |
-| caelestia 桌面 | ✅ 已部署并验证真实进桌面 | `docs/07-caelestia-build.md`、`docs/08-caelestia-deploy.md` |
-| 二进制缓存（笔记本节点） | ✅ 已部署并对外分发 | `docs/12-laptop.md`、`docs/13-binary-cache.md` |
-| 上游版本巡检与自动更新 | ✅ 管线运行中（内核 7.3.7 端到端验证） | `docs/14-autoupdate.md` |
+| caelestia 桌面 | ✅ 已部署并验证真实进桌面（现为并存备选变体） | `docs/07-caelestia-build.md`、`docs/08-caelestia-deploy.md` |
+| GNOME 51 桌面（默认桌面） | ✅ 2026-12-04 起为默认（GDM + gnome-session + 五个扩展 + Flat Remix 主题） | `docs/17-gnome.md` |
+| 二进制缓存（笔记本节点） | ✅ 已部署并对外分发（stable + unstable 双源，各自独立密钥） | `docs/12-laptop.md`、`docs/13-binary-cache.md`、`docs/15-unstable.md` |
+| 上游版本巡检与自动更新 | ✅ 管线运行中（stable 每日发布 + unstable 夜间跟随构建） | `docs/14-autoupdate.md`、`docs/15-unstable.md` |
+| 自定义产物即时发布 | ✅ 已落地（chromium / 内核 / DSH 桌面等专项产物一条命令签名发布，客户端脚本验证拉取） | `docs/20-instant-update.md` |
+| Chromium 158（含 Google 登录版） | ✅ 龙芯源码构建成功并发布双缓存（Google 登录已过 OAuth 端点验证，**未经真机登录确认**） | `docs/18-chromium.md` |
+| 内核 7.3.8（clang-23 + full-LTO + 实时） | ✅ 台式机运行中；7.3.7 回滚启动项实测可用 | `docs/19-kernel.md` |
+| 原生 DeepSeek Harness 桌面 0.34.0 | ✅ Nix 包已装进台式机并发布缓存（dsh 内核全源码构建，无入库二进制） | `docs/20-dsh-desktop.md` |
 | 笔记本 3A6000 基础系统 | ✅ 已安装运行（含 harmonia 缓存） | `docs/12-laptop.md` |
 | 上游反馈 | ✅ 8 条 issue / 6 个上游 | `docs/09-upstream-feedback.md` |
 | 推送 GitHub | ✅ 已完成 | https://github.com/HougeLangley/LoongArch64-NixOS |
+
+> 仍然存在的已知问题（DSH 桌面花屏、Electron 版本落后、SSH 密钥类型限制等）与各自的临时规避、
+> 复查条件、负责人，见 [`docs/21-known-issues.md`](docs/21-known-issues.md)。
 
 ## 二进制缓存与自动更新（可选基础设施，已运行）
 
@@ -41,6 +49,13 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 - **上游巡检**：nvchecker 每日 02:30 检查 liblol、la_ow_syscall、内核 stable、nixpkgs loong-master、
   LibreOffice、Telegram、caelestia-dots 等源；内核/内核模块/兼容层/工具链只告警、不自动构建，
   其余包走「检出 → 构建 → 签名 → 推送 → 分发」流程，运行手册见 [`docs/14-autoupdate.md`](docs/14-autoupdate.md)。
+- **unstable 源（第二套，独立分发）**：跟随 nixpkgs-unstable 的独立缓存（独立目录、独立签名密钥、
+  独立 URL `/cache-unstable`），每日夜间构建精选包并签名发布，带失败告警与处理手册；
+  见 [`docs/15-unstable.md`](docs/15-unstable.md)。
+- **自定义产物即时发布**：chromium、内核变体、deepseek-harness-desktop 等专项构建产物不进每日队列，
+  构建完成后用 `nixos/cache-node/publish-artifact.sh` 一条命令签名发布，客户端用
+  `nixos/scripts/dsh-desktop/verify-pull-from-unstable-cache.sh` 做带签名校验的拉取验证；
+  见 [`docs/20-instant-update.md`](docs/20-instant-update.md)。
 
 
 ### 先看结论：构建真的通过了
@@ -66,6 +81,10 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 
 ## caelestia 桌面（已真实运行）
 
+> 本节是 caelestia 桌面代的实测记录（2026-11-29 前后，当时内核 7.3.6）。2026-12-04 起默认桌面已切换为
+> GNOME 51（见 [`docs/17-gnome.md`](docs/17-gnome.md)），caelestia/Hyprland 保留为并存备选变体
+> `loongarch64-heavy`；台式机内核现为 7.3.8（见 [`docs/19-kernel.md`](docs/19-kernel.md)）。
+
 在基础系统之上，本仓库还包含一套**可真实进入的 caelestia 桌面**（Hyprland + Caelestia Shell），
 已在龙芯 3A6000 + AMD RX 460 的机器上部署验证（真机 2560×1440）：
 
@@ -76,8 +95,8 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 ![桌面五应用同屏](docs/images/desktop-02-apps.png)
 
 - **桌面**：Hyprland 0.57.2 + Caelestia Shell 1.0.0（quickshell 0.3.2）；登录链 greetd 0.10.3 → cage → foot → tuigreet。
-- **内核**：linux **7.3.6**（`linuxPackages_latest`，比基础系统的 6.18.65 新；旧代次保留在启动菜单，可回滚）。
-- **应用**：firefox、mpv、kate、gwenview、thunar 等实测启动（5 应用抽查见 `docs/08`；截图证据见该文）。
+- **内核**：linux 7.3.6（该 caelestia 部署代的实测值；台式机当前内核为 7.3.8，见 `docs/19-kernel.md`）。
+- **应用**：firefox、mpv、kate、gwenview、thunar 等实测启动（5 应用抽查见 `docs/08-caelestia-deploy.md`；截图证据见该文）。
 - **v2rayA**：**2.5.16（官方上游最新版）**，由本仓库 `nixos/packages/v2raya` 从 [v2rayA/v2rayA](https://github.com/v2rayA/v2rayA) 源码构建，Web 界面 `http://<机器IP>:2017`。
 - **桌面闭包**：`/nix/store/q1hhg5l1qyfnnvgxrm5804kz8i58qcc2-nixos-system-loongarch64-27.05.20261127.6aa9dfb`（1794 path / 19.9 GB）。
 
@@ -86,21 +105,24 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 
 ### 桌面应用清单（含国内常用软件）
 
-有两款国产软件（微信 / QQ）的官方龙芯包是"旧世界 ABI"，在新世界 NixOS 上直接跑会报 `GLIBC_2.27 not found`。本仓库用 AOSC 的 **liblol** 兼容层（内核模块 `la_ow_syscall` + 用户空间预加载库）把它们接进系统，**从应用菜单直接打开即可，无需任何额外设置**。办公套件方面，WPS 365 因"新建文档卡死"已弃用（根因与复现见 docs/07 §12、docs/08 §15），改用 **LibreOffice 无 Java 版**（本仓库源码构建）。
+有两款国产软件（微信 / QQ）的官方龙芯包是"旧世界 ABI"，在新世界 NixOS 上直接跑会报 `GLIBC_2.27 not found`。本仓库用 AOSC 的 **liblol** 兼容层（内核模块 `la_ow_syscall` + 用户空间预加载库）把它们接进系统，**从应用菜单直接打开即可，无需任何额外设置**。办公套件方面，WPS 365 因"新建文档卡死"已弃用（根因与复现见 docs/07-caelestia-build.md §12、docs/08-caelestia-deploy.md §15），改用 **LibreOffice 无 Java 版**（本仓库源码构建）。
 
 | 应用 | 状态 | 说明 |
 |---|---|---|
 | 微信 4.1.13.29 | ✅ 实机运行（登录二维码可见） | 官方龙芯 .deb 重打包 + liblol |
 | QQ 3.2.35 | ✅ 实机运行（扫码登录界面） | 同上 |
-| LibreOffice（无 Java） | ✅ 源码构建并运行（中文渲染、编辑、保存实测） | 替代已弃用的 WPS 365；不依赖 openjdk，构建产物见 docs/07 §12 |
-| telegram-desktop 7.4.4 | ✅ 源码构建并运行 | 龙芯上 GCC 不稳定（三次崩溃位置互不相同），改用 clang 21.1.8 stdenv 构建 |
-| DeepSeek Harness 桌面 | ✅ 龙芯原生运行（本地补丁构建） | 上游桌面版运行时是 Electron（龙芯无 Electron），且 DSH 本体的 `node-addon-*` 原生模块只发 x64/arm64 预编译件。本仓库在 `nixos/patches/dsh-node-addon-loongarch/` 提供 LoongArch64 补丁（N-API 构建 + node 内部 getter 解码器移植），从源码构建平台包后 DSH 原生跑通；系统菜单「**DSH**」→ 独立应用窗口（首次访问用启动器自动抓取的 token 链接，之后靠 30 天 cookie）。DSH 本体在用户 `~/.local`（不在系统闭包），`npm update -g` 后需重跑安装脚本；沙箱/会话持久化的 `node-addon-system` 未接，属后续卡 |
+| LibreOffice（无 Java） | ✅ 源码构建并运行（中文渲染、编辑、保存实测） | 替代已弃用的 WPS 365；不依赖 openjdk，构建产物见 docs/07-caelestia-build.md §12 |
+| telegram-desktop 7.4.4 | ✅ 源码构建并运行 | 龙芯上 GCC 不稳定（三次崩溃位置互不相同），改用 clang 21.1.8 stdenv 构建；unstable 缓存另有 7.4.7 可持续更新（见 `docs/15-unstable.md`） |
+| DeepSeek Harness 桌面 | ✅ 原生 Nix 包运行（0.34.0，已装进台式机系统） | 上游桌面版运行时是 Electron（龙芯用社区移植版 43.7.7），且 DSH 内核的 `node-addon-*` 原生模块只发 x64/arm64 预编译件。本仓库把宿主与内核全部从源码打成 Nix 包（配方 `nixos/packages/deepseek-harness-desktop/`，龙芯补丁在 `nixos/patches/dsh-electron-loongarch/` 与 `nixos/patches/dsh-node-addon-loongarch/`），布局与官方离线包一致、随包带内核。**旧的 Firefox 套壳启动器已从系统移除**，应用菜单「DeepSeek Harness」是唯一入口。⚠️ **不要执行 `npm update -g @deepseek-ai/dsh`**：升级本机 dsh 内核目前只能靠 npm，但本机 dsh 的原生插件带有龙芯补丁，npm 更新会把它覆盖掉，桌面版随之起不来——在长期方案落地前先不要升级（原因与恢复办法见 `docs/20-dsh-desktop.md`）。已知问题：GPU 进程崩溃导致图片区域花屏，见 `docs/21-known-issues.md` |
 
 实机截图：[微信登录](docs/images/34-wechat-login-loongarch64.png)、[QQ 登录](docs/images/34-qq-login-loongarch64.png)、[LibreOffice 中文渲染](docs/images/51-libreoffice-headless-zh-render.png)、[LibreOffice Writer](docs/images/52-writer-committed.png)、[telegram 欢迎页](docs/images/34-telegram-welcome-loongarch64.png)、[DSH 原生运行](docs/images/44-dsh-native-gui.png)。兼容层原理、模块签名踩坑、四轮编译对照见 [docs/07 §12](docs/07-caelestia-build.md)，新旧世界 ABI 与调研过程见 [docs/11](docs/11-app-research.md)。
 
-**明确缺口**（龙芯上确实做不了，不回避）：QQ 音乐（无官方龙芯包；微信/QQ 已经由 liblol 兼容层支持，见上）、Chromium 系与所有 Electron 应用
-（obsidian、android-studio、google-chrome；DSH 桌面版已按上面的方式在龙芯原生运行）、godot、localsend、obs-studio、steam；
-GTK 应用回落到默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。逐项原因见 [docs/07 §4](docs/07-caelestia-build.md)。
+**明确缺口**（龙芯上确实做不了，不回避）：QQ 音乐（无官方龙芯包；微信/QQ 已经由 liblol 兼容层支持，见上）、
+godot、localsend、obs-studio、steam；GTK 应用回落到默认 Adwaita 主题（adw-gtk3 依赖 dart-sass 预编译二进制）。
+**已不是缺口**：Chromium 浏览器已在龙芯从源码构建成功（见上方成就表与 `docs/18-chromium.md`）；
+Electron 应用可用龙芯社区移植版 Electron 43.7.7 逐个移植，DeepSeek Harness 桌面已按这条路线跑通
+（`docs/20-dsh-desktop.md`），google-chrome、obsidian、android-studio 等其余 Electron 应用目前未做。
+逐项原因见 [docs/07 §4](docs/07-caelestia-build.md)。
 
 **向上游反馈**：已就 6 个上游提交 8 条 issue（tuigreet、cpptrace、caelestia-cli、caelestia-shell、v2rayA、
 loongson-community/nixpkgs），链接、复现方法与一条被归档仓库拒绝的记录见
@@ -133,9 +155,19 @@ LoongArch64-NixOS/
 │   ├── 07-caelestia-build.md      # 桌面配方、构建记录与龙芯补丁
 │   ├── 08-caelestia-deploy.md     # 部署、进桌面验证、回滚与已知限制
 │   ├── 09-upstream-feedback.md    # 对 6 个上游的反馈记录
+│   ├── 10-desktop-acceptance.md   # caelestia 桌面交付的验收核对表
+│   ├── 11-app-research.md         # 五款国内常用应用的调研与可行性方案
 │   ├── 12-laptop.md               # 龙芯笔记本 3A6000：装机、缓存服务、headless 清理
 │   ├── 13-binary-cache.md         # 二进制缓存站点：构建、签名、分发、客户端接入
 │   ├── 14-autoupdate.md           # 上游版本巡检与自动更新管线（nvchecker + 定时器）
+│   ├── 15-unstable.md             # NixOS-Unstable 跟进与夜间构建管线（独立 unstable 源）
+│   ├── 16-pnpm.md                 # pnpm 的 LoongArch64 支持（上游已官方支持，含维护方案）
+│   ├── 17-gnome.md                # GNOME 51 桌面（当前默认桌面）的构建与部署
+│   ├── 18-chromium.md             # Chromium 158 龙芯构建（补丁层次、Google 登录版、发布）
+│   ├── 19-kernel.md               # 内核 7.3.8：clang-23 + full-LTO + PREEMPT_RT 实时版
+│   ├── 20-dsh-desktop.md          # 原生 DeepSeek Harness 桌面的移植、打包与发布
+│   ├── 20-instant-update.md       # 即时更新管线：自定义产物发布与客户端拉取验证
+│   ├── 21-known-issues.md         # 已知问题与复查条件总表（现象/规避/材料/复查条件/负责人）
 │   └── images/                    # 真机截图（2560×1440）
 └── nixos/                         # NixOS 配方（flake）
     ├── README.md                  # 配方逐文件说明与可改项
@@ -144,15 +176,21 @@ LoongArch64-NixOS/
     ├── configuration.nix          # 主配置：拼装硬件配置与各功能模块
     ├── hardware-configuration.nix # 磁盘、引导（systemd-boot）、initrd 内核模块
     ├── modules/
-    │   ├── kernel.nix             # 内核 7.3.6 + gcc/clang/rustc 工具链
-    │   ├── desktop/               # hyprland/audio/fonts/input/apps/heavy-apps
+    │   ├── kernel.nix             # 内核与工具链（当前 7.3.8 clang-23 full-LTO 实时版，见 docs/19-kernel.md）
+    │   ├── desktop/               # gnome（默认）/ hyprland / audio / fonts / input / apps / heavy-apps
     │   ├── services/v2raya.nix    # v2rayA 2.5.16（官方源码构建）
-    │   ├── home.nix               # home-manager：Caelestia、dots 覆写、会话 target
-    │   ├── nix.nix                # Nix 设置 + Nix4Loong 二进制缓存
+    │   ├── unstable-build.nix     # unstable 夜间构建管线（见 docs/15-unstable.md）
+    │   ├── cache-node.nix         # 笔记本打包机缓存服务（见 docs/13-binary-cache.md）
+    │   ├── home.nix               # home-manager：桌面配置、dots 覆写、会话 target
+    │   ├── nix.nix                # Nix 设置 + Nix4Loong 与本项目二进制缓存
     │   ├── networking.nix         # DHCP、防火墙、SSH（仅公钥登录）
     │   └── users.nix              # 普通用户、SSH 公钥、首次密码
-    ├── packages/                  # vendor：caelestia-shell / cli / m3shapes
-    ├── patches/                   # utmp-raw 的 loongarch64 补丁（tuigreet 依赖）
+    ├── packages/                  # 自维护包：chromium、linux-kernel-org、deepseek-harness-desktop、
+    │                              #   dsh-core-loong64、v2raya、liblol、caelestia 组件等
+    ├── patches/                   # 龙芯补丁集（chromium / dsh / kernel / pnpm / tuigreet / utmp-raw）
+    ├── unstable-build/            # 夜间管线脚本与运行手册 RUNBOOK（见 docs/15-unstable.md）
+    ├── cache-node/                # 缓存发布脚本（publish.sh / publish-artifact.sh）
+    ├── scripts/                   # 专项脚本（kernel / dsh-desktop 等的验证与发布工具）
     └── dots/                      # Hyprland 覆写与图标
 ```
 
@@ -190,7 +228,7 @@ systemd-boot 自动写入 EFI 条目）；配方里每一项设置的含义见 [
 ```bash
 reboot                     # 从 NVMe 启动，约 1 分钟
 ssh -i ~/.ssh/id_rsa user@<机器IP>    # 登录（注意见下方 ed25519 的坑）
-nixos-version && uname -r                      # 基础系统：27.05.20261127.6aa9dfb / 6.18.65
+nixos-version && uname -r                      # 首次安装记录（2026-11-28）：27.05.20261127.6aa9dfb / 6.18.65；当前配方内核跟随 kernel.org stable（现为 7.3.8，见 docs/19-kernel.md）
 ```
 
 `modules/users.nix` 里的公钥和密码**必须换成你自己的**，见下文「换成你自己的机器」。
@@ -243,11 +281,14 @@ cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=
 真实显示器 2560×1440 输出，firefox/mpv/kate/gwenview/thunar 均启动成功；证据（截图、hyprctl 输出、会话记录）
 见 `docs/08-caelestia-deploy.md`，配方见 `docs/07-caelestia-build.md`。
 
-**Q：为什么桌面里没有 Chrome / Electron 应用？**
-Chromium 系及其上的 Electron 应用（obsidian、chrome 等）的构建系统只支持 x64/x86/arm/arm64，龙芯上没有
-可用构建；微信/QQ 是 x86 预编译二进制，但经 liblol 兼容层已在龙芯桌面上原生跑起来（见上文应用清单）；
-LibreOffice 原本受 openjdk 缺包所限，现以「无 Java 版」源码构建后可用，并已取代卡死的 WPS 365。
-逐项原因与替代路线见 `docs/07` §4、`docs/11`，未回避。
+**Q：龙芯上能用 Chromium 和 Electron 应用吗？**
+Chromium 可以：158.0.8127.107 已在龙芯笔记本上从源码构建成功并发布到 stable/unstable 两套缓存
+（含一个支持 Google 账户登录的变体；登录功能已通过 OAuth 端点验证，**真机登录确认尚未做**）。
+台式机系统默认不安装 chromium，需要时可从缓存拉取（配方与发布记录见 `docs/18-chromium.md`，
+拉取方法见 `docs/20-instant-update.md`）。Electron 应用方面，官方不发龙芯版 Electron，本仓库用
+龙芯社区移植版 Electron 43.7.7 把 DeepSeek Harness 桌面做成了原生包（`docs/20-dsh-desktop.md`）；
+obsidian、android-studio 等其余 Electron 应用可按同一路线移植，目前未做。
+逐项原因与替代路线见 `docs/07-caelestia-build.md` §4、`docs/11-app-research.md`，未回避。
 
 **Q：装坏之后怎么重装？**
 重新用 liveUSB 启动，按「最短路径」第 4 步重跑一遍即可。本配方不依赖盘外状态，重装后系统与首次安装完全一致。
@@ -260,7 +301,7 @@ LibreOffice 原本受 openjdk 缺包所限，现以「无 Java 版」源码构�
 | 主机名 | `nixos/configuration.nix` | `networking.hostName` |
 | 磁盘设备路径、文件系统 | `nixos/hardware-configuration.nix` | 或用 `nixos-generate-config` 自动生成 |
 | ESP 大小 | 分区时决定 | 配方默认 `/boot` 在 ESP 上，只保留 10 代系统；实测每代约 49 MB（内核 22.7 + initrd 26.1），按 100 MB/代保守估算保留 10 代约 0.5–1 GB，建议 ESP ≥ 2 GiB |
-| 桌面模块（可选） | `nixos/modules/desktop/`、`nixos/modules/home.nix` | 不需要桌面就把 `configuration.nix` 里对 desktop/home 模块的 import 去掉，内核保持默认 6.18.65 |
+| 桌面模块（可选） | `nixos/modules/desktop/`、`nixos/modules/home.nix` | 不需要桌面就把 `configuration.nix` 里对 desktop/home 模块的 import 去掉；内核由 `nixos/packages/linux-kernel-org` 跟随 kernel.org stable（现为 7.3.8，见 `docs/19-kernel.md`） |
 | 用户密码（桌面配方） | `nixos/modules/users.nix` | 桌面配方用 `hashedPassword`（每次激活写回，日常 `passwd` 会被 rebuild 覆盖）；生成哈希用 `mkpasswd -m sha-512` |
 
 ## 参考
