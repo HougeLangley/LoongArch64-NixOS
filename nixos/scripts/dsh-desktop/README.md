@@ -60,3 +60,20 @@ bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh --expect-path /nix/st
 三组对照的冒烟（无头、不预置设置、进主界面为准）用 `smoke-test-nix-package.sh`（OUT=新包路径），分别在三份 env 下跑：
 (a) 默认 PATH（本机有打过补丁的 dsh）；(b) PATH 前置一个临时目录，里面放一份未打补丁的官方 `dsh`；(c) PATH 里没有 dsh、HOME 指向空目录。
 判定：三组都进主界面，且 harness 进程的入口都在包内 `resources/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js`（不在用户目录）。
+
+## 龙芯上 GPU 进程不再崩溃：默认走 X11（XWayland）后端（2026-12-11）
+
+问题：桌面应用在 Wayland 会话里启动时，GPU 进程会崩 3 次（`exit_code=132`，SIGILL）后退回软件渲染，图片区域出现噪点（「花屏」）。
+根因（用上游调试符号把 core 符号化到源码行）：GPU 进程在 viz 合成出帧时，把 Wayland 的 DMA-BUF native pixmap 导入成 EGLImage，
+在 `ui/ozone/common/native_pixmap_egl_binding.cc` 的 `NativePixmapEGLBinding::InitializeFromNativePixmap` 里撞上求值期检查——
+第 188 行的 `CHECK_LE(plane 数, 4)`，以及 `PushEGLIntOrDie` 里 `base::checked_cast<EGLint>` 对 DMA-BUF offset / modifier 的检查
+（`base/numerics/safe_conversions.h:105`）。这是 Chromium 150 的 Wayland 导入路径在本机（AMD RX 580 / Mesa 26.3.1 / 龙芯）上的问题，
+不是沙箱、不是 Mesa、不是内核。
+
+修法：包装层默认给宿主传 `--ozone-platform=x11`（`wrapProgram --set-default TAURI_RUNTIME_ELECTRON_ARGS`），让应用经 XWayland
+以 X11 后端运行，绕开这条 Wayland DMA-BUF 导入路径；GPU 加速保留（实测 WebGL2 的 renderer 是
+`ANGLE (AMD, Radeon RX 580 …, OpenGL 4.6)`，GPU 进程崩 0 次）。用户想用原生 Wayland 时环境变量优先：
+`TAURI_RUNTIME_ELECTRON_ARGS=--ozone-platform=wayland deepseek-harness-desktop`。
+
+升级注意：换 Electron 版本后要重新确认这一条——若上游修好了 Wayland 导入路径，可以去掉这个默认值。
+验证命令：真机会话启动后日志里 `GPU process exited unexpectedly` 应为 0；页面里 `webgl2` 的 UNMASKED_RENDERER 应是 AMD 硬件渲染器。

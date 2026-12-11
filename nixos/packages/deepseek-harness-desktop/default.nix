@@ -227,9 +227,10 @@ rustPlatform.buildRustPackage {
     # 末尾拼的是求值期断言的结果（见 electronWhitelistCheck）：通过时为空串，env 值与改动前完全相同
     ELECTRON_RS_VERSION = electronVersion + electronWhitelistCheck;
     # rustc 1.99 在龙芯上编某些 crate 会偶发栈溢出崩溃（"you can increase rustc's stack size by setting
-    # RUST_MIN_STACK=…"；2026-12-10 同一份代码先在 png 0.18 上崩、设 64MB 后又在 pxfm 0.1.30 上崩），
-    # 把编译线程栈放大到 256MB（只是虚拟地址预留，按需提交）
-    RUST_MIN_STACK = "268435456";
+    # RUST_MIN_STACK=…"；2026-12-10 同一份代码先在 png 0.18 上崩、设 64MB 后又在 pxfm 0.1.30 上崩；
+    # 2026-12-11 设 256MB 时又在 moxcms 0.8.1 的元数据编码阶段崩），把编译线程栈放大到 512MB
+    # （只是虚拟地址预留，按需提交）
+    RUST_MIN_STACK = "536870912";
   };
 
   postUnpack = ''
@@ -319,12 +320,15 @@ rustPlatform.buildRustPackage {
     # 显卡栈由系统会话提供（/run/opengl-driver），这里只把 Electron 会按需 dlopen 的几类库
     # 和宿主的托盘图标库放进搜索路径
     #
-    # 不在这里默认加 --disable-gpu（2026-12-11 Human 决定：要保留 GPU 模式）。背景：Electron 43.7.7（龙芯社区版）的
-    # GPU 进程在本机启动即崩（gdb 看到的是 Chromium 的 IMMEDIATE_CRASH 宏，amswap.w $zero,$ra,$zero；7.3.7 旧内核上同样崩，
-    # 与内核无关），Chromium 会崩 3 次后退回软件渲染，功能可用，但退回后界面里的图片区域可能花屏（Human 2026-12-10 23:08
-    # 实拍：文字正常、插图是噪点）。实测 `--disable-gpu` 能避开崩溃循环，但 Human 选择先保留 GPU 模式、忍花屏，
-    # 等 Electron（龙芯移植版）修好 GPU 初始化。需要时用户可在会话环境里设 TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu 自行规避。
+    # 不默认关 GPU（Human 决定：要保留 GPU 模式）。2026-12-11 实测根因：Electron 43.7.7（龙芯社区版）的 GPU 进程在
+    # Wayland 上把 Wayland 的 DMA-BUF native pixmap 导入成 EGLImage 时，撞上 Chromium NativePixmapEGLBinding 里的
+    # 求值期检查（native_pixmap_egl_binding.cc:188 的 plane 数上限，以及 PushEGLIntOrDie 里 checked_cast<EGLint> 对
+    # DMA-BUF offset / modifier 的检查）→ SIGILL；Chromium 会崩 3 次后退回软件渲染，图片区域变噪点（即「花屏」）。
+    # 同一台机器改用 X11（经 XWayland）后端时 GPU 进程 0 崩溃，WebGL2 仍是硬件加速（ANGLE / AMD radeonsi），
+    # 所以包装层默认给宿主传入 --ozone-platform=x11，走 XWayland 避开这条 Wayland 导入路径。
+    # 想用原生 Wayland 的人用环境变量 TAURI_RUNTIME_ELECTRON_ARGS 覆盖即可（--set-default 不覆盖已有环境变量）。
     wrapProgram "$out/bin/deepseek-harness-desktop" \
+      --set-default TAURI_RUNTIME_ELECTRON_ARGS "--ozone-platform=x11" \
       --suffix LD_LIBRARY_PATH : ${lib.makeLibraryPath ([
         libGL
         libgbm
