@@ -115,6 +115,8 @@ fi
 if [ -z "$WEBHOOK" ] && [ -r "$WEBHOOK_FILE" ]; then
   WEBHOOK=$(tr -d '[:space:]' < "$WEBHOOK_FILE")
 fi
+CONFIGURED=0
+[ -n "$WEBHOOK" ] && CONFIGURED=1
 
 DELIVERY="skipped"; HTTP="-"
 if [ -n "$MSG" ]; then
@@ -139,9 +141,9 @@ fi
 # 刷新快照（随状态页公开：外部也能看到「失联检查本身还在跑」与上次告警触达情况）
 RESULTS_FILE=$(mktemp "${TMPDIR:-/tmp}/deadman-results.XXXXXX")
 printf '%b' "$RESULTS" > "$RESULTS_FILE"
-python3 - "$STATUS_DIR/deadman.json" "$TS_ISO" "$MAX_AGE_HOURS" "$DELIVERY" "$HTTP" "$RESULTS_FILE" <<'PY' || echo "WARN：deadman.json 快照写入失败" >&2
+python3 - "$STATUS_DIR/deadman.json" "$TS_ISO" "$MAX_AGE_HOURS" "$DELIVERY" "$HTTP" "$RESULTS_FILE" "$CONFIGURED" <<'PY' || echo "WARN：deadman.json 快照写入失败" >&2
 import json, sys
-out, ts, max_age_h, delivery, http, results_file = sys.argv[1:7]
+out, ts, max_age_h, delivery, http, results_file, configured = sys.argv[1:8]
 rows = []
 with open(results_file) as fh:
     for line in fh:
@@ -160,6 +162,7 @@ doc = {
     "max_age_hours": int(max_age_h),
     "files": rows,
     "any_stale": any(r["stale"] for r in rows),
+    "webhook_configured": configured == "1",
     "last_alert_delivery": delivery,
     "last_alert_http": http,
 }

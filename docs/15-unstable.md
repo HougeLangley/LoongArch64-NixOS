@@ -1289,6 +1289,10 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
   （换可达端点或补解析），修正后重跑一次触达演练，预期 `ALERT_WEBHOOK_OK`。**
 - **夹具**：`nixos/unstable-build/test-alert.sh`（7 断言：2xx/5xx/进程级失败/未配置/老格式记录兼容/
   webhook 地址与令牌不外泄），本机全过。
+- **解除记录（2026-12-11 12:3x，#91 收尾）**：Human 授权 PMO 定告警地址，采用实测过的 ntfy 私有频道
+  （频道名不落文档，只落在两个 0600 文件里）。生产 webhook 文件就位（0600）后按 RUNBOOK §6.2 只发一次
+  演练 → `ALERT_WEBHOOK_OK http=200`，生产台账记 `delivery=ok`，服务端读回同一条演练消息 ok；Human 在
+  手机端的订阅确认由 PMO 补验收。告警链路自此从「从未真正通」变为「接口接受 + 服务端可读回」。
 
 ### 15.19.8 分发服务器失联检查（deadman-check，#91）
 
@@ -1303,8 +1307,10 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
 - **演练验证（2026-12-11，模拟过期时间戳，真实状态文件未改动）**：48h 过期/全部新鲜/文件缺失三情形
   判定全部正确；stub webhook 全链路（台账 delivery=ok/http=200、快照内容完整、webhook 地址与令牌
   不外泄）；无 JSON 时间字段时 mtime 兜底验证通过。
-- **安装方式（定时任务，待 PMO 批准后装）**：准备执行的命令清单已贴 #91 Thread；批准后脚本装到
-  VPS、加每小时定时任务、webhook URL 文件（0600）就位后再做一次端到端验证。
+- **安装方式（定时任务）**：已装到 VPS——脚本 `/usr/local/sbin/deadman-check.sh`（755）、systemd 定时器
+  `deadman-check.timer`（每小时第 13 分钟，Persistent），首轮 03:13 UTC 已触发；webhook 地址文件
+  （0600）已随端点落地一并就位。真实模式首跑 rc=0 只写快照不告警；快照含 `webhook_configured` 字段
+  （公网可见，当前为 true）；演练模式 `DEADMAN_NOW=+48h` 验证「会发告警」（WOULD_ALERT）不制造真实告警。
 - **边界**：本检查发现的是「状态页不更新」；若 VPS 本身宕机则无法自告警（更深一层的外部监督属后续
   可选事项）。
 
