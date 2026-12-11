@@ -22,6 +22,17 @@
     MaxUse = "2G";
     KeepFree = "20G";
   };
+
+  # 用户会话的 GSettings 覆盖要生效，覆盖包必须携带被覆盖键的 schema：gsettings-desktop-schemas
+  # （org.gnome.desktop.* 基础键）与 gnome-settings-daemon（电源键）。默认列表为空，不显式列出时
+  # 这些覆盖不会编进覆盖包（2026-12-11 实测：第 54 代覆盖包只有 desktop.* 一类）。
+  # 覆盖包携带的 schema 来源（基础键 gsettings-desktop-schemas、电源键 gnome-settings-daemon）。
+  # 注意：本 nixpkgs+glib 组合上「额外覆盖」机制实测空转（覆盖不进编译库，含主题类默认值），
+  # 用户会话默认值改走 dconf 系统数据库（见下方 user 配置档）；此列表保留，为机制将来修复后备用。
+  services.desktopManager.gnome.extraGSettingsOverridePackages = [
+    pkgs.gsettings-desktop-schemas
+    pkgs.gnome-settings-daemon
+  ];
   # 声明式有线连接（白砚 #80 验收退回：NM 运行时自建的 profile 只存在 /run/NetworkManager/system-connections/，重启即丢）。
   # NixOS 的 NetworkManager-ensure-profiles.service 每次启动把 profile 生成到
   # /run/NetworkManager/system-connections/ 并 nmcli reload（上游规范位置；nmcli 的 FILENAME 显示为
@@ -82,11 +93,6 @@
     color-scheme='prefer-dark'
     [org/gnome/desktop/wm/preferences]
     theme='Flat-Remix-Dark'
-    [org/gnome/settings-daemon/plugins/power]
-    sleep-inactive-ac-type='nothing'
-    sleep-inactive-battery-type='nothing'
-    sleep-inactive-ac-timeout=0
-    sleep-inactive-battery-timeout=0
   '';
 
   # GDM 登录界面（greeter）的 GTK/图标主题：用 dconf 的 gdm 配置档设置（nixpkgs 没有 GDM shell 主题选项，
@@ -101,6 +107,17 @@
       sleep-inactive-ac-type = "nothing";
       sleep-inactive-battery-type = "nothing";
       # 超时是 uint32：裸数字在 dconf 模块转 GVariant 时类型不明，必须显式标类型（lib.gvariant 的构造器名是 mkUint32）
+      sleep-inactive-ac-timeout = lib.gvariant.mkUint32 0;
+      sleep-inactive-battery-timeout = lib.gvariant.mkUint32 0;
+    };
+  }];
+
+  # 用户会话默认值走 dconf 系统数据库（user 配置档，与登录界面同一机制，编译读回实测有效）：
+  # 关掉用户会话的空闲自动挂起（维护期保持可远程访问；接电/电池都关，不留尾巴）。
+  programs.dconf.profiles.user.databases = [{
+    settings."org/gnome/settings-daemon/plugins/power" = {
+      sleep-inactive-ac-type = "nothing";
+      sleep-inactive-battery-type = "nothing";
       sleep-inactive-ac-timeout = lib.gvariant.mkUint32 0;
       sleep-inactive-battery-timeout = lib.gvariant.mkUint32 0;
     };
