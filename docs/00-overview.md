@@ -407,7 +407,7 @@ systemctl reboot
 - 未使用 NetworkManager（沿用 dhcpcd），Caelestia 的网络状态小组件不显示（GNOME 变体用 NetworkManager，无此限制）。
 - `telegram-desktop` 在 `loongarch64-heavy` 变体里（本地编译数小时，不在默认闭包）；`thunderbird`（需数小时本地编译且被 rustc SIGBUS 打断）与 `krita`（依赖的 mlt 在龙芯 configure 失败）暂缓，原因见 `modules/desktop/heavy-apps.nix` 注释。
 - 部署后若需长期开机直进桌面，可把 greetd 的 autologin 配置从临时（`/run`）迁到持久配置（见 `08` §6/§7）。
-- 当前仍存在的已知问题（微信图片识字组件反复崩溃、Electron 版本落后、SSH 密钥类型限制等）
+- 当前仍存在的已知问题（微信识字子进程崩溃记录噪音、Electron 版本落后、SSH 密钥类型限制等）
   与各自的复查条件，
   集中在 [`21-known-issues.md`](21-known-issues.md)。
 - DSH 桌面的图片花屏已本地修复（2026-12-11，默认改走 X11 后端、GPU 加速保留），见

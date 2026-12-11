@@ -15,7 +15,7 @@
 | 想找「带 Google 登录」的 chromium，或台式机菜单里 Chromium（Google 登录）入口不见了 | 带凭证的版本已于 2026-12-11 彻底放弃并全部删除；台式机默认浏览器是 Firefox | 不要再找；需要浏览器用 Firefox，需要常规 chromium 从二进制缓存安装 | [`21-known-issues.md`](21-known-issues.md) §21.3、[`18-chromium.md`](18-chromium.md) |
 | 常规 chromium 启动就崩（SIGILL，或装了沙箱助手后子进程被杀） | 龙芯移植版的沙箱问题：带沙箱启动崩在取沙箱路径（SIGILL），setuid 助手装上后 seccomp-BPF 层又杀沙箱子进程 | 装 setuid 沙箱助手并加 `--disable-seccomp-filter-sandbox` 启动（保留第一层沙箱）；真正的修法在移植版的 seccomp 策略 | [`21-known-issues.md`](21-known-issues.md) §21.10、[`../nixos/scripts/chromium/README.md`](../nixos/scripts/chromium/README.md)「已知问题」一节 |
 | 微信 / QQ 启动报 `GLIBC_2.27 not found` | 旧世界 ABI 应用没有走 liblol 兼容加载器（自己敲了二进制路径） | 从应用菜单里启动（菜单项已接好兼容层） | [`00-overview.md`](00-overview.md) §8.6 与 §9 |
-| 微信聊天正常，但后台每约 30 分钟连崩 5 次识字进程（wxocr）、留 core | 旧世界兼容层经 liblol 预加载走新世界 libc 的线程退出路径冲突；微信图片识字大概率不可用 | 聊天不受影响可正常用；截图识字暂不可依赖；core 堆积已由保留上限兜底，等修复方案 | [`21-known-issues.md`](21-known-issues.md) §21.11 |
+| 微信后台每约 30 分钟连崩 5 次识字进程（wxocr）、留 core | 旧世界兼容层经 liblol 预加载走新世界 libc 的线程退出路径冲突；发生在子任务结束时，功能正常 | 图片文字提取实测正常（2026-12-12），聊天不受影响；崩溃记录由保留上限兜底，暂不修复 | [`21-known-issues.md`](21-known-issues.md) §21.11 |
 | 换显示器或换机器后黑屏、显示器提示「无信号 / 超出范围」 | caelestia 变体的显示器模式写死为 `HDMI-A-1 / 2560x1440@144`，与你的显示器不符 | 先按 `@120` 降刷新率试；按自己显示器的输出名与时序改配方里那一行；黑屏后的三种恢复方法在文档里 | [`07-caelestia-build.md`](07-caelestia-build.md)「显示器配置（必读）」、[`21-known-issues.md`](21-known-issues.md) §21.7 |
 | 重启后进不了桌面 / 机器断网失联 | 启动项或网络配置问题，机器本身多半没坏 | 屏幕亮：`Ctrl+Alt+F3` 切文本终端登录后回退；黑屏死机：长按电源，启动菜单选旧代次 | [`17-gnome.md`](17-gnome.md) §17.6（恢复流程） |
 
