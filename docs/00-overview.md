@@ -407,8 +407,10 @@ systemctl reboot
 - 未使用 NetworkManager（沿用 dhcpcd），Caelestia 的网络状态小组件不显示（GNOME 变体用 NetworkManager，无此限制）。
 - `telegram-desktop` 在 `loongarch64-heavy` 变体里（本地编译数小时，不在默认闭包）；`thunderbird`（需数小时本地编译且被 rustc SIGBUS 打断）与 `krita`（依赖的 mlt 在龙芯 configure 失败）暂缓，原因见 `modules/desktop/heavy-apps.nix` 注释。
 - 部署后若需长期开机直进桌面，可把 greetd 的 autologin 配置从临时（`/run`）迁到持久配置（见 `08` §6/§7）。
-- 当前仍存在的已知问题（DSH 桌面花屏、Electron 版本落后、SSH 密钥类型限制等）与各自的复查条件，
+- 当前仍存在的已知问题（Electron 版本落后、SSH 密钥类型限制等）与各自的复查条件，
   集中在 [`21-known-issues.md`](21-known-issues.md)。
+- DSH 桌面的图片花屏已本地修复（2026-12-11，默认改走 X11 后端、GPU 加速保留），见
+  [`20-dsh-desktop.md`](20-dsh-desktop.md) §20.8。
 
 
 ### 8.8 DeepSeek Harness 桌面（原生 Nix 包，2026-12-11 起）
@@ -427,8 +429,8 @@ Electron 43.7.7 + 随包 dsh 内核（带锁文件、`npm ci` 可复现），内
   本机 PATH / 用户目录里的 dsh 不再被优先使用；设置里显式选过「本地内核」也只会被忽略、不会被改写。
   本机 dsh 与桌面版从此无关，`npm update -g` 不再影响桌面版（原先「先不要升级本机 dsh」的提醒不再适用）；
   说明与验证见 [`20-dsh-desktop.md`](20-dsh-desktop.md) §20.9。
-- 已知问题：Electron 43.7.7 的 GPU 进程在本机启动即崩，退回软件渲染后图片区域花屏——见
-  [`21-known-issues.md`](21-known-issues.md)，上游材料在 `20-dsh-desktop.md` §20.8。
+- 花屏已修复（2026-12-11）：GPU 进程在 Wayland 下崩溃导致的图片花屏，通过默认改走 X11 后端
+  解决、GPU 加速保留——见 [`21-known-issues.md`](21-known-issues.md) §21.1 与 `20-dsh-desktop.md` §20.8。
 
 打包、验证、发布的完整记录与待办见 [`20-dsh-desktop.md`](20-dsh-desktop.md)。
 
@@ -468,7 +470,7 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 | 开机后无法登录：SSH 能握手认证但不派生会话（命令无输出），`systemctl` 报「传输端点尚未连接」，网页类服务仍 200 | 新代次启动时 PID 1（systemd）异常——重型变体闭包实测出现过一次 | 断电重启，在启动菜单**选上一个可用代次**（如桌面代次 Gen 4，不要选默认的新代次）；恢复后 `journalctl -b -1` 取卡死时刻日志再排查（`08` §11 有本次事件的完整记录） |
 
 | DSH 桌面双击后停在启动失败页 | 桌面应用只用随包内核（2026-12-11 起），与「本机执行过 `npm update -g @deepseek-ai/dsh`」无关 | 看桌面日志里内核进程入口是否指向包内 `resources/dsh`；仍起不来按 [`20-dsh-desktop.md`](20-dsh-desktop.md) 排查（背景见 8.8） |
-| DSH 桌面文字正常、图片区域是噪点（花屏） | Electron 43.7.7 龙芯移植版的 GPU 进程启动即崩，退回软件渲染后的显示问题 | 见 [`21-known-issues.md`](21-known-issues.md)：等上游修复；设 `TAURI_RUNTIME_ELECTRON_ARGS=--disable-gpu` 可避开启动时的三次崩溃（不治花屏） |
+| 插图区域雪花噪点（历史现象） | 曾因 GPU 进程在 Wayland 下崩溃退回软件渲染；已本地修复（2026-12-11），默认改走 X11 后端、GPU 加速保留 | 见 [`21-known-issues.md`](21-known-issues.md) §21.1 与 [`20-dsh-desktop.md`](20-dsh-desktop.md) §20.8；维护指引在 `nixos/scripts/dsh-desktop/README.md` |
 
 ## 10. 文档索引
 

@@ -36,8 +36,10 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | 上游反馈 | ✅ 8 条 issue / 6 个上游 | `docs/09-upstream-feedback.md` |
 | 推送 GitHub | ✅ 已完成 | https://github.com/HougeLangley/LoongArch64-NixOS |
 
-> 仍然存在的已知问题（DSH 桌面花屏、Electron 版本落后、SSH 密钥类型限制等）与各自的临时规避、
+> 仍然存在的已知问题（Electron 版本落后、SSH 密钥类型限制等）与各自的临时规避、
 > 复查条件、负责人，见 [`docs/21-known-issues.md`](docs/21-known-issues.md)。
+> DSH 桌面的图片花屏已本地修复（2026-12-11，默认改走 X11 后端、GPU 加速保留），见
+> [`docs/20-dsh-desktop.md`](docs/20-dsh-desktop.md) §20.8。
 
 ## 二进制缓存与自动更新（可选基础设施，已运行）
 
@@ -120,7 +122,7 @@ nixpkgs 锁定提交 6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792
 | QQ 3.2.35 | ✅ 实机运行（扫码登录界面） | 同上 |
 | LibreOffice（无 Java） | ✅ 源码构建并运行（中文渲染、编辑、保存实测） | 替代已弃用的 WPS 365；不依赖 openjdk，构建产物见 docs/07-caelestia-build.md §12 |
 | telegram-desktop 7.4.4 | ✅ 源码构建并运行 | 龙芯上 GCC 不稳定（三次崩溃位置互不相同），改用 clang 21.1.8 stdenv 构建；unstable 缓存另有 7.4.7 可持续更新（见 `docs/15-unstable.md`） |
-| DeepSeek Harness 桌面 | ✅ 原生 Nix 包运行（0.34.0，已装进台式机系统） | 上游桌面版运行时是 Electron（龙芯用社区移植版 43.7.7），且 DSH 内核的 `node-addon-*` 原生模块只发 x64/arm64 预编译件。本仓库把宿主与内核全部从源码打成 Nix 包（配方 `nixos/packages/deepseek-harness-desktop/`，龙芯补丁在 `nixos/patches/dsh-electron-loongarch/` 与 `nixos/patches/dsh-node-addon-loongarch/`），布局与官方离线包一致、随包带内核。**旧的 Firefox 套壳启动器已从系统移除**，应用菜单「DeepSeek Harness」是唯一入口。桌面应用只用随包自带的 dsh 内核，不依赖本机用户目录里的 dsh（2026-12-11 起龙芯宿主补丁关闭了本地内核探测），`npm update -g @deepseek-ai/dsh` 不会再让桌面版起不来——原先「先不要升级本机 dsh」的提醒不再适用于桌面版（说明与验证见 `docs/20-dsh-desktop.md` §20.9）。已知问题：GPU 进程崩溃导致图片区域花屏，见 `docs/21-known-issues.md` |
+| DeepSeek Harness 桌面 | ✅ 原生 Nix 包运行（0.34.0，已装进台式机系统） | 上游桌面版运行时是 Electron（龙芯用社区移植版 43.7.7），且 DSH 内核的 `node-addon-*` 原生模块只发 x64/arm64 预编译件。本仓库把宿主与内核全部从源码打成 Nix 包（配方 `nixos/packages/deepseek-harness-desktop/`，龙芯补丁在 `nixos/patches/dsh-electron-loongarch/` 与 `nixos/patches/dsh-node-addon-loongarch/`），布局与官方离线包一致、随包带内核。**旧的 Firefox 套壳启动器已从系统移除**，应用菜单「DeepSeek Harness」是唯一入口。桌面应用只用随包自带的 dsh 内核，不依赖本机用户目录里的 dsh（2026-12-11 起龙芯宿主补丁关闭了本地内核探测），`npm update -g @deepseek-ai/dsh` 不会再让桌面版起不来——原先「先不要升级本机 dsh」的提醒不再适用于桌面版（说明与验证见 `docs/20-dsh-desktop.md` §20.9）。图片花屏已本地修复（2026-12-11：默认改走 X11 后端、GPU 加速保留），见 `docs/20-dsh-desktop.md` §20.8 |
 
 实机截图：[微信登录](docs/images/34-wechat-login-loongarch64.png)、[QQ 登录](docs/images/34-qq-login-loongarch64.png)、[LibreOffice 中文渲染](docs/images/51-libreoffice-headless-zh-render.png)、[LibreOffice Writer](docs/images/52-writer-committed.png)、[telegram 欢迎页](docs/images/34-telegram-welcome-loongarch64.png)、[DSH 原生运行](docs/images/44-dsh-native-gui.png)。兼容层原理、模块签名踩坑、四轮编译对照见 [docs/07 §12](docs/07-caelestia-build.md)，新旧世界 ABI 与调研过程见 [docs/11](docs/11-app-research.md)。
 
