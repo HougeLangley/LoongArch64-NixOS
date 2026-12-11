@@ -1,8 +1,8 @@
 # 07 — Caelestia 桌面与 v2rayA 配方、构建记录
 
-- 日期：2026-11-28（#16）；2026-11-29 更新（#21、#25、#29）；2026-11-30 更新（#34）
+- 日期：2026-11-28；2026-11-29 更新；2026-11-30 更新
 - 执行：玄策（编程）
-- 关联任务：#16 扩展 NixOS 配方构建 caelestia 桌面与 v2rayA（总卡 #14 的配方部分）；#21 v2raya 升级到官方 2.5.16（§6）；#25 桌面中文化 / Thunar 可读性 / fcitx5 + WowType（§11）；#34 旧世界兼容层 + 微信/QQ/WPS + telegram（§12）
+- 关联任务：caelestia 桌面与 v2rayA 配方构建（2026-11-28 起）；v2raya 升级到官方 2.5.16 见 §6；桌面中文化 / Thunar 可读性 / fcitx5 + WowType 见 §11；旧世界兼容层 + 微信/QQ/WPS + telegram 见 §12
 - 机器：`ssh root@192.168.50.14`（龙芯 3A6000，已装好 NixOS 27.05，见 `02-build.md` / `03-install.md`）
 - 配方依据：`06-caelestia-probe.md`（青岚的探测结论）+ Human 的 x86_64 NixOS 文档包（Yoga-14-ILL10-20261128.zip）
 - 长命令全部在目标机的 tmux 会话里执行（Human 要求）
@@ -10,7 +10,7 @@
 本文所有输出均为目标机实测摘录。复现入口见 §9。
 
 > ⚠️ **照搬本配方前必读「显示器配置（必读）」一节（紧跟在结果一览之后）。** 配方把显示器模式**写死**在
-> `nixos/dots/hypr-user.lua`（HDMI-A-1、2560x1440@144，#41 起；不稳时退 @120），这是本机那台小米 2560×1440 显示器的值。你的显示器、
+> `nixos/dots/hypr-user.lua`（HDMI-A-1、2560x1440@144，2026-11-30 起；不稳时退 @120），这是本机那台小米 2560×1440 显示器的值。你的显示器、
 > 你的视频接口很可能不同——不改这一行，轻则那一行不生效，重则黑屏/显示器报「无信号」「超范围」。改法、查法、
 > 黑屏后的三种恢复方法都在那一节里。
 
@@ -19,34 +19,34 @@
 | 项目 | 结果 |
 |---|---|
 | NixOS / nixpkgs | `27.05.20261127.6aa9dfb (Axolotl)`，nixpkgs `loongson-community/nixpkgs` loong-master 锁定 `6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792`（与基础系统同一提交）；home-manager 锁定 `5f5abf5eb8de62d954232f3797b5bf4505656b91` |
-| **新系统闭包 store path** | **#34 后（#29 内容 + 旧世界兼容内核模块 la_ow_syscall，部署用这个）：`/nix/store/sdl8017sa1pi685bxj4y65n6z3bdrasj-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**；#29（显示器固化）：`/nix/store/3yqyj5f3qxw9hacdi0pn93kaww8j7k11-…`；#25（中文化 + Thunar 可读 + fcitx5/WowType）：`/nix/store/j77fcska492zibzffs60dy4yhdq756bn-…`；#21（v2raya 2.5.16）：`/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-…`；#16 原版（v2raya 2.2.7.5）：`/nix/store/ws4jfvci6fsj7181hp7x8k8rwxccsa82-…`（二者名字后缀相同，均已不是最新） |
+| **新系统闭包 store path** | **2026-11-30 版（2026-11-29 内容 + 旧世界兼容内核模块 la_ow_syscall，部署用这个）：`/nix/store/sdl8017sa1pi685bxj4y65n6z3bdrasj-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**；2026-11-29（显示器固化）：`/nix/store/3yqyj5f3qxw9hacdi0pn93kaww8j7k11-…`；2026-11-29（中文化 + Thunar 可读 + fcitx5/WowType）：`/nix/store/j77fcska492zibzffs60dy4yhdq756bn-…`；2026-11-29（v2raya 2.5.16）：`/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-…`；2026-11-28 原版（v2raya 2.2.7.5）：`/nix/store/ws4jfvci6fsj7181hp7x8k8rwxccsa82-…`（二者名字后缀相同，均已不是最新） |
 | 构建命令 | tmux 里：`nix build . --out-link /root/result-desktop --print-build-logs --max-jobs 3 --cores 3 --keep-going --option substituters "https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store"`（客户端环境先 export 代理） |
-| 构建结果 | #16：`BUILD_EXIT=0`，BUILD_END 2026-11-28T14:39:00Z；#21 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-28T15:25:32Z；#25 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T10:32:59Z；#29 增量重建：`BUILD_EXIT=0`，BUILD_END 2026-11-29T13:01:28Z；#34：`BUILD_EXIT=0`，2026-11-30T03:34:31Z；五次 `nix flake check` 都 `all checks passed!` |
-| 闭包规模 | #34 后 1803 个 store path，NAR 合计 20,024,566,264 字节（比 #29 只多内核模块与模块树）；#25 后 1802 个 store path，NAR 合计 20,016,014,736 字节（约 20.0 GB）；与 #17 已部署闭包逐名对比只多了 8 类路径（wowtype、adw-gtk3-dark-compat、gnome-themes-extra、fcitx5-profile、HM 的 gtk settings.ini/gtkrc、wowtype-config 的 python 环境），firefox 包装器与 glibc-locales 同名换路径 |
+| 构建结果 | 2026-11-28 首次构建：`BUILD_EXIT=0`，BUILD_END 2026-11-28T14:39:00Z；2026-11-28 增量重建（v2raya 2.5.16）：`BUILD_EXIT=0`，BUILD_END 2026-11-28T15:25:32Z；2026-11-29 增量重建（中文化）：`BUILD_EXIT=0`，BUILD_END 2026-11-29T10:32:59Z；2026-11-29 增量重建（显示器固化）：`BUILD_EXIT=0`，BUILD_END 2026-11-29T13:01:28Z；2026-11-30（旧世界兼容层）：`BUILD_EXIT=0`，2026-11-30T03:34:31Z；五次 `nix flake check` 都 `all checks passed!` |
+| 闭包规模 | 2026-11-30 版 1803 个 store path，NAR 合计 20,024,566,264 字节（比 2026-11-29 显示器固化版只多内核模块与模块树）；中文化版 1802 个 store path，NAR 合计 20,016,014,736 字节（约 20.0 GB）；与已部署闭包逐名对比只多了 8 类路径（wowtype、adw-gtk3-dark-compat、gnome-themes-extra、fcitx5-profile、HM 的 gtk settings.ini/gtkrc、wowtype-config 的 python 环境），firefox 包装器与 glibc-locales 同名换路径 |
 | 内核 / initrd | `linux-7.3.6/vmlinuz.efi` 23.7 MB + initrd 26.2 MB ≈ 50 MB/代（ESP 2 GiB 足够） |
-| 桌面组件版本 | hyprland 0.57.2、quickshell 0.3.2、caelestia-shell 1.0.0（vendor rev 77a7e1e7）、caelestia-cli（rev ea4cc5e2）、m3shapes 1.0.0（rev 32ad9ce）、qtengine 0.2.4、xdg-desktop-portal-hyprland 1.5.0、greetd 0.10.3 + cage 0.3.1 + foot 1.28.0 + tuigreet 0.11.2（打补丁）、fcitx5 5.1.23 + fcitx5-chinese-addons + **WowType 0.7.14（#25）**、firefox 161.0 **+ 官方 zh-CN 语言包（#25）**、Qt 6.12.0 |
-| 国产应用 / 旧世界兼容（#34） | 内核模块 `la_ow_syscall`（AOSC，kmodigest 签名，`boot.extraModulePackages` + `boot.kernelModules`）进主系统；`liblol` 用户空间 + 微信 / QQ / WPS（官方 LoongArch64 包重打包，ELF 改由 liblol 加载器启动）+ telegram-desktop（clang 21.1.8 构建）进 `loongarch64-heavy` 变体；六款逐个 EXIT=0，微信 / QQ / WPS / telegram 均在目标机真实运行到登录 / 欢迎界面（§12） |
-| 语言 / 主题（#25） | `locale.conf`：LANG=LC_CTYPE=LC_MESSAGES=LC_TIME=zh_CN.UTF-8，会话 `LANGUAGE=zh_CN:zh`；GTK 主题名 `adw-gtk3-dark` 由 `adw-gtk3-dark-compat`（= Adwaita-dark）提供，home-manager 写 `gtk-3.0/settings.ini`；fcitx5 默认输入法列表 keyboard-us / pinyin / wowtype，默认拼音 |
-| v2rayA | **v2raya 2.5.16（官方最新 release，2026-11-18）+ 自带 v2raya_core 2.5.16（based on xray-core 26.10.31）+ v2raya-assets（geoip.dat / geosite.dat）**，由本仓库 `packages/v2raya` 从官方源码构建、`upstreamV2raya` overlay 接入 `services.v2raya` 模块（#21，§6）。#16 原版用 nixpkgs 2.2.7.5 + 外部 v2ray-core 5.49.0，已被替换 |
+| 桌面组件版本 | hyprland 0.57.2、quickshell 0.3.2、caelestia-shell 1.0.0（vendor rev 77a7e1e7）、caelestia-cli（rev ea4cc5e2）、m3shapes 1.0.0（rev 32ad9ce）、qtengine 0.2.4、xdg-desktop-portal-hyprland 1.5.0、greetd 0.10.3 + cage 0.3.1 + foot 1.28.0 + tuigreet 0.11.2（打补丁）、fcitx5 5.1.23 + fcitx5-chinese-addons + **WowType 0.7.14**、firefox 161.0 **+ 官方 zh-CN 语言包**、Qt 6.12.0 |
+| 国产应用 / 旧世界兼容 | 内核模块 `la_ow_syscall`（AOSC，kmodigest 签名，`boot.extraModulePackages` + `boot.kernelModules`）进主系统；`liblol` 用户空间 + 微信 / QQ / WPS（官方 LoongArch64 包重打包，ELF 改由 liblol 加载器启动）+ telegram-desktop（clang 21.1.8 构建）进 `loongarch64-heavy` 变体；六款逐个 EXIT=0，微信 / QQ / WPS / telegram 均在目标机真实运行到登录 / 欢迎界面（§12） |
+| 语言 / 主题 | `locale.conf`：LANG=LC_CTYPE=LC_MESSAGES=LC_TIME=zh_CN.UTF-8，会话 `LANGUAGE=zh_CN:zh`；GTK 主题名 `adw-gtk3-dark` 由 `adw-gtk3-dark-compat`（= Adwaita-dark）提供，home-manager 写 `gtk-3.0/settings.ini`；fcitx5 默认输入法列表 keyboard-us / pinyin / wowtype，默认拼音 |
+| v2rayA | **v2raya 2.5.16（官方最新 release，2026-11-18）+ 自带 v2raya_core 2.5.16（based on xray-core 26.10.31）+ v2raya-assets（geoip.dat / geosite.dat）**，由本仓库 `packages/v2raya` 从官方源码构建、`upstreamV2raya` overlay 接入 `services.v2raya` 模块（2026-11-29 升级，见 §6）。原版用 nixpkgs 2.2.7.5 + 外部 v2ray-core 5.49.0，已被替换 |
 | 工具链 | gcc 16.2.0 / clang+llvm 21.1.8 / go 1.27.4 / rustc 1.99.1（全部进 `environment.systemPackages`） |
 | 已启用的服务（闭包内核实） | graphical.target: greetd；multi-user.target: sshd、dhcpcd、v2raya、docker、avahi-daemon、home-manager-user |
 | 用户层（home-manager） | `caelestia`、`caelestia-shell`、`firefox`（noGtkIm 包装）、`xrdb` 进 `~/.nix-profile/bin`；`~/.config/caelestia/{hypr-user.lua,hypr-vars.lua}` 托管链接；activation 含 `installCaelestiaDots`（dots 源 `caelestia-dots/caelestia@66125ba4` 在闭包里） |
 | greetd 配置（避坑 #47 核实） | `greetd.toml` 的 `command` 是单行：`cage -s -- foot -F -f 'monospace:size=14' -- tuigreet --time --asterisks --cmd start-hyprland`；`start-hyprland` 由 `programs.hyprland.withUWSM = true` 提供 |
 | 密码 | `users-groups.json` 含 user 条目；哈希即 `modules/users.nix` 的值（`nix eval` 核对）；明文未出现在任何文件 |
 | SSH | `PasswordAuthentication no`、`PermitRootLogin prohibit-password`（闭包内 sshd_config 核实） |
-| 评估验证 | 默认闭包不含 thunderbird/krita/telegram（0 条路径）；`loongarch64-heavy` 变体含 8 条；#21 后闭包不含 v2raya-2.2.7.5 / v2ray-core-5.49.0 |
+| 评估验证 | 默认闭包不含 thunderbird/krita/telegram（0 条路径）；`loongarch64-heavy` 变体含 8 条；升级后闭包不含 v2raya-2.2.7.5 / v2ray-core-5.49.0 |
 
 ## 显示器配置（必读）——照搬配方前先改这一行
 
 **为什么单列一节**：Human 明确要求「公开到 GitHub 的文档和原码要详细提醒用户：完全套用要担心显示器不亮」。
-Hyprland 的显示器模式是配方的一部分；本仓库为了「始终以原生最高分辨率运行」把它写死了（#29），而不是交给
+Hyprland 的显示器模式是配方的一部分；本仓库为了「始终以原生最高分辨率运行」把它写死了（2026-11-29 固化），而不是交给
 `preferred` 自动选择。写死的值只对本机那台显示器正确。
 
 ### 这一行在哪
 
 ```
 nixos/dots/hypr-user.lua
-└── hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@144", position = "auto", scale = 1 })   # #41：144Hz；不稳退 @120（见下）
+└── hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@144", position = "auto", scale = 1 })   # 144Hz；不稳退 @120（见下）
 ```
 
 它由 home-manager 托管成 `~/.config/caelestia/hypr-user.lua`（只读链接），在 Caelestia dots 的 `hyprland.lua` 里
@@ -93,21 +93,21 @@ hyprctl keyword monitor ",preferred,auto,1"              # 恢复为自动
    对任何显示器都是安全值。应急时也可以先把 `~/.config/caelestia/hypr-user.lua` 这个只读链接换成一份不含该行的普通文件
    （`rm` 掉链接再写文件，不影响 store），下一次 rebuild 会重新托管。
 
-### 本机的实测数据（2026-11-29，#29）
+### 本机的实测数据（2026-11-29 显示器固化）
 
 - EDID：厂商 `XMI`、型号 10161、`Display Product Name: 'Mi Monitor'`，范围 48–144 Hz V、71–214 kHz H、最大点时钟 600 MHz。
 - 首选时序：`DTD 1: 2560x1440 59.950550 Hz`；内核 DRM 枚举出的 2560x1440 模式：59.95（preferred）/ 99.95 / 120.00 / 143.98 Hz；
   更高分辨率没有——**2560×1440 就是这台显示器的原生最高分辨率**。
 - 当前运行：Hyprland 日志 `Modesetting HDMI-A-1 with 2560x1440@59.95Hz`；grim 截图为 2560×1440。
-- #29 时固化的是 59.95（首选时序）；**#41（2026-11-30）起默认改为 `@144`**，实测与回退见下节「高刷（144Hz）」。
+- 2026-11-29 固化的是 59.95（首选时序）；**2026-11-30 起默认改为 `@144`**，实测与回退见下节「高刷（144Hz）」。
 
-#### 高刷（144Hz，#41）
+#### 高刷（144Hz，2026-11-30 起）
 
 - 配方：`nixos/dots/hypr-user.lua` 的 `mode = "2560x1440@144"`（Hyprland 取最接近的 143.98Hz 档）。
 - 实测（目标机，heavy 变体 test 切换 + `hyprctl reload` 后）：`hyprctl monitors` → `2560x1440@143.98100 at 0x0`（Xiaomi Mi Monitor，scale 1）；
   `glxgears -fullscreen -geometry 2560x1440`（nixpkgs `mesa-demos`，经 XWayland）→ **144.27 / 143.997 / 143.998 FPS**（垂直同步锁在 144 档；
   59.95Hz 时只会是 ~60）；`glmark2 --size 2560x1440 -b build:use-vbo=false` → 1073 FPS（GL_RENDERER: AMD Radeon RX 560 / radeonsi ACO，GPU 余量充足）。
-- 稳定性：切换后 10 分钟观察记录见 #41 Thread（hyprctl 刷新率、grim 截图、Hyprland 日志错误、内核 DRM 消息、客户端数）。
+- 稳定性：切换后 10 分钟的观察记录（2026-11-30：hyprctl 刷新率、grim 截图、Hyprland 日志错误、内核 DRM 消息、客户端数）。
 - **不同步 / 闪屏 / 黑屏时回退**：把 `@144` 改成 `@120`（EDID 还有 99.95 / 59.95 档）。HDMI 带宽是首要嫌疑：2560x1440@144 需要约 600 MHz 像素时钟，
   老线材（非 High Speed / 认证线）或转接头会在高刷下失同步；DP 线不存在这个问题。显示器 OSD 报"超出范围 / Out of Range"也是同一原因。
 - **运行时切换的坑**：Hyprland 0.57.2 里 `hyprctl keyword monitor HDMI-A-1,2560x1440@144,0x0,1` 回 "unknown request" 且**不会被处理**
@@ -115,11 +115,11 @@ hyprctl keyword monitor ",preferred,auto,1"              # 恢复为自动
   `hyprctl reload`（HM 托管的 `~/.config/caelestia/hypr-user.lua` 是只读链接，改配方 → `nixos-rebuild test/switch` → reload）。
 - 新配置用 `Hyprland --verify-config -c …/hyprland.lua` 离线校验：`config ok`（exit 0）。
 
-#### 换卡后实测（RX580 / HDMI，2026-12-03，#67 收尾，R9）
+#### 换卡后实测（RX580 / HDMI，2026-12-03，R9）
 
 - **硬件变化**：GPU 换成 Radeon RX 580 2048SP（Polaris 20）；显示器改接 **HDMI-A-1**（旧卡时期是 DP）。amdgpu 3.64 / DCE 11.2 初始化正常，Hyprland 用 radeonsi（非 llvmpipe）。
 - **症状**：登录后**全黑屏**；但合成器、图层（caelestia-background/drawers）、quickshell 进程都正常，`grim` 截图却挂起——说明问题在显示链路而非渲染/配置。
-- **根因**：配方 `mode = "2560x1440@120"`（#41 时代 DP 下的高刷值）。换到 HDMI 后该模式超出链路能力 → 物理黑屏（`hyprctl monitors` 显示 119.998Hz 但屏无信号）。
+- **根因**：配方 `mode = "2560x1440@120"`（2026-11-30 时代 DP 下的高刷值）。换到 HDMI 后该模式超出链路能力 → 物理黑屏（`hyprctl monitors` 显示 119.998Hz 但屏无信号）。
 - **当时处置**：改成 `mode = "2560x1440@59.95"` → 重启后 `hyprctl monitors` = 59.951Hz、`grim` 截图正常（caelestia 壁纸+dock+通知）；同时为台式机加了 greetd 自动登录（`modules/desktop/autologin.nix`，只在 `nixosConfigurations.loongarch64` 启用）。
 - **2026-12-03 晚（Human 决定自测高刷）**：配方改回 `@120`（commit `b053d16`），`nixos-rebuild switch` 已生效（home-manager 激活的 `~/.config/caelestia/hypr-user.lua` 指向 store 里含 `@120` 的版本）；**重启或注销重登后生效**。
 - **回退（一条命令）**：把 `nixos/dots/hypr-user.lua` 的 `@120` 改回 `@59.95`，执行
@@ -133,12 +133,12 @@ hyprctl keyword monitor ",preferred,auto,1"              # 恢复为自动
 
 ```
 nixos/
-├── flake.nix                      + home-manager 输入；vendor 三包的 callPackage 与 shell↔cli 解环；三个 overlay：loongarchFixes（cpptrace 关单测）/ chinaNetworkFixes（prefetch-yarn-deps 走代理）/ upstreamV2raya（#21）
+├── flake.nix                      + home-manager 输入；vendor 三包的 callPackage 与 shell↔cli 解环；三个 overlay：loongarchFixes（cpptrace 关单测）/ chinaNetworkFixes（prefetch-yarn-deps 走代理）/ upstreamV2raya
 │                                  outputs: default(系统闭包) / loongarch64-heavy / heavy-apps / caelestia-shell / caelestia-cli / m3shapes / 安装工具 / checks
 ├── flake.lock                     + home-manager 节点（nixpkgs 节点不变：rev 6aa9dfb5…）
 ├── configuration.nix              + kernel / desktop/* / services/v2raya / home-manager 模块（不含 heavy-apps）
 ├── hardware-configuration.nix     + hardware.graphics.enable + enableRedistributableFirmware（AMD RX 460 需要）
-├── modules/kernel.nix             linuxPackages_latest（7.3.6）+ gcc/gdb/cmake/ninja/pkg-config/clang/llvm/go/rustc/cargo；#34：加载 la_ow_syscall 内核模块
+├── modules/kernel.nix             linuxPackages_latest（7.3.6）+ gcc/gdb/cmake/ninja/pkg-config/clang/llvm/go/rustc/cargo；加载 la_ow_syscall 内核模块
 ├── modules/desktop/hyprland.nix   programs.hyprland、greetd→cage→foot→tuigreet（含龙芯补丁包装）、xdg-desktop-portal、
 │                                  polkit、gnome-keyring、libinput、udisks2/gvfs/tumbler、thunar、dconf、qt.enable、
 │                                  QT_QPA_PLATFORMTHEME=qtengine、upower、avahi、samba-wsdd、gpu-screen-recorder、docker（nix-ld 龙芯不可构建，未启用）
@@ -151,13 +151,13 @@ nixos/
 ├── modules/home.nix               home-manager：programs.caelestia（不托管 settings）、dots 两文件覆写（hypr-user.lua 含写死的显示器模式，见「显示器配置（必读）」）、fcitx5 图标兜底、
 │                                  hyprland-session.target、dots 本体「不存在才复制」的 activation
 ├── modules/users.nix              user / root：公钥、密码哈希（Human 指定值）、组（wheel/video/input/docker）、fish
-├── packages/v2raya/default.nix            #21：v2raya 2.5.16 + v2raya_core 2.5.16，从官方 v2rayA/v2rayA 源码构建（AGPL-3.0 / MPL-2.0）
-├── packages/wowtype/default.nix            #25：WowType 0.7.14（vendor 上游 nix/package.nix，src 换 fetchFromGitHub tag）
-├── packages/firefox-zh-cn/default.nix      #25：Firefox 包装层追加官方 zh-CN 语言包 + intl.locale.requested 默认值
-├── packages/adw-gtk3-dark-compat/default.nix  #25：名为 adw-gtk3-dark 的主题 = Adwaita-dark（gnome-themes-extra）的符号链接
-├── packages/la-ow-syscall/default.nix    #34：AOSC 的旧世界系统调用兼容内核模块（针对 linuxPackages_latest，kmodigest 签名）
-├── packages/liblol/default.nix            #34：AOSC liblol 用户空间预加载库（旧世界 ABI 符号版本兼容）
-├── packages/{qq,wechat,wps-office}/default.nix  #34：官方 LoongArch64 包重打包，ELF 改由 liblol 加载器启动（heavy 变体）
+├── packages/v2raya/default.nix            v2raya 2.5.16 + v2raya_core 2.5.16，从官方 v2rayA/v2rayA 源码构建（AGPL-3.0 / MPL-2.0）
+├── packages/wowtype/default.nix            WowType 0.7.14（vendor 上游 nix/package.nix，src 换 fetchFromGitHub tag）
+├── packages/firefox-zh-cn/default.nix      Firefox 包装层追加官方 zh-CN 语言包 + intl.locale.requested 默认值
+├── packages/adw-gtk3-dark-compat/default.nix  名为 adw-gtk3-dark 的主题 = Adwaita-dark（gnome-themes-extra）的符号链接
+├── packages/la-ow-syscall/default.nix    AOSC 的旧世界系统调用兼容内核模块（针对 linuxPackages_latest，kmodigest 签名）
+├── packages/liblol/default.nix            AOSC liblol 用户空间预加载库（旧世界 ABI 符号版本兼容）
+├── packages/{qq,wechat,wps-office}/default.nix  官方 LoongArch64 包重打包，ELF 改由 liblol 加载器启动（heavy 变体）
 ├── packages/m3shapes/default.nix          vendor github:soramanew/m3shapes@32ad9ce（Apache-2.0）
 ├── packages/caelestia-shell/default.nix   vendor github:caelestia-dots/shell@77a7e1e7（GPL-3.0）
 ├── packages/caelestia-cli/default.nix     vendor github:caelestia-dots/cli@ea4cc5e2（GPL-3.0）
@@ -206,7 +206,7 @@ dots 仓库（`caelestia-dots/caelestia@66125ba4`，narHash `sha256-NNLicFSXQdcc
 两个覆写文件 `hypr-user.lua` / `hypr-vars.lua` 由 home-manager 托管成只读链接（它们只是输入）。
 `programs.caelestia.settings` 刻意不设：shell.json 由 shell 自己写回（Human 避坑 #26）。
 
-## 3. 内核与工具链（总卡 #14 第 3 点）
+## 3. 内核与工具链
 
 > **对 docs/06 的勘误（以本文为准）**：docs/06 §6 写「`linuxPackages_latest` 属性不存在、6.18.65 即最新」不准确——
 > `nix eval …version` 能求值不代表闭包能构建，反过来也可能漏掉可用项；dry-run 实测 `linuxPackages_latest` = **7.3.6** 且全部命中缓存。
@@ -297,7 +297,7 @@ xdg-desktop-portal-hyprland 1.5.0、greetd 0.10.3、tuigreet 0.11.2（打补丁�
 2. **这版 nixpkgs 的 `runCommand` 派生项不执行 `postBuild`**：`overrideAttrs (o: { postBuild = …; })` 静默无效（目标机用最小实验证实：
    同样的命令接到 `buildCommand` 后面才生效）。给 tuigreet 的 vendored 依赖打补丁时踩到，第一次改完 vendor 目录里文件纹丝不动。
 
-## 6. v2rayA（总卡 #14 第 5 点；#21 按 Human 指令升到官方最新）
+## 6. v2rayA（2026-11-29 按 Human 指令升到官方最新）
 
 ### 6.0 现状：v2raya 2.5.16 + 自带核心，从官方仓库源码构建
 
@@ -327,7 +327,7 @@ xdg-desktop-portal-hyprland 1.5.0、greetd 0.10.3、tuigreet 0.11.2（打补丁�
 
 ### 6.1 来源与版本实证（Human 验收口径，目标机 `nix derivation show` 实取）
 
-**#21 后（v2raya 2.5.16，闭包 i1smfjlw…）**：
+**升级后（v2raya 2.5.16，闭包 i1smfjlw…）**：
 
 ```
 $ P=/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-nixos-system-loongarch64-27.05.20261127.6aa9dfb
@@ -342,16 +342,16 @@ $ nix derivation show $(nix-store -q --deriver /nix/store/k2d1v52v…-source) | 
 $ …v2raya-2.5.16.drv   ldflags → -s -w -X github.com/v2rayA/v2rayA/conf.Version=2.5.16 -buildid=
 $ …v2raya-core-2.5.16.drv ldflags → -s -w -X main.Version=2.5.16 -buildid=   subPackages → ./main
 $ grep -o "export V2RAY_LOCATION_ASSET=[^ ]*" …/bin/v2rayA   → …-v2raya-assets（geoip.dat 23.9 MB / geosite.dat 2.4 MB）
-$ 闭包逐名对比 #16 闭包：只有 assets/v2raya-2.2.7.5/v2ray-assets/v2ray-core-5.49.0 → v2raya-2.5.16/v2raya-assets/v2raya-core-2.5.16 变化
+$ 闭包逐名对比首次构建闭包：只有 assets/v2raya-2.2.7.5/v2ray-assets/v2ray-core-5.49.0 → v2raya-2.5.16/v2raya-assets/v2raya-core-2.5.16 变化
 ```
 
 结论：闭包里的 v2rayA 与 v2raya_core 都由 **官方上游仓库 github.com/v2rayA/v2rayA 的 v2.5.16 tag 源码**经 `buildGoModule` 构建，
 版本号与 API 实取的最新 release 一致，无中间源、无替代。
 
-**#16 原版（v2raya 2.2.7.5，闭包 ws4jfvci…，已被 #21 替换，保留作历史）**：nixpkgs `v2raya-2.2.7.5.drv` 的 src 派生项 URL 为
+**原版（v2raya 2.2.7.5，闭包 ws4jfvci…，已被 2026-11-29 升级替换，保留作历史）**：nixpkgs `v2raya-2.2.7.5.drv` 的 src 派生项 URL 为
 `https://github.com/v2rayA/v2rayA/archive/refs/tags/v2.2.7.5.tar.gz`（owner/repo/rev = v2rayA/v2rayA/refs/tags/v2.2.7.5），
 Go 链接标记 `github.com/v2rayA/v2rayA/conf.Version=2.2.7.5`；观澜与白砚独立实取一致。当时如实记录了「nixpkgs 为 2.2.7.5、
-上游最新 release 为 v2.5.16」的版本差距，Human 据此下达 #21 升级指令。
+上游最新 release 为 v2.5.16」的版本差距，Human 据此下达升级指令（2026-11-29）。
 
 ## 7. 构建过程与问题
 
@@ -388,16 +388,16 @@ error: Cannot build '/nix/store/6dsxz3pgrf5hg05r9nwabc4qslnkfp57-cpptrace-1.0.4.
 | 20:17 | 源码下载不走代理（沙箱里 https_proxy 为空值，直连 55–64 KB/s）；specialisation 把 thunderbird 831 MB 源码拉进主闭包 | 在 nix 客户端环境 export 代理（§5.3）；重件拆成单独 flake 输出 |
 | 20:40 | nix-ld 2.0.7 自带 nolibc 缺 `_auxv` 的 loongarch64 声明 | v1 不启用 nix-ld |
 | 20:45 | eza：rustc 1.99.1 偶发 SIGSEGV；caelestia-cli：hatchling 拒绝 `0-unstable-…` 版本串；v2rayA 2.2.7.5 的 yarn 缓存用 Node 逐包拉、不读代理 | eza 重试即过；后端版本 `SETUPTOOLS_SCM_PRETEND_VERSION = "0.0.0"`；prefetch-yarn-deps 加 `NODE_USE_ENV_PROXY=1` |
-| 22:39 | — | **BUILD_EXIT=0**（#16 闭包 ws4jfvci…） |
+| 22:39 | — | **BUILD_EXIT=0**（2026-11-28 闭包 ws4jfvci…） |
 
-### 7.3 #21 增量重建：v2raya 2.2.7.5 → 2.5.16（23:03–23:25）
+### 7.3 增量重建：v2raya 2.2.7.5 → 2.5.16（2026-11-28 23:03–23:25）
 
 先用 `.#nixosConfigurations.loongarch64.config.services.v2raya.package` 单包烟雾构建（hashloop 3 轮，每轮 30 秒–4 分钟，含 yarn 1000+ 包
 经代理拉取与两个 Go 模块 vendor），通过后 `nix build .` 增量：第一轮 18 个装配项（18 秒）→ 调整资产包装后第二轮 20 个（约 3 分钟，
-含 v2raya service 重编译），得到 i1smfjlw…；`nix flake check` all checks passed。闭包与 #16 逐名对比只有 v2raya 相关 4 项变化，
+含 v2raya service 重编译），得到 i1smfjlw…；`nix flake check` all checks passed。闭包与首次构建逐名对比只有 v2raya 相关 4 项变化，
 验证了增量性。
 
-## 8. 给上游的反馈素材（供 #18 使用）
+## 8. 给上游的反馈素材
 
 1. **caelestia-dots/shell、cli、soramanew/m3shapes**：三个 flake 用 `systems.flakeExposed` 决定平台；说明只要 `inputs.nixpkgs.follows`
    指向龙芯分支即可导出 loongarch64-linux，并附上本仓库 vendor 的三处改动（quickshell 无 withModules 的等价写法、cli 去掉 dart-sass 硬依赖的补丁）。
@@ -416,7 +416,7 @@ error: Cannot build '/nix/store/6dsxz3pgrf5hg05r9nwabc4qslnkfp57-cpptrace-1.0.4.
 7. **loongson-community/nixpkgs / 部署期发现（青岚，docs/08 §3.1）**：nixpkgs 的 ASLR 加固默认 `55-nixos-aslr-entropy.conf` 写
    `vm.mmap_rnd_bits=20`（x86 取值），龙芯 7.3.6 内核实测上限 18（19/20 → EINVAL），导致 systemd-sysctl 失败、switch-to-configuration
    退出码 4、无法切代。配方已加 `boot.kernel.sysctl."vm.mmap_rnd_bits" = 18`（modules/kernel.nix）。值得反馈 loong-master 按架构取值。
-8. **v2rayA 2.5.x 打包经验（#21）**：仓库拆 core/service/gui、只支持自带 v2raya_core；yarn.lock 里 7 条 npmmirror URL、nixpkgs 惯例
+8. **v2rayA 2.5.x 打包经验**：仓库拆 core/service/gui、只支持自带 v2raya_core；yarn.lock 里 7 条 npmmirror URL、nixpkgs 惯例
    改回 yarnpkg；Go 两个模块（go 1.26 / 1.27）。可反馈上游：发布 tag 里把 yarn.lock 统一为官方 registry，省掉打包方的 sed。
 
 ## 9. 复现入口
@@ -435,9 +435,9 @@ nix build . --out-link /root/result-desktop --print-build-logs --max-jobs 3 --co
 nix flake check --option substituters "$SUBS"
 ```
 
-## 10. 给部署卡（#17）的交接
+## 10. 给部署的交接
 
-- 闭包：**#21 后用 `/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**（`/root/result-desktop` 当前指向它；v2raya 2.5.16 自带核心）。#16 原版 ws4jfvci… 的 v2raya 是 2.2.7.5，不要再部署它。
+- 闭包：**2026-11-29 后用 `/nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**（`/root/result-desktop` 当前指向它；v2raya 2.5.16 自带核心）。原版 ws4jfvci… 的 v2raya 是 2.2.7.5，不要再部署它。
 - 部署顺序（保证随时可登录）：
   1. 记录当前代次：`nixos-rebuild list-generations | tail -1`；回滚命令：`sudo nixos-rebuild switch --rollback`。
   2. `sudo nixos-rebuild test --flake /root/nixos#loongarch64 --option substituters "$SUBS"` —— test 模式立即激活但不改默认启动项。
@@ -451,14 +451,14 @@ nix flake check --option substituters "$SUBS"
 - 已知限制（部署后预期现象）：GTK 应用是默认 Adwaita 主题（adw-gtk3 不可构建）；没有 chromium/electron 应用；没有 nix-ld；
   Caelestia shell 的网络小组件不显示状态（没有 NetworkManager）；thunderbird/krita/telegram 需要单独构建 specialisation。
 
-## 11. 桌面中文化、Thunar 深色可读性、fcitx5 拼音 + WowType（#25，2026-11-29）
+## 11. 桌面中文化、Thunar 深色可读性、fcitx5 拼音 + WowType（2026-11-29）
 
 Human 反馈三件事：界面仍是英文；深色模式下 Thunar 文字与背景分不清；输入法要默认能用拼音并集成 WowType
 （https://github.com/Gloridust/WowType）。三项都先在真机取了证再改配方，改完再在真机验证（下文每小节末尾）。
 
 ### 11.1 中文化：根因是 LC_MESSAGES，不是字体或 locale 没装
 
-- 真机取证：会话进程环境 `LANG=zh_CN.UTF-8` 但 **`LC_MESSAGES=en_US.UTF-8`**——这是 #16 时我为了「程序提示用英文」
+- 真机取证：会话进程环境 `LANG=zh_CN.UTF-8` 但 **`LC_MESSAGES=en_US.UTF-8`**——这是首次构建时我为了「程序提示用英文」
   单独设的，而 LC_MESSAGES 恰恰决定应用界面语言，于是 Thunar / Kate / Okular / Gwenview 全部英文。
   这些应用的 zh_CN 翻译文件本来就在闭包里（thunar.mo、kate.qm、okular、gwenview、fcitx5 配置工具 .mo 均核实存在）。
 - 改动（`configuration.nix`）：`i18n.extraLocaleSettings` 的 LC_MESSAGES / LC_CTYPE / LC_TIME 全部 zh_CN.UTF-8；
@@ -526,10 +526,10 @@ Human 反馈三件事：界面仍是英文；深色模式下 Thunar 文字与背
 - Firefox 真机验证：`docs/images/25-firefox-zh.png`（新 profile、不带 user.js、仅靠包装层配置）——「设置 / 账户与同步 /
   主页与启动 / 隐私与安全 / 密码与自动填写 / 外观 / 下载 / 标签页与浏览 / 语言 / 备份 / 导入浏览器数据」全部中文。
 
-### 11.4 给部署卡（#26）的交接
+### 11.4 给部署的交接
 
 - 部署闭包：**`/nix/store/j77fcska492zibzffs60dy4yhdq756bn-nixos-system-loongarch64-27.05.20261127.6aa9dfb`**（`/root/result-desktop` 已指向它）。
-  与 #17 已部署的闭包逐名对比只多 8 类路径（wowtype、adw-gtk3-dark-compat、gnome-themes-extra、fcitx5-profile、
+  与已部署的闭包逐名对比只多 8 类路径（wowtype、adw-gtk3-dark-compat、gnome-themes-extra、fcitx5-profile、
   HM 的 gtk settings.ini / gtkrc、wowtype-config 的 python 环境）；内核仍 7.3.6，v2raya 仍 2.5.16。
 - 切代后需要**重新登录**（或重启）才会生效的三样：locale 环境变量（PAM 注入）、GTK settings.ini（home-manager 激活写的是
   `~/.config/gtk-3.0/settings.ini`，已运行的 GTK 应用要重启）、fcitx5（激活会替换 profile，需 `fcitx5 -r` 或重新登录）。
@@ -541,11 +541,11 @@ Human 反馈三件事：界面仍是英文；深色模式下 Thunar 文字与背
      在输入法列表里切到 WowType 打「zhognguo」（故意按反）出「中国」；`wowtype-config` 能打开设置界面。
 - 注意：激活会把当前「仅 keyboard-us」的 fcitx5 profile 替换成默认列表并在同目录留 `profile.bak.<时间戳>`。
 
-## 12. 旧世界 ABI 兼容层与国产应用落地、telegram 入 heavy（#34，2026-11-30）
+## 12. 旧世界 ABI 兼容层与国产应用落地、telegram 入 heavy（2026-11-30）
 
-背景见 `docs/11-app-research.md`（#30）：微信 / QQ / WPS 的官方龙芯包是"旧世界"ABI，在新世界系统上直接运行报
+背景见 `docs/11-app-research.md`：微信 / QQ / WPS 的官方龙芯包是"旧世界"ABI，在新世界系统上直接运行报
 `GLIBC_2.27 not found`；AOSC-OS 的 liblol（内核模块 la_ow_syscall + 用户空间预加载库）是解法。Human 四项拍板
-（2026-11-30）：① 批准加载 la_ow_syscall；② WPS 用 365 官方版；③ telegram 纳入 heavy-apps；④ deepseek-harness-desktop 立项（#35）。
+（2026-11-30）：① 批准加载 la_ow_syscall；② WPS 用 365 官方版；③ telegram 纳入 heavy-apps；④ deepseek-harness-desktop 立项。
 
 ### 12.1 放置决定
 
@@ -553,10 +553,10 @@ Human 反馈三件事：界面仍是英文；深色模式下 Thunar 文字与背
   它是三款应用运行的前提，必须随启动加载；体积极小（一个 .ko）。
 - **三款应用进 heavy 变体**（`modules/desktop/heavy-apps.nix`）：都是 unfree 的官方闭源二进制重打包，主系统闭包保持"全部自由软件 + 体积最小"；
   三款不需要本地编译，不增加 heavy 变体的编译时间（那里真正耗时的是 thunderbird / krita / telegram）。
-- **deepseek-harness-desktop 接入位**：flake.nix `specialArgs.dsh-desktop = null`，heavy-apps 模块 `lib.optionals (dsh-desktop != null)`——#35 打包完成后把包传进来即自动装上。
-  **#35 一手核实后的更正（2026-11-30）**：dsh-tauri 仓库的 WebView 运行时是 **Electron**（`tauri-runtime-electron` 子模块 + `electron-rs`，
+- **deepseek-harness-desktop 接入位**：flake.nix `specialArgs.dsh-desktop = null`，heavy-apps 模块 `lib.optionals (dsh-desktop != null)`——打包完成后把包传进来即自动装上。
+  **一手核实后的更正（2026-11-30）**：dsh-tauri 仓库的 WebView 运行时是 **Electron**（`tauri-runtime-electron` 子模块 + `electron-rs`，
   默认 Electron 44.7.0；README 原文"旧 WebView2、WKWebView 和 WebKitGTK 兼容实现未迁移"），Electron 官方与 AOSC 都没有 loongarch64 版本，
-  所以它在龙芯上**短期不可行**——#30 里"需自研闭包、工具链可得"的分级是误判（见 docs/11 §3.5 的更正）。接入位保留：上游若让运行时可选
+  所以它在龙芯上**短期不可行**——docs/11 最初"需自研闭包、工具链可得"的分级是误判（见 docs/11 §3.5 的更正）。接入位保留：上游若让运行时可选
   （wry/WebKitGTK）或龙芯出现 Electron 后即可用。替代路线：DSH 本体是 Node、龙芯原生可跑，用 Firefox app 模式做桌面启动器打开 DSH Web GUI。
 
 ### 12.2 内核模块：三个实测才走通的坑
@@ -582,7 +582,7 @@ $ dmesg | grep la_ow   → la_ow_syscall: loading out-of-tree module taints kern
 $ cat /sys/module/la_ow_syscall/version                    → 0.1.1
 ```
 "Failed to find module" 是 NixOS 既定行为：`modprobe` 只在**开机时的系统**（`/run/booted-system/kernel-modules`）的模块树里找，
-新代次新加的树外模块要**重启后**才自动加载（`nixos-rebuild boot`/switch + 重启，由部署卡 #36 做）。本卡用 insmod 验证了模块本身
+新代次新加的树外模块要**重启后**才自动加载（`nixos-rebuild boot`/switch + 重启，由部署环节做）。本卡用 insmod 验证了模块本身
 可用；内核 `CONFIG_MODULE_DECOMPRESS=y` 所以直接 insmod .xz 可以。内核没开 `CONFIG_MODULE_SIG_FORCE`，未强制签名。
 
 ### 12.3 三款应用怎么接 liblol
@@ -619,7 +619,7 @@ telegram-desktop 7.4.4 是 nixpkgs 源码构建（tg_owt、tde2e、tlottie 等 2
 | 3 | GCC 15.3.0 + `ulimit -s unlimited` | 1854/2530 `core/core_settings.h:183`（只是触发一条诊断信息） | `diagnostic_context::diagnostic_impl → internal_error → crash_signal ← ggc_set_mark ← gt_ggc_mx_lang_tree_node`：**打印诊断时的 GC 标记阶段** |
 
 三轮各崩一处、位置互不相同、横跨两个 GCC 版本；第 3 轮在放开栈上限后顺利编过了前两处。这不像某个确定的编译器 bug（确定的 bug 会在同一文件、同一阶段复现），
-更像**龙芯上编译器进程在持续高负载下的不稳定**：同一台机器上 #16 时 rustc 1.99.1 编 eza 偶发 SIGSEGV（重试即过）、tlottie 的计时类单测失败，是同一类现象。
+更像**龙芯上编译器进程在持续高负载下的不稳定**：同一台机器上首次构建时 rustc 1.99.1 编 eza 偶发 SIGSEGV（重试即过）、tlottie 的计时类单测失败，是同一类现象。
 可能的方向（留给后续卡）：① 用 `--keep-failed` 保留的构建现场对崩溃文件做**单文件隔离重编**——能稳定编过说明是并发 / 负载相关（可试 `--cores 1` 串行或限并发），
 稳定复现说明是代码触发（可报 GCC 上游，预处理后的源文件就在现场）；② 换编译器后端；③ 排查机器本身（内存 / 内核 7.3.6 在长时间高负载下的稳定性，memtest 需要重启，归部署侧）。
 
@@ -630,7 +630,7 @@ telegram-desktop 7.4.4 是 nixpkgs 源码构建（tg_owt、tde2e、tlottie 等 2
 这也是"龙芯上 GCC 在持续高负载下不稳定、而非 telegram 代码问题"的又一旁证（clang 同一份代码零崩溃）；单文件隔离复现与向 GCC 上游报 bug 仍是后续工作。
 telegram 已随 heavy 变体一起进 `heavy-apps`（Human 拍板 ③）。
 
-### 12.5 构建结果（#34）
+### 12.5 构建结果
 
 | 项 | flake 输出 | 结果 | store path |
 |---|---|---|---|
@@ -639,7 +639,7 @@ telegram 已随 heavy 变体一起进 `heavy-apps`（Human 拍板 ③）。
 | 微信 | `.#wechat-loongarch64` | EXIT=0；**真实运行到登录二维码** | `/nix/store/4mb3khky8bly6gpg08z9xfhgws97q60d-wechat-4.1.13.29` |
 | QQ | `.#qq-loongarch64` | EXIT=0；**真实运行到扫码登录**（5 个 Electron 进程） | `/nix/store/zxr5ysz4y8bh5nh5pza160l23lbnx63x-qq-3.2.35-2026-11-03` |
 | WPS | `.#wps-office-loongarch64` | EXIT=0；**真实运行到 EULA 对话框**（9 个进程） | `/nix/store/3zfr5fkfa21pxpffrmigqchmybdmb04b-wpsoffice-12.1.2.25882.AK.preread.sw` |
-| 主系统（含模块配置） | `.`（默认输出） | `BUILD_EXIT=0`，`nix flake check` all checks passed；比 #29 闭包只多内核模块与模块树装配 | `/nix/store/sdl8017sa1pi685bxj4y65n6z3bdrasj-nixos-system-loongarch64-27.05.20261127.6aa9dfb` |
+| 主系统（含模块配置） | `.`（默认输出） | `BUILD_EXIT=0`，`nix flake check` all checks passed；比 2026-11-29 闭包只多内核模块与模块树装配 | `/nix/store/sdl8017sa1pi685bxj4y65n6z3bdrasj-nixos-system-loongarch64-27.05.20261127.6aa9dfb` |
 | heavy 变体 | `.#loongarch64-heavy` | 可评估；`environment.systemPackages` 评估含 thunderbird / krita / telegram-desktop / qq / wechat / wpsoffice 六款，主系统一款不含。**变体整体未构建**（thunderbird / krita 要本地编译数小时，不在本卡六款门槛内；telegram 与三款国产应用均已单独构建通过） | toplevel drv `x3hdkl42…`（评估） |
 | telegram-desktop | `.#telegram-desktop` | **EXIT=0**（clang 21.1.8，2529/2530，`TG_EXIT=0` @ 2026-11-30T03:26:21Z）；**真实运行到欢迎界面** | `/nix/store/ay5w78yi3zdyh1788pwrjl4akr7i7lmx-telegram-desktop-7.4.4` |
 
@@ -655,12 +655,12 @@ $ WPS：alive=yes procs=9（需 DISPLAY=:0 走 XWayland），截图为中文 EUL
 截图：`docs/images/34-wechat-login-loongarch64.png`、`34-qq-login-loongarch64.png`、`34-wps-eula-loongarch64.png`、`34-telegram-welcome-loongarch64.png`。
 
 六款逐个 `EXIT=0`：la-ow-syscall、liblol、qq、wechat、wps、telegram-desktop（卡面门槛全部满足）。最终主系统：`BUILD_EXIT=0`、`nix flake check` all checks passed，
-闭包 1803 path / 20,024,566,264 字节，与 #29 闭包逐名对比只多 la_ow_syscall 与模块树装配。工作区与目标机构建源 md5 一致。
+闭包 1803 path / 20,024,566,264 字节，与 2026-11-29 闭包逐名对比只多 la_ow_syscall 与模块树装配。工作区与目标机构建源 md5 一致。
 **部署注意**：模块要**重启后**才由 modprobe 自动加载（NixOS 的 modprobe 只在开机时系统的模块树里找）；切代后、重启前可先 `insmod …/updates/la_ow_syscall.ko.xz`。
 
-## 13. deepseek-harness-desktop（dsh-tauri）可行性核实：短期不可行（#35，2026-11-30）
+## 13. deepseek-harness-desktop（dsh-tauri）可行性核实：短期不可行（2026-11-30）
 
-#30 把 dsh-tauri/deepseek-harness-desktop 评为"需自研闭包、工具链全部可得"，#35 认领后一手核实发现这是误判：它虽用 Tauri 2 的 API，
+docs/11 最初把 dsh-tauri/deepseek-harness-desktop 评为"需自研闭包、工具链全部可得"，一手核实发现这是误判：它虽用 Tauri 2 的 API，
 但 WebView 运行时是 **Electron**，不是系统 WebKitGTK。一手证据（均为 2026-11-30 读取上游仓库 v0.34.0 / hairyf 仓库 main）：
 
 | 证据 | 内容 |
@@ -678,14 +678,14 @@ $ WPS：alive=yes procs=9（需 DISPLAY=:0 走 XWayland），截图为中文 EUL
 在龙芯可得这一事实对它**无意义**（它不用 WebKitGTK）。分级修正为 **短期不可行**（docs/11 §0 / §3.5 已由知微更正）。
 
 替代与后续：
-- **A（#39 交付）**：DSH 本体是 Node、龙芯原生可跑；用 Firefox 的应用模式（独立窗口、无地址栏）+ `.desktop` 做"DSH 桌面"启动器打开 DSH Web GUI；
+- **A（已交付）**：DSH 本体是 Node、龙芯原生可跑；用 Firefox 的应用模式（独立窗口、无地址栏）+ `.desktop` 做"DSH 桌面"启动器打开 DSH Web GUI；
   同时向 dsh-tauri 提 feature request：让运行时可选（wry / WebKitGTK），上游若接受则龙芯可打包。
 - **B（待 Human 后续决定）**：龙芯 Electron 44 移植——自研闭包、周级工程、高风险。
-- #34 留的 `dsh-desktop` 接入位（flake.nix `specialArgs.dsh-desktop`）保留，上游支持 wry 或龙芯出现 Electron 后可直接接。
+- §12 留的 `dsh-desktop` 接入位（flake.nix `specialArgs.dsh-desktop`）保留，上游支持 wry 或龙芯出现 Electron 后可直接接。
 
-## 14. DSH 原生绑定（node-addon-*）龙芯源码构建（#43，2026-11-30）
+## 14. DSH 原生绑定（node-addon-*）龙芯源码构建（2026-11-30）
 
-背景：#39 实测 DSH 本体在龙芯启动即死（`No usable native binding found for node-addon-require-builtin-linux-loong64-gnu`）。Human 拍板"通过补丁独立构建实现，成功后向上游提 PR"。
+背景：DSH 启动器实测在龙芯启动即死（`No usable native binding found for node-addon-require-builtin-linux-loong64-gnu`）。Human 拍板"通过补丁独立构建实现，成功后向上游提 PR"。
 
 ### 14.1 源码可得性（全部公开，无需逆向 / stub）
 
@@ -737,15 +737,15 @@ ret                         ; jirl $zero, $ra, 0
 ### 14.5 遗留与边界
 
 - `node-addon-system`（被 `dsh-bash-sandbox` / `dsh-sandbox-local` / `dsh-session-persistence-{sqlite,jsonl}` 依赖；Web 启动不碰它，登录后用工具/会话持久化会碰到）：源码公开，已为龙芯建好平台包骨架 `native/system/packages/linux-loong64`；构建需 ① 稀疏检出时带上 `patches/`（根 lockfile 引用 `patches/@botiverse__oar@0.67.0.patch`）；② Landlock 静态启动器要 `musl-gcc`（nixpkgs 无 `musl-gcc` 属性，`pkgsMusl.stdenv.cc` 未命中缓存），首版可走 `--host-addon-only` 只编 glibc flock 插件。**拆为后续卡**。
-- **从公开仓库部署的身份回填（2026-11-30 事故与修复）**：仓库按 #42 去标识化后 userName 是通用名 user、adminKeys 为空；我把这份副本 test 切换到目标机，
+- **从公开仓库部署的身份回填（2026-11-30 事故与修复）**：仓库按去标识化整改后 userName 是通用名 user、adminKeys 为空；我把这份副本 test 切换到目标机，
   所有账号 SSH 公钥登录当场被拒，只能物理重启回 Gen 5。恢复后新增 `nixos/scripts/apply-local-identity.sh`（从只放目标机的 identity.json 回填用户名/公钥/密码哈希）
-  与 `check-identity-before-switch.sh`（切换前自检）。#44 青岚实测又发现配置里有 **4 处**身份而不是 1 处：`modules/users.nix`（userName / adminKeys / passwordHash）、
+  与 `check-identity-before-switch.sh`（切换前自检）。青岚实测又发现配置里有 **4 处**身份而不是 1 处：`modules/users.nix`（userName / adminKeys / passwordHash）、
   `configuration.nix`（`home-manager.users.<name>`）、`modules/home.nix`（`home.username` / `home.homeDirectory`）——只改 users.nix 会让自检通过、
   authorizedKeys 非空，但 home-manager 挂在 user 上，切换后桌面配置丢失。脚本已补齐这四处并交叉校验用户名一致。
 - 已知边界：`npm update -g @deepseek-ai/dsh` 会重建 node_modules 冲掉平台包——升级 DSH 后重跑 install.sh；解码器对 GCC 16 的形状负责，若上游/工具链改变 getter 形状会 fail-closed 并报明确错误（不会猜）。
-- 上游 PR 素材（#44）：补丁集 + 平台包目录 `packages/require-builtin/linux-loong64-gnu` + CI 矩阵（`scripts/github-matrix.mjs`）加 `linux-loong64`。
+- 上游 PR 素材：补丁集 + 平台包目录 `packages/require-builtin/linux-loong64-gnu` + CI 矩阵（`scripts/github-matrix.mjs`）加 `linux-loong64`。
 
-## 15. WPS「正在新建文档」卡死诊断与部分修复（#47，2026-11-30）
+## 15. WPS「正在新建文档」卡死诊断与部分修复（2026-11-30）
 
 现象（Human / 青岚实测）：首页「新建 → 文字 → 空白文档」后标签页标题变「文字文稿1」但正文永远停在「正在新建文档…」；
 单独 `wps <文件>` 则进程直接消失 / SIGSEGV。本节是证据级定位过程（gdb / strace / coredumpctl / LD_DEBUG / ydotool 真实点击）。
@@ -822,7 +822,7 @@ ret                         ; jirl $zero, $ra, 0
    [Linux Mint 论坛：wpscloudsvr 导致崩溃的社区处理](https://forums.linuxmint.com/viewtopic.php?p=2459182)（删除/改名 wpscloudsvr，
    在我们这里不可取：首页会重新拉起它，且它会失去云功能）。
 
-## 16. LibreOffice 26.8.3.1 龙芯构建（无 Java、关 Skia）（#51，2026-12-01）
+## 16. LibreOffice 26.8.3.1 龙芯构建（无 Java、关 Skia）（2026-12-01）
 
 背景：Human 拍板弃用 WPS 365（§15），办公套件改用 LibreOffice，要求"参照 AOSC 配方与补丁集，无 Java"。
 
@@ -853,7 +853,7 @@ ret                         ; jirl $zero, $ra, 0
   csv → xlsx（Calc）全部成功；中文渲染正确（截图 `docs/images/51-libreoffice-headless-zh-render.png`，闭包自带 CJK 字体）。
 - 已知边界：Java 相关组件（Base 的部分向导、BeanShell/JavaScript 脚本、NPAPI 等）不可用；Skia 关闭走 Cairo/Gen 后端。
 - 桌面集成（WPS 从 heavy 变体移除 / LibreOffice 进入 heavy 变体 / `writer.desktop` 等入口 / Writer 内 fcitx5 中文输入、
-  Ctrl+S 保存与重开回读 / 微信、QQ、Telegram、DSH 回归 / Gen 8 固化为启动默认）由 #52（青岚）验证，证据见 #52 Thread 与 docs/08。
+  Ctrl+S 保存与重开回读 / 微信、QQ、Telegram、DSH 回归 / Gen 8 固化为启动默认）由 2026-12-01 的部署验证（青岚）完成，证据见验证记录与 docs/08。
 
 ## 构建结果
 
@@ -884,7 +884,7 @@ $ md5sum flake.lock → 34db85bb094d8bcbff4321c3403f0833（已回填到工作区
 闭包里按名字核到的版本：hyprland-0.57.2、quickshell-0.3.2、caelestia-shell-1.0.0、caelestia-cli-0-unstable-2026-11-28、
 caelestia-qml-plugin、m3shapes-1.0.0、qtengine-0.2.4、xdg-desktop-portal-hyprland-1.5.0、greetd-0.10.3、cage-0.3.1、foot-1.28.0、
 tuigreet-0.11.2（`--help` 含 --time/--asterisks/--cmd/--background）、fcitx5-5.1.23、firefox-161.0、qtbase-6.12.0、
-v2raya-2.2.7.5、v2ray-core-5.49.0（#21 后换成 v2raya-2.5.16、v2raya-core-2.5.16、v2raya-assets）、v2ray-geoip-2026-11、v2ray-domain-list-community-20261115005626、docker-29.9.3、
+v2raya-2.2.7.5、v2ray-core-5.49.0（升级后换成 v2raya-2.5.16、v2raya-core-2.5.16、v2raya-assets）、v2ray-geoip-2026-11、v2ray-domain-list-community-20261115005626、docker-29.9.3、
 gcc-16.2.0、clang-21.1.8、go-1.27.4、rustc-1.99.1、linux-firmware-20261124、linux-7.3.6。
 
 home-manager 世代：`home-files/.config/caelestia/{hypr-user.lua,hypr-vars.lua}` 托管链接，`activate` 含 `installCaelestiaDots`，
@@ -892,7 +892,7 @@ home-manager 世代：`home-files/.config/caelestia/{hypr-user.lua,hypr-vars.lua
 
 工作区 `nixos/` 与目标机 `/root/nixos` 的 flake.nix / configuration.nix / hyprland.nix / caelestia-cli md5 一致——仓库里存的就是实际构建的那份。
 
-### #21 增量重建结果（v2raya 2.5.16）
+### 增量重建结果（v2raya 2.5.16）
 
 ```
 $ tail /root/build16.log            → BUILD_EXIT=0  BUILD_END 2026-11-28T15:25:32Z
@@ -910,7 +910,7 @@ $ grep -E "replace|V2RAYA_BUILD_OK" /root/hashloop.log
 工作区 flake.nix / flake.lock / packages/v2raya/default.nix / modules/services/v2raya.nix 与目标机构建源 md5 一致。
 ```
 
-### #25 增量重建结果（中文化 + Thunar 可读 + fcitx5/WowType）
+### 增量重建结果（中文化 + Thunar 可读 + fcitx5/WowType）
 
 ```
 $ tail /root/build25.log            → PKGS_EXIT=0  BUILD_EXIT=0  CHECK_EXIT=0  (BUILD_END 2026-11-29T10:32:59Z)
@@ -928,20 +928,20 @@ $ 真机截图：docs/images/25-thunar-dark-before.png / 25-thunar-dark-after-zh
 packages/{wowtype,firefox-zh-cn,adw-gtk3-dark-compat}/default.nix} 与目标机构建源 md5 一致。
 ```
 
-### #29 增量重建结果（显示器模式固化）
+### 增量重建结果（显示器模式固化）
 
 ```
 $ tail /root/build25.log            → PKGS_EXIT=0  BUILD_EXIT=0  CHECK_EXIT=0  (BUILD_END 2026-11-29T13:01:28Z)
                                       /nix/store/3yqyj5f3qxw9hacdi0pn93kaww8j7k11-nixos-system-loongarch64-27.05.20261127.6aa9dfb
-$ nix flake check                   → all checks passed!；1802 path / 20,016,015,768 字节（比 #25 闭包多 1,032 字节：只有 home-manager 文件与系统装配项重建）
+$ nix flake check                   → all checks passed!；1802 path / 20,016,015,768 字节（比中文化版闭包多 1,032 字节：只有 home-manager 文件与系统装配项重建）
 $ grep 2560x1440@59.95 <home-manager-files>/.config/caelestia/hypr-user.lua → 命中（HM 托管的只读链接目标）
 $ Hyprland --verify-config -c <临时 HOME>/.config/hypr/hyprland.lua（替换了新 hypr-user.lua）→ config ok（exit 0）
 $ edid-decode /sys/class/drm/card1-HDMI-A-1/edid → XMI 10161 'Mi Monitor'；DTD 1: 2560x1440 59.950550 Hz；范围 48–144 Hz
 $ grep "Dumping detected modes" -A5 …/hyprland.log → Mode 0: 2560x1440@59.95Hz (preferred)；Mode 1: 2560x1440@143.98Hz；Mode 2: 2560x1440@120.00Hz
-$ grep "Modesetting HDMI-A-1" …/hyprland.log → Modesetting HDMI-A-1 with 2560x1440@59.95Hz（#29 当时值；#41 起为 143.98Hz，见「高刷」）
+$ grep "Modesetting HDMI-A-1" …/hyprland.log → Modesetting HDMI-A-1 with 2560x1440@59.95Hz（2026-11-29 当时值；2026-11-30 起为 143.98Hz，见「高刷」）
 ```
 
-### #34 构建结果（旧世界兼容层 + 三款国产应用 + telegram）
+### 构建结果（旧世界兼容层 + 三款国产应用 + telegram）
 
 ```
 六款逐个：la-ow-syscall EXIT=0 / liblol EXIT=0 / qq-loongarch64 EXIT=0 / wechat-loongarch64 EXIT=0 /
@@ -952,12 +952,12 @@ $ grep "Modesetting HDMI-A-1" …/hyprland.log → Modesetting HDMI-A-1 with 256
 运行：    微信→登录二维码  QQ→扫码登录  WPS→中文 EULA  Telegram→欢迎界面（四张截图 docs/images/34-*.png）
 ```
 
-### #35 结果（纯调研交付）
+### 结果（纯调研交付）
 
 按原卡面"完整 Nix 打包、可启动"**不可交付**（原因见 §13）；本卡以调研结论收口：障碍在运行时缺龙芯支持（Electron），不在构建工具链。
-一手证据见 §13 表格与 #35 Thread seq 4；docs/11 §3.5 分级已更正。后续：#39（启动器 + 上游 feature request）；B 方案待 Human。
+一手证据见 §13 表格与 2026-11-30 的核实记录；docs/11 §3.5 分级已更正。后续：启动器与上游 feature request（§14）；B 方案待 Human。
 
-### #41 构建与验证结果（144Hz 高刷）
+### 构建与验证结果（144Hz 高刷）
 
 ```
 配方：nixos/dots/hypr-user.lua → mode = "2560x1440@144"（Hyprland 取最接近的 143.98Hz）

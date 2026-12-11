@@ -2,7 +2,7 @@
 
 - 日期：2026-11-28
 - 执行：青岚（执行）
-- 关联任务：#15 探测目标机并评估 caelestia 桌面可行性（总卡 #14 的子卡）
+- 关联任务：本文为可行性探测记录（2026-11-27）；后续配方与构建见 docs/07-caelestia-build.md
 - 方法：Human 的 x86_64 文档包（zip 共 53 文件、50 个 md）已解压通读；目标机（NixOS，ssh user@192.168.50.14，RSA 密钥）上以 tmux 会话执行 `nix eval` 批量探测 70+ 项（不凭印象）；上游 flake 逐一核源
 - 原始日志：目标机 `/home/user/probe-caelestia.log`（完整 PROBE 输出）
 
@@ -69,7 +69,7 @@ nix           → 2.35.6
 | 办公/浏览 | firefox **161.0**、thunderbird 161.0、libreoffice-stable **26.8.3.1**、obsidian 1.15.1、kdePackages.{okular,gwenview,kate} 26.08.3 |
 | 媒体/图形 | vlc / mpv 0.42.0 / smplayer / krita 6.0.4.1 / obs-studio 33.0.3 |
 | 网络/通讯 | telegram-desktop 7.4.4、localsend 1.18.0、google-chrome 158.0.8127.88、chromium 158、clash-verge-rev 2.5.2 |
-| 代理（总卡 #14 第 5 点） | **v2raya 2.2.7.5（platforms 显式含 loongarch64-linux）**、v2ray 5.49.0、xray 26.11.9 |
+| 代理 | **v2raya 2.2.7.5（platforms 显式含 loongarch64-linux）**、v2ray 5.49.0、xray 26.11.9 |
 | 开发 | godot_4 4.7.2-stable、android-studio 2026.2.2.11、openjdk17 17.0.21、docker 29.9.3 |
 | 输入法/主题/字体 | qt6Packages.fcitx5-chinese-addons 5.1.14 / fcitx5-configtool 5.1.16 / catppuccin-fcitx5 / polkit_gnome / papirus-icon-theme 20260801 / bibata-cursors 2.0.7 / material-symbols / rubik 2.200 / nerd-fonts.fira-code & jetbrains-mono / wqy_microhei & zenhei / qt6.qtbase **6.12.0** / gnome-keyring 50.0 |
 | **缺口（仅 2 项）** | **qq → error: Unsupported system: loongarch64-linux；wechat → 同**（x86 预编译二进制，龙架构无包） |
@@ -91,7 +91,7 @@ systems' = lists.intersectLists platforms.linux systems.flakeExposed;
 3. caelestia-shell 的 homeManagerModules.default 是纯 Nix 函数（平台无关），可继续使用
 4. dots 本体（caelestia-dots/caelestia）是配置文件，clone + 覆写即可（x86 文档 §2.5 照搬）
 
-## 5. v2rayA 真实构建（总卡 #14 第 5 点）✅ 完全可行
+## 5. v2rayA 真实构建 ✅ 完全可行
 
 - `pkgs.v2raya` 2.2.7.5：`meta.platforms` **显式列出 loongarch64-linux**（Go 程序，官方 nixpkgs 打包），`available=true, broken=false`
 - 核心：v2ray 5.49.0 / xray 26.11.9 同样可用
@@ -117,13 +117,13 @@ systems' = lists.intersectLists platforms.linux systems.flakeExposed;
 | firefox/chrome/libreoffice/obsidian/krita/obs/godot/android-studio 等应用 | **可直接用** | 版本见 §3 |
 | **微信、QQ** | **暂不可行（龙芯无官方包）** | 需 Human 决策：AOSC 补丁/包移植（Human 提示的 AOSC 路线）、wine、或 web 版替代 |
 | zerotierone / Docker 服务栈 | **可用但范围待定** | zerotierone 1.16.0 可用；Docker 29.9.3 可用。是否纳入本链部署范围由 Human/主理人确认（Human x86 配置含 zerotier 网络与 Firecrawl 栈） |
-| Hermes Agent | **需验证** | 上游 flake 的平台支持未探测（Python 应用，理论跨平台），#17 部署时实测或另立卡 |
+| Hermes Agent | **需验证** | 上游 flake 的平台支持未探测（Python 应用，理论跨平台），部署时实测或另立卡 |
 | Firecrawl Docker 栈 | **有风险** | 上游镜像多为 amd64/arm64 双架构，龙芯可能 pull 不到 → 需源码构建（x86 文档有 compose 方案基础） |
 | 首启截图证据 | **手段已定** | 显示连接器 connected；物理屏未接则用 HDMI 采集卡镜像（x86 文档 hypr monitor mirror=） |
 
 **建议路线**：自建 NixOS flake 模块（继承现有 nixos/ 配方骨架）+ vendor caelestia 三包表达式 + dots 覆写 + services.v2raya；不采用「上游 flake 直用」（官方输出无龙架构）。
 
-## 8. 对 #17（部署卡）的输入
+## 8. 对部署的输入
 
 1. 包安装可直接引用 §3 清单；qq/wechat 先不进配方（等 Human 决策），其余按 Human 文档清单复刻
 2. hyprland/quickshell 构建时长预期先声明（首次可能本地编译）；构建全部在 tmux 会话执行（Human 要求）
