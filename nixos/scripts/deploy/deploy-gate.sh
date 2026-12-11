@@ -17,8 +17,10 @@
 #         --closure 只是交叉核对（登记的闭包必须就是求值结果，否则拒绝、什么都不执行）。
 #         核对通过才执行原有切换命令；成功后这条放行记录自动作废（状态改为 CONSUMED；
 #         命令成功但当前系统不是它时标成 MISMATCH，要人来看）。带自定义命令时必须同时给 --closure。
-#   deploy-gate.sh sync     --operator <名字> [--dry-run] -- <同步命令…>
+#   deploy-gate.sh sync     --operator <名字> [--dry-run] [--discard-local] -- <同步命令…>
 #         往部署树同步配方。只加锁与留痕，不核对放行（同步之后本来就要重新试启动）。
+#         同步之前会核对部署树本地状态：只在本机的提交与已跟踪文件的未提交改动（约定本地文件除外）
+#         会列出来并拒绝；确认真要丢弃/一并保留时加 --discard-local（清单与确认人进审计日志）。
 #   deploy-gate.sh gc       --operator <名字> [--dry-run] -- <回收命令…>
 #         垃圾回收。只加锁与留痕。
 #   deploy-gate.sh revoke   --closure <系统闭包路径> --operator <名字> [--note 原因]
@@ -40,6 +42,9 @@ set -uo pipefail
 
 DEPLOY_DIR="${DEPLOY_DIR:-/root/deploy}"
 DEPLOY_FLAKE="${DEPLOY_FLAKE:-/root/nixos-git/nixos}"   # 部署树（flake）的路径
+# 部署树里按设计保留的本地修改清单（不入库的本地文件，见 README）：这些文件的未提交改动不算违规。
+# 路径相对 flake 目录（不含子目录前缀）；检查时按 git status 的仓库根相对路径动态剥掉前缀再匹配。
+LOCAL_OK_RE='^(configuration\.nix|modules/desktop/gnome\.nix|modules/home\.nix|modules/users\.nix)$'
 DEPLOY_ATTR="${DEPLOY_ATTR:-loongarch64}"                 # nixosConfigurations 里的配置名
 CURRENT_SYSTEM="${DEPLOY_CURRENT_SYSTEM:-/run/current-system}"
 LOCK="$DEPLOY_DIR/deploy.lock"
@@ -154,7 +159,7 @@ release_lock() { rm -f "$HOLDER"; eval "exec $FD>&-"; }
 # ---- 解析参数 ----
 ACTION="${1:-}"; [ -n "$ACTION" ] || { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 shift
-OPERATOR=""; CLOSURE=""; NOTE=""; EVIDENCE=""; REASON=""; DRYRUN=0; WAIT=0
+OPERATOR=""; CLOSURE=""; NOTE=""; EVIDENCE=""; REASON=""; DRYRUN=0; WAIT=0; DISCARD_LOCAL=0
 CMD=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -164,6 +169,7 @@ while [ $# -gt 0 ]; do
     --evidence) EVIDENCE="${2:?--evidence 需要值}"; shift 2;;
     --reason) REASON="${2:?--reason 需要值}"; shift 2;;
     --wait) WAIT="${2:?--wait 需要秒数}"; shift 2;;
+    --discard-local) DISCARD_LOCAL=1; shift;;
     --dry-run) DRYRUN=1; shift;;
     --) shift; CMD=("$@"); break;;
     -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
@@ -171,6 +177,36 @@ while [ $# -gt 0 ]; do
   esac
 done
 CMDLINE="${CMD[*]-}"
+
+deploy_tree_local_check() {  # 打印部署树「只在本机的提交」与「未提交改动」清单；有则返回 1，干净返回 0
+  local root; root="$(git -C "$DEPLOY_FLAKE" rev-parse --show-toplevel 2>/dev/null)" || {
+    echo "✗ 部署树 $DEPLOY_FLAKE 不是 git 仓库，无法核对本地状态（拒绝同步）" >&2
+    return 1
+  }
+  # git status 的路径相对仓库根；约定本地文件在 flake 子目录时，先算出相对前缀剥掉再匹配
+  local prefix; prefix="$(realpath --relative-to="$root" "$DEPLOY_FLAKE" 2>/dev/null)"
+  [ "$prefix" = "." ] && prefix=""
+  local commits violations
+  commits="$(git -C "$root" log HEAD --not --remotes --oneline 2>/dev/null)"
+  # 卡面只要求「已跟踪文件的未提交改动」：跳过 ??（未跟踪）行——同步命令本身不会动它们
+  violations="$(git -C "$root" status --porcelain 2>/dev/null | grep -v '^??' | while IFS= read -r l; do
+    p="${l:3}"
+    p="${p#"$prefix"/}"
+    echo "$p" | grep -qE "^(${LOCAL_OK_RE#^})$" || echo "$l"
+  done)"
+  [ -n "$commits" ] || [ -n "$violations" ] || return 0
+  echo "✗ 部署树存在未同步到主线的本地内容：" >&2
+  if [ -n "$commits" ]; then
+    echo "  只在本机的提交（git log HEAD --not --remotes）共 $(echo "$commits" | wc -l) 条：" >&2
+    echo "$commits" | sed 's/^/    /' >&2
+  fi
+  if [ -n "$violations" ]; then
+    echo "  已跟踪文件的未提交改动（约定本地文件除外）：$(echo "$violations" | wc -l) 项" >&2
+    echo "$violations" | sed 's/^/    /' >&2
+  fi
+  echo "  确认要丢弃或一并保留这些本地内容继续同步时，加 --discard-local 重试（清单与确认人会进审计日志）。" >&2
+  return 1
+}
 
 run_cmd() {  # 真正执行被包装的命令；返回它的退出码
   if [ ${#CMD[@]} -eq 0 ]; then
@@ -306,6 +342,21 @@ cmd_simple() {  # sync / gc：只加锁与留痕
     exit 0
   fi
   CMDLINE="${CMD[*]-}"; write_holder "$1"
+  # 部署树本地状态检查（2026-12-11 的教训：部署树上有五个只在本机的提交，对齐主线时被整体冲掉，
+  # 系统里回来了 Human 明确不要的旧入口）：只对 sync 生效（gc 不动部署树，switch 不改部署树内容）。
+  if [ "$1" = sync ]; then
+    local drift_report=""
+    if ! drift_report="$(deploy_tree_local_check 2>&1)"; then
+      printf '%s\n' "$drift_report" >&2
+      if [ "$DISCARD_LOCAL" = 1 ]; then
+        echo "▶ --discard-local：已确认处理上述本地内容继续同步（确认人：$OPERATOR；清单已进审计日志）" >&2
+        logf sync discard_confirmed - "operator=$OPERATOR list=${drift_report//$'\n'/ ；}"
+      else
+        logf sync refused_local_drift - "list=${drift_report//$'\n'/ ；}"
+        exit 2
+      fi
+    fi
+  fi
   run_cmd; local rc=$?
   logf "$1" "$( [ "$rc" -eq 0 ] && echo ok || echo cmd_failed )" - "rc=$rc cmd=$CMDLINE"
   [ "$1" = sync ] && [ "$rc" -eq 0 ] && echo "提醒：同步了配方之后，切换前要重新试启动并登记放行（$0 release …）。"

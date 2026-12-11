@@ -14,6 +14,19 @@ printf '#!/usr/bin/env bash\ntouch %s/eval-called\n[ -s "%s/eval.rc" ] && exit "
 printf '#!/usr/bin/env bash\ntouch %s/nixos-rebuild-called\nexit 0\n' "$T" > "$T/bin/nixos-rebuild"
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH"
+# 部署树：一个真正的临时 git 仓库（带裸 origin），供部署树本地状态检查用
+mkdir -p "$T/tree/nixos"
+printf '{ }\n' > "$T/tree/nixos/flake.nix"
+printf '# 部署树本地的身份配置（按约定不入库）\n' > "$T/tree/nixos/configuration.nix"
+git -C "$T/tree" init -q -b main
+git -C "$T/tree" config user.email fixture@example.invalid
+git -C "$T/tree" config user.name fixture
+git -C "$T/tree" add -A
+git -C "$T/tree" commit -qm base
+git init -q --bare "$T/origin.git"
+git -C "$T/tree" remote add origin "$T/origin.git"
+git -C "$T/tree" push -q origin main
+export DEPLOY_FLAKE="$T/tree/nixos"
 eval_is() { printf '%s\n' "$1" > "$T/eval.out"; : > "$T/eval.rc"; rm -f "$T/eval-called"; }
 A=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nixos-system-test-A
 B=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-nixos-system-test-B
@@ -186,6 +199,29 @@ echo "== T13 垃圾回收与同步没给命令：拒绝"
 
 echo "== T14 未带证据的登记如实标注（放在无证据登记发生之后）"
 grep -q "核验：未提供试启动证据文件" "$DEPLOY_DIR/smoke-ok.txt" && ok "未带证据的登记如实标注「未提供」" || bad "未带证据的登记缺「未提供」标注"
+
+echo "== T15 部署树本地状态检查（2026-12-11 加）"
+"$GATE" sync --operator 甲 -- echo clean-sync >/dev/null 2>&1; check "部署树干净时同步照常" 0 "$?"
+# 约定本地文件（真实路径带 nixos/ 前缀）有未提交改动：不加确认也放行
+printf 'local identity\n' >> "$T/tree/nixos/configuration.nix"
+"$GATE" sync --operator 甲 -- echo x >/dev/null 2>&1; check "约定文件的未提交改动不拦（带前缀路径）" 0 "$?"
+git -C "$T/tree" checkout -q -- nixos/configuration.nix
+# 未跟踪文件不算违规（同步命令不会动它们）
+printf 'stray\n' > "$T/tree/nixos/untracked-stray.txt"
+"$GATE" sync --operator 甲 -- echo x >/dev/null 2>&1; check "未跟踪文件不拦" 0 "$?"
+rm -f "$T/tree/nixos/untracked-stray.txt"
+# 非约定文件的未提交改动：默认拒绝，显式确认后放行
+printf 'local change\n' >> "$T/tree/nixos/flake.nix"
+"$GATE" sync --operator 甲 -- echo x >/dev/null 2>&1; rc=$?
+check "已跟踪文件未提交改动被拦" 2 "$rc"
+"$GATE" sync --operator 甲 --discard-local -- echo discard-ok >/dev/null 2>&1; check "未提交改动显式确认后放行" 0 "$?"
+aud "action=sync.*result=discard_confirmed.*operator=甲"
+# 只在本机的提交：默认拒绝，显式确认后放行
+git -C "$T/tree" add -A; git -C "$T/tree" commit -qm "只在本机的提交：本地改动"
+"$GATE" sync --operator 甲 -- echo x >/dev/null 2>&1; rc=$?
+check "只在本机的提交被拦" 2 "$rc"
+"$GATE" sync --operator 甲 --discard-local -- echo x >/dev/null 2>&1; check "本地提交显式确认后放行" 0 "$?"
+aud "result=discard_confirmed.*只在本机的提交"
 
 echo
 echo "通过 $pass 项，失败 $fail 项"

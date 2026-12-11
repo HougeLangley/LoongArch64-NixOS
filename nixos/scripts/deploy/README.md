@@ -34,6 +34,20 @@ $G release --closure /nix/store/<哈希>-nixos-system-… --operator 你的名�
 放行记录，不依赖手写备注。证据里出现待切换闭包的哈希（试启动日志天然包含它）时，记录会标注「含目标闭包路径」；未出现则标注
 「未发现目标闭包路径」，请人工确认试启动来源。不带 `--evidence` 也可以登记，但记录会标注「未提供试启动证据文件」。
 
+## 部署树本地状态检查（sync 之前）
+
+`sync` 在执行同步命令之前会先核对部署树的 git 状态：列出「只在本机的提交」
+（`git log HEAD --not --remotes`）与「已跟踪文件的未提交改动」（`git status --porcelain`，
+未跟踪文件不算违规——同步命令不会动它们）。有任何一项就拒绝同步并打印清单（退出码 2）；
+确认真要丢弃或一并保留这些本地内容时，加 `--discard-local` 重试，清单与确认人会写进审计日志。
+部署树本就干净时流程不变。
+
+按设计保留在部署树里、允许有未提交改动的本地文件清单（脚本内 `LOCAL_OK_RE`）：
+`configuration.nix`、`modules/desktop/gnome.nix`、`modules/home.nix`、`modules/users.nix`——
+这些文件带着本机才有的内容（Human 身份与桌面偏好），按约定不提交回主线。清单里的路径相对
+flake 目录；核对时脚本会按 git status 的仓库根相对路径动态剥掉 flake 子目录前缀再匹配，新增
+约定条目时改 `LOCAL_OK_RE` 并同步本段。
+
 ```bash
 # 2) 切换系统（先拿锁 → 对部署树求值 → 核对放行记录 → 执行原有的 nixos-rebuild switch；成功后这条放行自动作废）
 $G switch --operator 你的名字 --dry-run       # 只演练：走完加锁、求值与核对，不执行；没有放行记录会在这里被拒绝并印出闭包路径
