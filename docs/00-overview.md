@@ -486,14 +486,16 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 | [`10-desktop-acceptance.md`](10-desktop-acceptance.md) | caelestia 桌面交付的验收核对表 |
 | [`11-app-research.md`](11-app-research.md) | 五款国内常用应用的调研与可行性方案（新旧世界 ABI 背景） |
 | [`12-laptop.md`](12-laptop.md) | 龙芯笔记本 3A6000：装机、缓存服务、headless 清理 |
-| [`13-binary-cache.md`](13-binary-cache.md) | 二进制缓存站点：构建、签名、分发、客户端接入 |
+| [`13-binary-cache.md`](13-binary-cache.md) | 二进制缓存站点：构建、签名、分发、客户端接入、发布后拉取问题的处理（§13.10） |
 | [`14-autoupdate.md`](14-autoupdate.md) | 上游版本巡检与自动更新管线（nvchecker + 定时器） |
 | [`15-unstable.md`](15-unstable.md) | NixOS-Unstable 跟进与夜间构建管线（独立 unstable 源、失败告警） |
 | [`16-pnpm.md`](16-pnpm.md) | pnpm 的 LoongArch64 支持（上游已官方支持，含自维护方案） |
 | [`17-gnome.md`](17-gnome.md) | GNOME 51 桌面（当前默认桌面）的构建与部署 |
-| [`18-chromium.md`](18-chromium.md) | Chromium 158 龙芯构建：补丁层次、Google 登录版、发布记录 |
+| [`18-chromium.md`](18-chromium.md) | Chromium 158 龙芯构建：补丁层次、Google 登录版、凭证轮换/撤回处置手册（§18.9） |
 | [`19-kernel.md`](19-kernel.md) | 内核 7.3.8：clang-23 + full-LTO + PREEMPT_RT 实时版 |
 | [`20-dsh-desktop.md`](20-dsh-desktop.md) | 原生 DeepSeek Harness 桌面的移植、打包与发布 |
 | [`20-instant-update.md`](20-instant-update.md) | 即时更新管线：自定义产物发布与客户端拉取验证 |
 | [`21-known-issues.md`](21-known-issues.md) | 已知问题与复查条件总表 |
+| [`22-deploy-gate.md`](22-deploy-gate.md) | 切换系统的放行门槛：无「试启动通过」记录不能切换 |
+| [`23-troubleshooting.md`](23-troubleshooting.md) | 排错速查表：现象、实际是什么、怎么办、详细位置 |
 | [`../nixos/README.md`](../nixos/README.md) | 配方逐文件说明、构建/安装命令、可改项 |

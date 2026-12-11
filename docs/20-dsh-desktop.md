@@ -147,7 +147,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 ## 20.8 已知问题与限制
 
 - Electron 只能到 43.7.7（官方桌面按 44.7.0 设计）；上游内核插件的 Electron 白名单需要打补丁跟进，以后龙芯社区出新版 Electron 还要再加一行并重跑两个自测。
-- 「检查内核更新」在龙芯上永远提示不支持（没有官方龙芯内核发行版），内核升级只能靠 npm。
+- 「检查内核更新」在龙芯上永远提示不支持（没有官方龙芯内核发行版）。升级本机 dsh 内核目前只能靠 npm，但 npm 更新会覆盖带龙芯补丁的插件文件、桌面版随之起不来（见上面的真机实测）——在长期方案（A/B 二选一，待 Human 决定）落地之前**先不要升级**。
 - 冒烟里看到 `dsh-taiwind: Stylesheet request failed (400)`（插件样式表接口一次请求失败）和几条 `cannot get property "uiSession.sessionStatus" without inject` 前端报错，界面可用，原因待查。
 - **Electron 43.7.7（龙芯社区版）的 GPU 进程在本机启动即崩 → 没有显卡加速、图片区域花屏**（2026-12-11 真机确认，最重要的一条；Human 知情并决定先忍，等上游修复）。下面是可直接交给上游（darkyzhou/electron-loong64）的材料：
   - 环境：Loongson 3A6000-HV（8 核，`cpucfg lam lam_bh scq ual fpu lsx lasx crc32 lspw lvz lbt_x86 lbt_arm lbt_mips`），AMD RX580（`POLARIS10 0x1002:0x6FDF`，amdgpu），Mesa 26.1.3 / libgallium-26.3.1，GNOME 51（Mutter 51.1）Wayland 会话；内核 7.3.7（gcc）与 7.3.8（clang + LTO + 实时）上都复现，排除内核因素。同机的微信（自带 Chromium 内核）在无头环境里也报 GPU 进程初始化失败，但它的真机表现没有验证。

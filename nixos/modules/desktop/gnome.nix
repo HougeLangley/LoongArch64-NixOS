@@ -10,13 +10,14 @@
   services.greetd.enable = lib.mkForce false;
 
   # 网络（R13 修复）：GNOME 依赖 NetworkManager。切换后系统没有 dhcpcd，NM 也没有持久有线
-  # profile（运行时 profile 在 /var/run，重启即丢）→ 台式机切完/重启即断网失联（2026-12-03 实测事故）。
+  # profile（运行时 profile 在 /run/NetworkManager/system-connections/，重启即丢）→ 台式机切完/重启即断网失联（2026-12-03 实测事故）。
   # 这里让 NM 唯一接管，显式关掉 dhcpcd，并在 NM 里为有线口开 autoconnect（默认行为）。
   networking.networkmanager.enable = true;
   networking.useDHCP = lib.mkForce false; # 交给 NM 做 DHCP，避免 dhcpcd 并发管理
-  # 声明式有线连接（白砚 #80 验收退回：NM 运行时自建的 profile 只存在 /var/run，重启即丢）。
+  # 声明式有线连接（白砚 #80 验收退回：NM 运行时自建的 profile 只存在 /run/NetworkManager/system-connections/，重启即丢）。
   # NixOS 的 NetworkManager-ensure-profiles.service 每次启动把 profile 生成到
-  # /run/NetworkManager/system-connections/ 并 nmcli reload（上游规范位置；nmcli 的 FILENAME 显示 /run）。
+  # /run/NetworkManager/system-connections/ 并 nmcli reload（上游规范位置；nmcli 的 FILENAME 显示为
+  # /var/run/…，/var/run 是指向 /run 的符号链接，同一位置，2026-12-11 实机 nmcli 输出核过）。
   networking.networkmanager.ensureProfiles.profiles."wired-enp2s0" = {
     connection = {
       id = "wired-enp2s0";

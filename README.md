@@ -28,7 +28,8 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | 二进制缓存（笔记本节点） | ✅ 已部署并对外分发（stable + unstable 双源，各自独立密钥） | `docs/12-laptop.md`、`docs/13-binary-cache.md`、`docs/15-unstable.md` |
 | 上游版本巡检与自动更新 | ✅ 管线运行中（stable 每日发布 + unstable 夜间跟随构建） | `docs/14-autoupdate.md`、`docs/15-unstable.md` |
 | 自定义产物即时发布 | ✅ 已落地（chromium / 内核 / DSH 桌面等专项产物一条命令签名发布，客户端脚本验证拉取） | `docs/20-instant-update.md` |
-| Chromium 158（含 Google 登录版） | ✅ 龙芯源码构建成功并发布双缓存（Google 登录已过 OAuth 端点验证，**未经真机登录确认**） | `docs/18-chromium.md` |
+| 切换系统的放行门槛 | ✅ 已落地并实测：没有「试启动通过」的放行记录就拒绝切换；演练模式、机器锁、审计留痕 | `docs/22-deploy-gate.md` |
+| Chromium 158（含 Google 登录版） | ✅ 龙芯源码构建成功并发布双缓存（Google 登录已过 OAuth 端点验证，**未经真机登录确认**；凭证的轮换/撤回处置手册见 docs/18 §18.9） | `docs/18-chromium.md` |
 | 内核 7.3.8（clang-23 + full-LTO + 实时） | ✅ 台式机运行中；7.3.7 回滚启动项实测可用 | `docs/19-kernel.md` |
 | 原生 DeepSeek Harness 桌面 0.34.0 | ✅ Nix 包已装进台式机并发布缓存（dsh 内核全源码构建，无入库二进制） | `docs/20-dsh-desktop.md` |
 | 笔记本 3A6000 基础系统 | ✅ 已安装运行（含 harmonia 缓存） | `docs/12-laptop.md` |
@@ -56,6 +57,9 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
   构建完成后用 `nixos/cache-node/publish-artifact.sh` 一条命令签名发布，客户端用
   `nixos/scripts/dsh-desktop/verify-pull-from-unstable-cache.sh` 做带签名校验的拉取验证；
   见 [`docs/20-instant-update.md`](docs/20-instant-update.md)。
+- **发布后拉不到新包？** 这是 Nix 把「查不到」在本地记了一小时（查询负缓存），不是网络或签名坏了；
+  处理办法与本项目的长期处置（负缓存改为 60 秒、发布先数据后索引）见
+  [`docs/13-binary-cache.md`](docs/13-binary-cache.md) §13.10 与 [`docs/23-troubleshooting.md`](docs/23-troubleshooting.md)。
 
 
 ### 先看结论：构建真的通过了
@@ -168,6 +172,8 @@ LoongArch64-NixOS/
 │   ├── 20-dsh-desktop.md          # 原生 DeepSeek Harness 桌面的移植、打包与发布
 │   ├── 20-instant-update.md       # 即时更新管线：自定义产物发布与客户端拉取验证
 │   ├── 21-known-issues.md         # 已知问题与复查条件总表（现象/规避/材料/复查条件/负责人）
+│   ├── 22-deploy-gate.md          # 切换系统的放行门槛：无「试启动通过」记录不能切换
+│   ├── 23-troubleshooting.md      # 排错速查表：现象 → 实际是什么 → 怎么办 → 详细位置
 │   └── images/                    # 真机截图（2560×1440）
 └── nixos/                         # NixOS 配方（flake）
     ├── README.md                  # 配方逐文件说明与可改项

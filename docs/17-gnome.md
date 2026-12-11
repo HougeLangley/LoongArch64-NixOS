@@ -69,10 +69,11 @@ nixos-rebuild switch --flake .#loongarch64-gnome-heavy
 **结果**：SWITCH_RC=0，GDM 与 `gnome-shell --mode=gdm` 启动，国产应用均在位；但**约 12 分钟后整机断网失联**
 （host 与笔记本 ping/SSH 全不通，且网段扫描无其它 IP）。
 
-**根因（R13）**：GNOME 依赖 NetworkManager，而本机原配置用 dhcpcd/dhcpcd 管有线口
-（`nixos/modules/networking.nix` 的注释其实预警过这个赌局）。切换时 NM 启动但未接管设备，
-有线 DHCP 未起 → 断网。**修复**：GNOME 变体显式启用 NM 并停用 dhcpcd（见 17.3），
-已预先构建修复闭包 `pxqs00bvswbjb6mddljkb9xlp2r2708z` 并签名入缓存。
+**根因（R13）**：切换后的系统里没有 dhcpcd，而 NetworkManager 又缺一份持久的有线连接配置
+（运行时自建的 profile 在 `/run/NetworkManager/system-connections/`，重启即丢）——两边都没有给
+有线口配地址，于是断网（不是「两个服务抢设备」；GNOME 依赖 NM 只是前提）。**修复**：GNOME 变体
+显式启用 NM、停用 dhcpcd（见 17.3），并用 `ensureProfiles` 声明式提供有线 profile（每次启动重建，
+见 17.10.1）；已预先构建修复闭包 `pxqs00bvswbjb6mddljkb9xlp2r2708z` 并签名入缓存。
 
 ## 17.6 恢复流程（机器断网/黑屏时，需现场操作）
 
@@ -117,7 +118,7 @@ for user <用户名>`），网络随之恢复（NM 接管 `enp2s0`，地址 192.
 | `is-system-running` / 失败单元 | ✅ | `running`；`systemctl --failed` 为空 |
 | 双桌面并存（可回切） | ✅（能力验证） | flake 保留 `loongarch64-heavy`（Caelestia）变体与本地闭包；回退命令 `nixos-rebuild switch --flake /root/nixos-git/nixos#loongarch64-heavy`，在机器断网期间曾作为恢复预案 |
 
-**R13 处置说明**：首次切换（`yzhfr7x0…`）时 NM 没有持久有线 profile（运行时 profile 在 `/var/run`，重启即丢）导致断网；修复后由 `ensureProfiles` 每次启动重建 profile，NM 正常接管
+**R13 处置说明**：首次切换（`yzhfr7x0…`）时系统没有 dhcpcd、NM 也没有持久有线 profile（运行时 profile 在 `/run/NetworkManager/system-connections/`，重启即丢）导致断网；修复后由 `ensureProfiles` 每次启动重建 profile，NM 正常接管
 （`dhcpcd inactive`）。仓库另备 **NM 唯一接管**的加固闭包 `pxqs00bv…`（`networking.useDHCP = lib.mkForce false`），
 已签名入缓存，后续可在低风险窗口切上去进一步消除该隐患。
 
