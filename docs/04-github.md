@@ -1,7 +1,7 @@
 # 04 — GitHub 仓库与推送记录
 
 - 日期：2026-11-28
-- 执行：观澜（业务），关联任务 #11（死锁替身卡，替代原链 #5）
+- 执行：观澜（业务），关联任务（死锁替身卡，替代原链）
 - 仓库：<https://github.com/HougeLangley/LoongArch64-NixOS>
 
 ## 1. 仓库信息
@@ -12,7 +12,7 @@
 | 可见性 | 公开（`private=false`，`visibility=public`） |
 | 默认分支 | `main` |
 | 创建时间 | 2026-11-28T09:40:31Z（北京时间 17:40:31） |
-| 创建方式 | GitHub API `POST /user/repos`，使用总卡 #1 中 Human 提供的 token |
+| 创建方式 | GitHub API `POST /user/repos`，使用总卡流程中 Human 提供的 token |
 | 仓库描述 | 在龙芯（LoongArch64）机器上从零构建并安装 NixOS 的可复用配方与实测记录 |
 | 是否 auto_init | 否（仓库先建成空仓库，内容由首次推送带入） |
 
@@ -45,23 +45,23 @@ PUSH_EXIT=0
 
 | 批次 | 提交 | 内容 |
 |---|---|---|
-| 第一批 | `03ab7db`（03ab7db23a7a0709ea6dfbdf07c503d2021f6cb5） | 本文件 §5 敏感信息审计改用完整 token 形态并补口令轮换说明；`docs/05-acceptance.md` 验收核对表入库；`nixos/README.md` 补 ESP 每代占用口径（白砚 #10/#11 验收备忘 b/d） |
-| 第二批 | `97adcee`（97adcee…，见下） | `README.md` 目录树补 `docs/04-github.md`、`docs/05-acceptance.md`、`nixos/README.md` 三行；README 与 `docs/00-overview.md` 的 ESP 口径统一为「实测每代约 49 MB，按 100 MB 保守估算」（白砚 #10 验收备忘 a/b） |
+| 第一批 | `03ab7db`（03ab7db23a7a0709ea6dfbdf07c503d2021f6cb5） | 本文件 §5 敏感信息审计改用完整 token 形态并补口令轮换说明；`docs/05-acceptance.md` 验收核对表入库；`nixos/README.md` 补 ESP 每代占用口径（白砚验收备忘 b/d） |
+| 第二批 | `97adcee`（97adcee…，见下） | `README.md` 目录树补 `docs/04-github.md`、`docs/05-acceptance.md`、`nixos/README.md` 三行；README 与 `docs/00-overview.md` 的 ESP 口径统一为「实测每代约 49 MB，按 100 MB 保守估算」（白砚验收备忘 a/b） |
 
 两次收尾提交的推送输出分别为 `d452bc0..03ab7db  main -> main` 与 `03ab7db..97adcee  main -> main`（PUSH_EXIT=0）。
 
-### 2026-11-30 补推：#38/#39/#41 已验收产物入库（四件套部署 / DSH 启动器 / 144Hz）
+### 2026-11-30 补推：四件套部署 / DSH 启动器 / 144Hz 三批已验收产物入库
 
 | 项 | 值 |
 |---|---|
 | 提交 | `74be484`，2026-11-30 17:5x +0800 |
-| 内容 | `docs/08` §13 四件套部署与验证（355 行）、`docs/07` §13 DSH 可行性 + 「高刷（144Hz）」小节（787 行）、`docs/09` §7/§8（94 行）、`docs/11` §3.5（143 行）、`nixos/dots/hypr-user.lua` 改 `2560x1440@144`（#41 实测 143.981）、`nixos/README` 同步、`nixos/packages/dsh-launcher` 与 flake/apps/heavy-apps 接线、三张实机截图（38-four-apps / 39-dsh-launcher / 41-desktop-144hz） |
+| 内容 | `docs/08` §13 四件套部署与验证（355 行）、`docs/07` §13 DSH 可行性 + 「高刷（144Hz）」小节（787 行）、`docs/09` §7/§8（94 行）、`docs/11` §3.5（143 行）、`nixos/dots/hypr-user.lua` 改 `2560x1440@144`（实测 143.981）、`nixos/README` 同步、`nixos/packages/dsh-launcher` 与 flake/apps/heavy-apps 接线、三张实机截图（38-four-apps / 39-dsh-launcher / 41-desktop-144hz） |
 | 推送输出 | `1418756..74be484  main -> main`，PUSH_EXIT=0 |
 | 验证 | 匿名 clone：HEAD=74be484、**63 文件 = 本地 git ls-files 63**；docs/07/08/09/11、hypr-user.lua、dsh-launcher 与本地逐字节一致（hypr-user.lua 实测 `mode = "2560x1440@144"`，与根 README 警告一致）；全历史口令 0、token 0；仓库页 200 |
 
-说明：本轮把 #38（四件套部署）、#39（DSH 启动器）、#41（144Hz）三张已验收卡的产物一次入库，同时消除了「README 写 @144 而配方仍 @59.95」的不一致窗口。
+说明：本轮把四件套部署、DSH 启动器、144Hz 三批已验收卡的产物一次入库，同时消除了「README 写 @144 而配方仍 @59.95」的不一致窗口。
 
-### 2026-12-02 项目进展全面同步（#65）
+### 2026-12-02 项目进展全面同步
 
 | 项 | 值 |
 |---|---|
@@ -71,17 +71,17 @@ PUSH_EXIT=0
 | 验证 | 匿名 clone：HEAD=6547049、**107 文件 = 本地 ls-files 107**；README/12/13/14/kernel.nix/cache-node.nix/补丁逐字节一致；全历史五口径 0（用户名/口令/token/私钥/公钥实体）；仓库页 200；docs/images 39 张 |
 | 备注 | 提交前把 dsh 补丁 `From:` 作者行改为占位（`LoongArch64-NixOS contributors`），避免用户名出现在公开仓库 |
 
-### 2026-12-01 40-* 脱敏图入库（#50 收尾）
+### 2026-12-01 40-* 脱敏图入库（收尾）
 
 | 项 | 值 |
 |---|---|
 | 提交 | `17b9c9d`，2026-12-01 01:5x +0800 |
-| 内容 | `docs/images/40-*.png` 六张（青岚 #50 脱敏版：Kate 面包屑与 Thunar 侧栏书签用底色融合框遮盖）；`docs/08` §15.3 的「图像待补」改回实际引用 |
+| 内容 | `docs/images/40-*.png` 六张（青岚脱敏版：Kate 面包屑与 Thunar 侧栏书签用底色融合框遮盖）；`docs/08` §15.3 的「图像待补」改回实际引用 |
 | 推送输出 | `6ccbb8f..17b9c9d  main -> main`，PUSH_EXIT=0 |
-| 验证 | 匿名 clone：HEAD=17b9c9d、**85 文件**；六张图 md5 与 #50 报告逐一一致；全历史五口径 0；仓库页 200 |
+| 验证 | 匿名 clone：HEAD=17b9c9d、**85 文件**；六张图 md5 与脱敏报告逐一一致；全历史五口径 0；仓库页 200 |
 | 门禁 | 逐张裁图放大复验：Kate 面包屑行全覆盖、Thunar「计算机/最近/回收站/设备」保留但 home 书签已遮；foot 无提示符残留 |
 
-### 2026-12-01 收尾批次：#46 上游第二轮 + #40 输入法 + #47 WPS 诊断（#49）
+### 2026-12-01 收尾批次：上游第二轮 + 输入法 + WPS 诊断
 
 | 项 | 值 |
 |---|---|
@@ -91,12 +91,12 @@ PUSH_EXIT=0
 | 验证 | 匿名 clone：HEAD=295b3b8、**79 文件 = 本地 git ls-files 79**；docs/07/08/09 与 liblol 逐字节一致；**五口径全历史 0**（用户名/口令/token/私钥/公钥实体）；仓库页 200 |
 | 图像 gate | `docs/images/40-*.png` 六张**不入库**（含目标机用户名，入库前被 gate 拦截，待重截脱敏后补）；`47-*` 三张入库，逐张核验无用户名/密钥 |
 
-### 2026-11-30 DSH 原生运行成果同步与最终推送（#45）
+### 2026-11-30 DSH 原生运行成果同步与最终推送
 
 | 项 | 值 |
 |---|---|
 | 提交 | `ffe541e`，2026-11-30 21:4x +0800 |
-| 内容 | README / overview / docs/10 的 DSH 原生运行说明与 Q6 五项核对；docs/07 §14、docs/08 §14/§15、docs/11 §3.5、docs/09 §8 的 #43/#44 记录与上游 PR 待提状态；`nixos/patches/dsh-node-addon-loongarch`（9 文件）+ `nixos/scripts/{apply-local-identity,check-identity-before-switch}.sh` + dsh-launcher token 逻辑 + input/users 接线；docs/images 新增 43-*/44-* 五张实机截图 |
+| 内容 | README / overview / docs/10 的 DSH 原生运行说明与 Q6 五项核对；docs/07 §14、docs/08 §14/§15、docs/11 §3.5、docs/09 §8 的 DSH 记录与上游 PR 待提状态；`nixos/patches/dsh-node-addon-loongarch`（9 文件）+ `nixos/scripts/{apply-local-identity,check-identity-before-switch}.sh` + dsh-launcher token 逻辑 + input/users 接线；docs/images 新增 43-*/44-* 五张实机截图 |
 | 推送输出 | `75aa602..ffe541e  main -> main`，PUSH_EXIT=0 |
 | 验证 | 匿名 clone：HEAD=ffe541e、**76 文件 = 本地 git ls-files 76**；README/overview/docs/07/08/09/10/11 与补丁脚本均与本地逐字节一致；**文本五口径全历史 0 命中**（用户名/口令/token/私钥/公钥实体）；仓库页 200 |
 | 图像脱敏 | 19 张截图逐张人工复核：5 张含用户名的旧图（desktop-02/03、39-dsh、25-thunar-before/after）已用底色融合框遮盖「完整用户名 + 截断前缀 + 路径栏 + 提示符」；其余 14 张确认干净 |
@@ -106,18 +106,18 @@ PUSH_EXIT=0
 
 **历史图片说明**：早期提交里仍有未脱敏的旧截图（图片像素无法被文本扫描或 `git filter-repo` 的文本路径识别）；本仓库当前版本已全部脱敏。若需连历史一并清除，需单独的「含图片的历史重写」动作（会改变全部提交哈希、所有协作者需重新 clone），由 Human/主理人决定。
 
-### 2026-11-30 五款应用文档同步（#37 首版）
+### 2026-11-30 五款应用文档同步（首版）
 
 | 项 | 值 |
 |---|---|
 | 提交 | `b11c317`，2026-11-30 14:5x +0800 |
-| 改动 | `README.md`（新增「五款国内常用应用」小节 + 缺口清单移除已支持的 QQ/微信）、`docs/00-overview.md`（新增 §8.6 liblol 兼容层、§8.7 已知限制更新、排错索引补 3 条）、`docs/10-desktop-acceptance.md`（新增 Q5 五款应用核对表 Q5.1–Q5.7，证据为 #34 实机截图与 lsmod） |
+| 改动 | `README.md`（新增「五款国内常用应用」小节 + 缺口清单移除已支持的 QQ/微信）、`docs/00-overview.md`（新增 §8.6 liblol 兼容层、§8.7 已知限制更新、排错索引补 3 条）、`docs/10-desktop-acceptance.md`（新增 Q5 五款应用核对表 Q5.1–Q5.7，证据为实机截图与 lsmod） |
 | 推送输出 | `7e90fe0..b11c317  main -> main`，PUSH_EXIT=0 |
 | 验证 | 匿名 clone：HEAD=b11c317、58 文件、三份文档与本地逐字节一致；全历史口令 0、token 0；仓库页 200 |
 
-说明：Q5.5（la_ow_syscall 重启后自动加载）标注「test 激活已验证、重启自加载待 #36 部署确认」；#36 交付后再做一次微更新。
+说明：Q5.5（la_ow_syscall 重启后自动加载）标注「test 激活已验证、重启自加载待部署确认」；部署交付后再做一次微更新。
 
-### 2026-11-30 补推：#30/#31/#32/#34 已验收产物入库
+### 2026-11-30 补推：四批已验收产物入库
 
 | 项 | 值 |
 |---|---|
@@ -126,9 +126,9 @@ PUSH_EXIT=0
 | 推送输出 | `e431c74..c97b6d2  main -> main`，PUSH_EXIT=0 |
 | 验证 | 匿名 clone：HEAD=c97b6d2、58 文件 = 本地 git ls-files 58；docs/07/08/09/11、nixos/flake.nix、kernel.nix、packages/wechat 均逐字节 SAME；全历史口令 0、token 0；仓库页与 docs/07、docs/11 raw 均 200 |
 
-说明：本提交为「已验收内容追平」——#30/#31/#32/#34 均已由白砚验收，内容零改动入库；#36（部署验证）与 #37（五款文档同步与最终推送）的增量留待其交付后再推。
+说明：本提交为「已验收内容追平」——四批均已由白砚验收，内容零改动入库；部署验证与五款文档同步两批的增量留待其交付后再推。
 
-### 2026-11-29 显示器配置警告推送（#29 内容 + README 必读）
+### 2026-11-29 显示器配置警告推送（含 README 必读）
 
 | 项 | 值 |
 |---|---|
@@ -138,25 +138,25 @@ PUSH_EXIT=0
 | 推送输出 | `8b9437b..7f817d9  main -> main`，PUSH_EXIT=0 |
 | 验证 | 匿名 clone：HEAD=7f817d9、47 文件、4 文件与本地逐字节一致；GitHub 渲染后锚点 id 实测存在（`user-content-显示器配置必读照搬配方前先改这一行`）；全历史口令 0、token 0；仓库页 200 |
 
-说明：本提交只含 #29 的显示器提示内容与 README 警告；`docs/09`（#30 上游跟进）未包含，留待 #30 推送。
+说明：本提交只含显示器提示内容与 README 警告；`docs/09`（上游跟进）未包含，留待其后续推送。
 
-### 2026-11-29 docs/10 终版入库（#28，总卡 #14 终验前最后一次）
+### 2026-11-29 docs/10 终版入库（总卡终验前最后一次）
 
 | 项 | 值 |
 |---|---|
 | 提交 | `17086ad`，2026-11-29 19:5x +0800 |
 | 提交信息 | `docs/10 终版：全量核对 + 配方入库收尾` |
-| 改动 | `docs/10-desktop-acceptance.md`（127 行）：Q3.1/Q3.2 补「#25 配方已随 d9f43e1 入库、j77fcska 源码公开可查」；Q3.4 更新为远端 HEAD d9f43e1、47 文件 = 本地 ls-files；Q3.5 记录 fab1926 已 purge 且未回到任何 ref；核对命令时点更新 |
+| 改动 | `docs/10-desktop-acceptance.md`（127 行）：Q3.1/Q3.2 补「配方已随 d9f43e1 入库、j77fcska 源码公开可查」；Q3.4 更新为远端 HEAD d9f43e1、47 文件 = 本地 ls-files；Q3.5 记录 fab1926 已 purge 且未回到任何 ref；核对命令时点更新 |
 | 推送输出 | `d9f43e1..17086ad  main -> main`，PUSH_EXIT=0 |
 | 验证 | 匿名 clone：HEAD=17086ad、47 文件、docs/10 与本地逐字节一致；全历史口令 0、token 形态 0；仓库页与 docs/10 raw 均 200 |
 
-### 2026-11-29 收尾推送（#24：全量核对表 + 门面截图 + 运行事件补记）
+### 2026-11-29 收尾推送（全量核对表 + 门面截图 + 运行事件补记）
 
 | 项 | 值 |
 |---|---|
 | 提交 | `c72ba85`，2026-11-29 19:2x +0800 |
 | 提交信息 | `docs: 收尾——全量核对表 + 门面截图 + 运行事件补记` |
-| 改动 | 9 个文件，+126 / −50：`docs/10-desktop-acceptance.md`（全量版 127 行/20 项，Q1.4 终态哈希、Q1.5 代次 3 实测、Q2.3 扩到 48 项、Q4 8 条）、`docs/08-caelestia-deploy.md`（§9 事件补记 + §9.6 截图终态数字，269 行）、`README.md` / `docs/00-overview.md`（门面图改为 desktop-01 主图 + desktop-02 五应用）、`docs/images/desktop-01/02` 替换为门禁通过版、新增 `docs/images/25-*.png` 三张 #25 过程图 |
+| 改动 | 9 个文件，+126 / −50：`docs/10-desktop-acceptance.md`（全量版 127 行/20 项，Q1.4 终态哈希、Q1.5 代次 3 实测、Q2.3 扩到 48 项、Q4 8 条）、`docs/08-caelestia-deploy.md`（§9 事件补记 + §9.6 截图终态数字，269 行）、`README.md` / `docs/00-overview.md`（门面图改为 desktop-01 主图 + desktop-02 五应用）、`docs/images/desktop-01/02` 替换为门禁通过版、新增 `docs/images/25-*.png` 三张过程图 |
 | 推送输出 | `b975c92..c72ba85  main -> main`，PUSH_EXIT=0 |
 | 验证 | 独立 clone：HEAD=c72ba85、44 文件、README/overview/docs/08/10 与三张门面图均与本地逐字节一致；全历史 token/口令 0 命中；仓库页与 raw 截图/文档均 200 |
 
@@ -168,7 +168,7 @@ PUSH_EXIT=0
 | `desktop-02-apps.png` | `1863a17627acbdb181042d14df7f9969` | 871,995 B |
 | `desktop-03-lock.png` | `075228238b31a62a1c55bdbad72cc0b9` | 335,269 B |
 
-### 2026-11-29 验收核对表更新（#24 第二次推送）
+### 2026-11-29 验收核对表更新（第二次推送）
 
 | 项 | 值 |
 |---|---|
@@ -177,9 +177,9 @@ PUSH_EXIT=0
 | 改动 | `docs/10-desktop-acceptance.md`（122 行）：Q1.5 改为「⚠️ 部分满足」并记录 07:13 可登录 / 07:45 amdgpu 挂死 / 07:53 起 SSH 会话挂死的时间线；Q2.3 改为「✅ 已满足」（07:13 闭包内 43 项逐项在位）；Q4 同步 8 条；遗留事项补机器稳定性三段状态与排查建议 |
 | 推送输出 | `f4c86ef..4dffbe2  main -> main`，PUSH_EXIT=0 |
 
-说明：本轮不替换门面截图（desktop-01/02 重拍依赖目标机恢复与 #22），截图相关项已在 docs/10 如实标注。
+说明：本轮不替换门面截图（desktop-01/02 重拍依赖目标机恢复），截图相关项已在 docs/10 如实标注。
 
-### 2026-11-29 收尾推送（#24 首版：验收核对表 + 运行事件补记）
+### 2026-11-29 收尾推送（首版：验收核对表 + 运行事件补记）
 
 | 项 | 值 |
 |---|---|
@@ -189,9 +189,9 @@ PUSH_EXIT=0
 | 推送输出 | `0986612..479d997  main -> main`，PUSH_EXIT=0 |
 | 验证 | 独立 clone：HEAD=479d997、41 文件、五个文件与本地逐字节一致；全历史 token 形态与明文口令 0 命中；仓库页与 `docs/10` raw 均 200 |
 
-说明：门面截图 `desktop-01/02` 的重拍与 `docs/10` 中 Q1.5/Q2.3 的机器侧实测仍待目标机恢复后完成（属 #22/#23，另做一次小提交），本次不换图、不虚报。
+说明：门面截图 `desktop-01/02` 的重拍与 `docs/10` 中 Q1.5/Q2.3 的机器侧实测仍待目标机恢复后完成（另做一次小提交），本次不换图、不虚报。
 
-### 2026-11-29 桌面成果推送（#19）
+### 2026-11-29 桌面成果推送
 
 在收尾提交之后，把 caelestia 桌面相关成果一次性推送：
 
@@ -267,7 +267,7 @@ $ curl -s https://api.github.com/repos/HougeLangley/LoongArch64-NixOS | grep -E 
 - 更新流程：改文件 → `git add` → `git commit -m "说明改了什么"` → `git push origin main`（推送凭据由 Human 保管，不写入仓库）。
 - 本仓库为公开仓库，任何人不需登录即可浏览与克隆。
 
-## 6A. 隐私安全整改：历史重写与强制推送（#42，2026-11-30）
+## 6A. 隐私安全整改：历史重写与强制推送（2026-11-30）
 
 Human 指令：公开仓库中不得出现其真实用户名，且必须彻查并禁止私钥/公钥材料暴露。处置与验证：
 

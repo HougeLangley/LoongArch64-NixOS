@@ -1,17 +1,17 @@
 # 03 — 抹盘安装 NixOS 到 NVMe 并验证可启动（实测记录）
 
 - 日期：2026-11-28（UTC 09:33–09:37 / 本地 17:33–17:37）
-- 执行：知微（#9 死锁替身卡，替代原 #4）
+- 执行：知微（死锁替身卡，替代原链）
 - 目标机器：`ssh root@192.168.50.14`，Arch Linux LoongArch64 liveUSB → 装成 NixOS
-- 使用的配方与闭包：#8 交付（`nixos/`，store path 见 §2）
+- 使用的配方与闭包：配方构建交付（`nixos/`，store path 见 §2）
 
 本文记录的是**实际执行过**的步骤与真实输出。装机动作与部分日志在 liveUSB 的内存盘上，
 重启后已随 tmpfs 消失；文中证据由执行会话记录 + 首启后在新系统上重新采集的事实组成，
-并与 #9 Thread 中青岚的独立复核互相印证。
+并与青岚的独立复核互相印证。
 
 ## 1. 抹盘前核对（安全项）
 
-目标盘身份用两条独立命令核对，结果与 [01-environment.md](01-environment.md) §3、#9 卡面记录一致：
+目标盘身份用两条独立命令核对，结果与 [01-environment.md](01-environment.md) §3、卡面记录一致：
 
 ```
 $ date -u
@@ -40,7 +40,7 @@ Node         Generic  SN                   Model                         Namespa
 /nix/store/jmw72spfl3s91vxd7wls1c4z6smym0lm-nixos-system-loongarch64-27.05.20261127.6aa9dfb
 ```
 
-来自 #8 的构建（`docs/02-build.md`），构建所用文件与仓库 `nixos/` 逐字节一致，且带 `flake.lock`
+来自配方构建（`docs/02-build.md`），构建所用文件与仓库 `nixos/` 逐字节一致，且带 `flake.lock`
 锁定 nixpkgs `6aa9dfb5ba1a3e8fb95f0efe20a7db5674c07792`。安装全程只用本地 store，不依赖外网。
 
 ## 3. 分区与格式化（实测输出）
@@ -76,7 +76,7 @@ Filesystem UUID: 7424ced8-fb5e-4b6b-934a-4e17e3623276
 ```
 
 - ESP 给 **2 GiB**：配方 `configurationLimit = 10`，实测每代（内核 22.7 MB + initrd 26.1 MB）约 49 MB，
-  10 代约 0.5 GB，1 GiB 的旧 ESP 太紧（该结论最早由知微在 #6 核对时提出，青岚在 #8 交接中采纳）。
+  10 代约 0.5 GB，1 GiB 的旧 ESP 太紧（该结论最早由知微在核对时提出，青岚在交接中采纳）。
 - 布局与 `nixos/hardware-configuration.nix` 的设备路径完全一致：`/dev/nvme0n1p1 → /boot`（vfat）、
   `/dev/nvme0n1p2 → /`（ext4）。
 
@@ -182,9 +182,9 @@ $ bootctl list
 title: NixOS (Generation 1 NixOS Axolotl 27.05.20261127.6aa9dfb (Linux 6.18.65), built on 2026-11-28) (default) (selected)
 ```
 
-结论：系统从 **NVMe（/dev/nvme0n1p2）** 启动，内核 6.18.65，NixOS 版本与 #8 闭包一致，
+结论：系统从 **NVMe（/dev/nvme0n1p2）** 启动，内核 6.18.65，NixOS 版本与配方构建闭包一致，
 SSH 与 DHCP 服务正常，DHCP 拿到的地址仍是 `192.168.50.14`。
-青岚在 #9 Thread（seq 4）用独立 SSH 会话复核得到相同结果，互为印证。
+青岚在 Thread（seq 4）用独立 SSH 会话复核得到相同结果，互为印证。
 
 ## 6. 登录方式与账号状态
 
@@ -229,7 +229,7 @@ SSH 与 DHCP 服务正常，DHCP 拿到的地址仍是 `192.168.50.14`。
 2. 按本文 §3 重分区（注意先核对序列号 `50026B7684F8B67B`），§4 安装，§5 重启验证。
 3. 装机是幂等的：NVMe 会被整盘重写，旧数据全部丢失；配方不依赖盘外状态。
 
-## 9. 与 #6 文档的对应
+## 9. 与 README、docs/00 的对应
 
 - [../README.md](../README.md)「最短路径」的第 4 步 → 本文 §3–§5；
 - [00-overview.md](00-overview.md) 第 5 节的安装步骤 → 本文实测值（ESP 2 GiB、闭包装法、systemd-boot、

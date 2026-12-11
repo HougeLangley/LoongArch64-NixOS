@@ -2,11 +2,11 @@
 
 - 日期：2026-11-28 / 30（最后更新 2026-11-30 22:0x，含第二轮回复跟进）
 - 执行：玄策（编程）
-- 关联任务：#18 向上游反馈 LoongArch64 构建经验（总卡 #14 第四问「我们的构建、编译、打包的成功经验反馈给上游」）
-- 素材来源：docs/06（探测）、docs/07（配方与构建，§5 补丁 / §7 问题 / §8 素材）、docs/08（部署）、#21（v2raya 2.5.16 打包）
+- 关联任务：向上游反馈 LoongArch64 构建经验（总卡第四问「我们的构建、编译、打包的成功经验反馈给上游」）
+- 素材来源：docs/06（探测）、docs/07（配方与构建，§5 补丁 / §7 问题 / §8 素材）、docs/08（部署）、docs/07 §6（v2raya 2.5.16 打包）
 - 提交账号：GitHub 用户 HougeLangley（总卡给的 token，权限 `repo`；token 与明文口令均未写入任何 issue / PR / 提交）
 
-## 1. 反馈清单（已提交，9 条，覆盖 7 个上游；第 9 条为 #39 追加）
+## 1. 反馈清单（已提交，9 条，覆盖 7 个上游；第 9 条为 2026-11-30 追加）
 
 | # | 上游 | 形式 | 链接 | 解决的真实问题 | 复现 / 证据 |
 |---|---|---|---|---|---|
@@ -14,10 +14,10 @@
 | 2 | **jeremy-rifkin/cpptrace** | issue #339 | https://github.com/jeremy-rifkin/cpptrace/issues/339 | 单测二进制在 LoongArch 链接时 `relocation truncated to fit: R_LARCH_PCREL20_S2`（GCC 16.2 / binutils 2.46）；建议龙芯排除单测或加 `-mno-relax` | 构建 cpptrace 1.0.4（quickshell 依赖）时触发；`-DCPPTRACE_BUILD_TESTING=OFF` 可绕过（docs/07 §7.1） |
 | 3 | **caelestia-dots/cli** | issue #194 | https://github.com/caelestia-dots/cli/issues/194 | `dart-sass` 硬依赖导致无 dart-sass 二进制的平台（NixOS loongarch64）整体不可构建；它只在 Discord 主题一处用到；给出 `shutil.which("sass")` 跳过补丁 | 我们用该补丁在龙芯构建成功（docs/07 §2.2） |
 | 4 | **caelestia-dots/shell** | issue #2366 | https://github.com/caelestia-dots/shell/issues/2366 | 龙芯移植成功报告 + 两条打包建议：① flake 平台由 `flakeExposed` 决定，README 应说明换 nixpkgs 输入即可导出其他平台；② nixpkgs 的 quickshell 没有 `withModules`，给出等价 `makeWrapper` 写法（可执行名 `quickshell` 非 `qs`） | shell 77a7e1e7 / quickshell 0.3.2 / Hyprland 0.57.2 在 3A6000 上构建运行（docs/07 §2） |
-| 5 | **v2rayA/v2rayA** | issue #2157 | https://github.com/v2rayA/v2rayA/issues/2157 | release tag 的 `gui/yarn.lock` 有 7 条 `registry.npmmirror.com` URL，给按官方 registry 打包的下游造成困扰；建议发版前统一 registry 或加 lint | `curl …/v2.5.16/gui/yarn.lock | grep -oE "https://[a-z0-9.-]+/" | sort | uniq -c` → 640 yarnpkg / 7 npmmirror（#21 实测） |
+| 5 | **v2rayA/v2rayA** | issue #2157 | https://github.com/v2rayA/v2rayA/issues/2157 | release tag 的 `gui/yarn.lock` 有 7 条 `registry.npmmirror.com` URL，给按官方 registry 打包的下游造成困扰；建议发版前统一 registry 或加 lint | `curl …/v2.5.16/gui/yarn.lock | grep -oE "https://[a-z0-9.-]+/" | sort | uniq -c` → 640 yarnpkg / 7 npmmirror（实测） |
 | 6 | **loongson-community/nixpkgs** | issue #18 | https://github.com/loongson-community/nixpkgs/issues/18 | `pkgs.mpv` 在龙芯上连评估都过不了：包装的 `passthru.tests` 强制求值整个 `mpvScripts`（含 deno / openjdk 依赖），且默认 `youtubeSupport` 拉入依赖 deno 的 yt-dlp；建议测试惰性化 / 可选化 | `nix eval nixpkgs#mpv.drvPath` → Refusing to evaluate package 'deno-2.9.8'（docs/07 §4） |
-| 7 | **loongson-community/nixpkgs** | issue #19 | https://github.com/loongson-community/nixpkgs/issues/19 | `pkgs.v2raya` 停在 2.2.7.5；上游 2.5.16 改为自带 `v2raya_core`、不再用外部 v2ray/xray；附上在龙芯验证过的完整 Nix 表达式与四个哈希 | #21：v2rayA --version 2.5.16、v2raya_core 2.5.16（docs/07 §6） |
-| 9 | **dsh-tauri/deepseek-harness-desktop** | issue #1653（2026-11-30，#39） | https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653 | 功能请求：把 WebView 运行时做成 Cargo 构建期 feature（默认 Electron，可选 wry），让没有 Electron 发行版的平台（龙芯 LoongArch64：Electron 44.7.0 只有 x64/arm64，AOSC 亦无 electron 包）能自行用 wry 构建、由龙芯社区维护；明确不要求团队重新支持 wry（尊重 #1434 / PR #1307 的立场）；若不接受，询问是否接受社区 fork。英文正文 + 中文摘要，按其 feature_request 模板 | docs/07 §13、docs/11 §3.5：v0.34.0 的 lib.rs 全是 `ElectronRuntime`、无 wry 分支 |
+| 7 | **loongson-community/nixpkgs** | issue #19 | https://github.com/loongson-community/nixpkgs/issues/19 | `pkgs.v2raya` 停在 2.2.7.5；上游 2.5.16 改为自带 `v2raya_core`、不再用外部 v2ray/xray；附上在龙芯验证过的完整 Nix 表达式与四个哈希 | 实测：v2rayA --version 2.5.16、v2raya_core 2.5.16（docs/07 §6） |
+| 9 | **dsh-tauri/deepseek-harness-desktop** | issue #1653（2026-11-30） | https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653 | 功能请求：把 WebView 运行时做成 Cargo 构建期 feature（默认 Electron，可选 wry），让没有 Electron 发行版的平台（龙芯 LoongArch64：Electron 44.7.0 只有 x64/arm64，AOSC 亦无 electron 包）能自行用 wry 构建、由龙芯社区维护；明确不要求团队重新支持 wry（尊重 #1434 / PR #1307 的立场）；若不接受，询问是否接受社区 fork。英文正文 + 中文摘要，按其 feature_request 模板 | docs/07 §13、docs/11 §3.5：v0.34.0 的 lib.rs 全是 `ElectronRuntime`、无 wry 分支 |
 | 8 | **loongson-community/nixpkgs** | issue #20 | https://github.com/loongson-community/nixpkgs/issues/20 | `linuxPackages_latest` 7.3.6 的 `CONFIG_ARCH_MMAP_RND_BITS_MAX=20`，但运行时写 `vm.mmap_rnd_bits=19/20` → EINVAL（14–18 可写）；nixpkgs 按 CONFIG 值写 20 导致 `switch-to-configuration` 退出码 4。附上游 v7.3 代码阅读（只有 riscv 运行时改写）与两种待排查方向（内核补丁 clamp / config 与镜像不一致） | docs/08 §9.3 真机实测（2026-11-29 07:3x） |
 
 「至少 2 个不同上游」：实际覆盖 **7 个不同上游（9 条 issue）**（tuigreet、cpptrace、caelestia-dots/cli、caelestia-dots/shell、v2rayA、loongson-community/nixpkgs、dsh-tauri），全部为可访问的公开链接（HTTP 201 创建）。
@@ -27,11 +27,11 @@
 ### 1.1 一次失败的提交（记录在案）
 
 - 原计划给 **upsuper/utmp-rs** 直接提 PR（fork → 分支 `loongarch64-support` → 一行改动已提交，commit 35eeb24）：PR 返回 403 "Repository was archived so is read-only"。
-  处置：改在受影响方 tuigreet 提 issue（#1），并说明 utmp-rs 已归档、建议 `[patch.crates-io]`。fork `HougeLangley/utmp-rs` 保留（含该提交）供 tuigreet 维护者直接引用。
+  处置：改在受影响方 tuigreet 提 issue，并说明 utmp-rs 已归档、建议 `[patch.crates-io]`。fork `HougeLangley/utmp-rs` 保留（含该提交）供 tuigreet 维护者直接引用。
 
 ## 2. 原待核实项（已核实并提交）
 
-mmap_rnd_bits 一条最初归因存疑（nixpkgs 是读内核 configfile 的 `CONFIG_ARCH_MMAP_RND_BITS_MAX` 写入、不是硬编码；上游 v7.3 的 loongarch 没有运行时改写）。青岚在 #22 取得真机数据（docs/08 §9.3）：运行中的 7.3.6 `CONFIG_ARCH_MMAP_RND_BITS_MAX=20`、默认 12，运行时 14–18 可写、13/19/20 → EINVAL。据此定稿为「内核 CONFIG 声明上限与运行时上限不一致」，2026-11-29 08:1x 提交为 issue #20，正文把实测、nixpkgs 机制、上游代码阅读和两种待排查方向都写明，不替上游下结论。
+mmap_rnd_bits 一条最初归因存疑（nixpkgs 是读内核 configfile 的 `CONFIG_ARCH_MMAP_RND_BITS_MAX` 写入、不是硬编码；上游 v7.3 的 loongarch 没有运行时改写）。青岚取得真机数据（docs/08 §9.3）：运行中的 7.3.6 `CONFIG_ARCH_MMAP_RND_BITS_MAX=20`、默认 12，运行时 14–18 可写、13/19/20 → EINVAL。据此定稿为「内核 CONFIG 声明上限与运行时上限不一致」，2026-11-29 08:1x 提交为 issue #20，正文把实测、nixpkgs 机制、上游代码阅读和两种待排查方向都写明，不替上游下结论。
 
 ## 3. 上游回应
 
@@ -57,7 +57,7 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 # 每条 issue 的正文见本文件 §1 的链接；提交脚本：python3 post.py issue <owner/repo> <title> <body.md>
 ```
 
-## 6. 第一轮回复跟进（2026-11-29 21:0x，观澜 #31）
+## 6. 第一轮回复跟进（2026-11-29 21:0x，观澜）
 
 逐条 API 实取（state / comments / 本轮动作）：
 
@@ -80,26 +80,26 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 4. 无回应的继续记录，不催促、不重复轰炸；
 5. 建议下次跟进时点：**2026-12-01 之后**（距今约 2 天），或任一 issue 出现新评论时立即处理。
 
-## 7. #39 追加：dsh-tauri 功能请求（2026-11-30，玄策）
+## 7. 追加：dsh-tauri 功能请求（2026-11-30，玄策）
 
 - issue：https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653（标题格式按其模板：`` `运行时` | …``）。
 - 提交前查重：仓库内搜 loongarch = 0；相关但不同的 #1331（macOS Electron 性能异议）、#1434（"建议用 Tauri 取代 Electron"，维护者回复：不再用 wry，PR #1307，最后支持 wry 的是 v0.25.2，"没法维护两个运行时"）。本请求据此只提"构建期选项、社区维护"，不提"换回 wry"。
 - 跟进要点：维护者 hairyf 态度是"以用户用得舒服为主、Tauri 不代表限制运行时"；若被拒，退路是社区 fork（已在 issue 里询问接受度）。下轮跟进按 §6 的复核要求执行。
 
-## 8. DeepSeek `node-addon-*` 缺 loong64 预编译件（#39 发现，#43 转为上游 PR 路径，2026-11-30）
+## 8. DeepSeek `node-addon-*` 缺 loong64 预编译件（2026-11-30）
 
 - 事实：`@deepseek-ai/node-addon-{require-builtin,system,landlock-run,…}` 在 npm 上只有 `-linux-x64` / `-linux-arm64` 平台包；`dsh web` 在龙芯上
   `No usable native binding found for node-addon-require-builtin-linux-loong64-gnu`；包 README 明言发布版不附带源码、找不到平台包即失败。
 - 渠道：`deepseek-ai/deepseek-harness` 与 `deepseek-ai/dsh-node-addon-require-builtin` 都关闭了 issues；前者开了 GitHub Discussions
   （分类 Announcements / General / Ideas / Polls / Q&A / Show Your Plugins!），可用 GraphQL `createDiscussion` 发到 "Ideas"。
-- 状态：**未发**，等 PMO/Human 决定（#39 Thread seq 6 选项 B）。诉求草案：请为 node-addon-* 的 CI 增加 loongarch64-linux-gnu（glibc）目标，
+- 状态：**未发**，等 PMO/Human 决定（当时 Thread seq 6 讨论的选项 B）。诉求草案：请为 node-addon-* 的 CI 增加 loongarch64-linux-gnu（glibc）目标，
   发布 `*-linux-loong64-gnu` 平台包；附本机复现（nodejs 24.22.3、NixOS 27.05 loongarch64、3A6000）与 node-pty 已能在龙芯现场编译的事实。
-- **#43 更新**：源码全部公开，已本地构建并写好 LoongArch64 解码器补丁（docs/07 §14），"请求预编译件"改为 **向上游提 PR**：`dsh-node-addon-require-builtin`
+- **后续更新**：源码全部公开，已本地构建并写好 LoongArch64 解码器补丁（docs/07 §14），"请求预编译件"改为 **向上游提 PR**：`dsh-node-addon-require-builtin`
   新增 LoongArch64 解码器 + `packages/require-builtin/linux-loong64-gnu` 平台包；`deepseek-harness` 的 `native/system` 新增 `packages/linux-loong64` 并把 CI 矩阵
   （`scripts/github-matrix.mjs`）加上 loong64（需要上游有龙芯 runner 或交叉编译）。Human 要求"严格遵守上游要求，代码优雅、干净"。
-- **#43/#44 结果（2026-11-30）**：DSH 已在龙芯原生运行并端到端验证（docs/08 §14、docs/07 §14）；补丁集在 `nixos/patches/dsh-node-addon-loongarch/`（9 文件，含 apply.py）。**上游 PR 尚未提交**——按分工归后续「上游 PR 提交」卡，本仓库先把可复现补丁与验证结果公开，避免抢跑上游模板要求。
+- **结果（2026-11-30）**：DSH 已在龙芯原生运行并端到端验证（docs/08 §14、docs/07 §14）；补丁集在 `nixos/patches/dsh-node-addon-loongarch/`（9 文件，含 apply.py）。**上游 PR 尚未提交**——按分工归后续「上游 PR 提交」卡，本仓库先把可复现补丁与验证结果公开，避免抢跑上游模板要求。
 
-## 9. 第二轮回复跟进（2026-11-30 22:0x，观澜 #46）
+## 9. 第二轮回复跟进（2026-11-30 22:0x，观澜）
 
 逐条 API 实取（`/issues/{n}` + `/comments`，全部公开链接）：
 
@@ -115,7 +115,7 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 | 8 | loongson-community/nixpkgs#20 | open | 0 | 无回应，只观察 |
 | 9 | dsh-tauri/deepseek-harness-desktop#1653 | open | 2 | 维护者 hairyf 给方向（v0.25.2 refork wry / 等 dsh.fast / 他们在探索 bun 与 tauri v3+CEF）；已简短回复并提问 v0.25.2 的 wry 是否仍接受 bug/PR；**是否跟进 ①/② 待 Human 拍板**，在拍板前只记录不行动 |
 
-**#43 上游 PR**：尚未提交（补丁集在 `nixos/patches/dsh-node-addon-loongarch/`，PR 卡 submit 后在本表补录链接）。搜索实取「本账号 2026-11-30 新建条目」仅 #1653 一条，确认无遗漏。
+**上游 PR**：尚未提交（补丁集在 `nixos/patches/dsh-node-addon-loongarch/`，PR 卡 submit 后在本表补录链接）。搜索实取「本账号 2026-11-30 新建条目」仅 #1653 一条，确认无遗漏。
 
 **教训（团队级，已交 PMO）**：
 1. 上游沟通短、像人话、只讲事实与可执行修复；避免模板化结构、长段落与「总结式」措辞（tuigreet#261 的直接触发点）。
@@ -124,7 +124,7 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 
 **下次跟进时点**：**2026-12-02 之后**，或任一 issue/PR 出现新评论时立即处理；dsh-tauri#1653 的跟进以 Human 对 ①/② 方向拍板为前提。
 
-## 10. #56：LoongArch64 补丁交上游（2026-12-01，玄策）
+## 10. LoongArch64 补丁交上游（2026-12-01，玄策）
 
 **结论：上游 `dsh-node-addon-require-builtin` 关闭了 Pull Request 与 Issues（REST `/pulls` 返回 404，网页无 PR 标签页；DeepSeek 组织里 DSH 相关仓库只有主仓库 `deepseek-harness` 开着 Discussions）。
 按 Human 指令"补丁和独立构建成功要向上游提交 PR"，PR 渠道被上游设置封死，改走唯一开着的渠道：在 `deepseek-harness` 开 Discussion。**
@@ -142,7 +142,7 @@ curl -s -x $HTTPS_PROXY -H "Authorization: token $GH_TOKEN" https://api.github.c
 **沟通纪律**：沿用 §9（短、人话、只讲事实；维护者有异议只回一次）。**下次跟进时点**：2026-12-03 之后看 #14682 有无回复；若有维护者要求改风格/换位置，按意见迭代。
 
 
-## 11. tuigreet-loongarch64 下游 fork（#70，2026-12-02）
+## 11. tuigreet-loongarch64 下游 fork（2026-12-02）
 
 **决策（Human）**：tuigreet 上游 issue #261 被维护者关闭并警告（「疑似 LLM 沟通」事件，见 §3/§9），不再向上游沟通；
 按 Human 决策 fork 双线维护：① 同步上游所有新内容；② 保持 LoongArch64 兼容。
@@ -187,7 +187,7 @@ nixpkgs 同版二进制同样如此）；greetd 真实 TTY 不受影响。
 **fork 后维护自己的分支**；可以合并上游 `v0.25` 分支，但不要走 release。
 
 - 与我方「基于 v0.25.2 refork、自行维护」的方向一致，**结论 = 自行维护 / 自行发布，不依赖上游 release**；
-- 该 issue 仍 open，但不再作为阻塞项等待上游；fork 的维护与发布节奏参照 tuigreet 下游 fork 的做法（`#70`，
+- 该 issue 仍 open，但不再作为阻塞项等待上游；fork 的维护与发布节奏参照 tuigreet 下游 fork 的做法（见 §11，
   <https://github.com/HougeLangley/tuigreet-loongarch64>）；dsh 侧 fork 待排期。
 - 链接：<https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653>
 
