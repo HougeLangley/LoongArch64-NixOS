@@ -1,10 +1,10 @@
-# 15. NixOS-Unstable 跟进：第一阶段可行性与规划（#67 / #71，2026-12-02）
+# 15. NixOS-Unstable 跟进：第一阶段可行性与规划（2026-12-02）
 
-> 目标（Human #67 原话要点）：软件包跟进 NixOS-Unstable 上游；配方与补丁按 NixOS 官方打包规范管理到
+> 目标（Human 原话要点）：软件包跟进 NixOS-Unstable 上游；配方与补丁按 NixOS 官方打包规范管理到
 > GitHub；VPS 建一个源是 NixOS-Unstable 的独立分发源（不与现有源相混）；发布严格检查依赖完整性；
 > 用 tmux 后台构建 + 定时巡检降低 token 消耗，「整个工程量巨大，步步为营」。
 >
-> 本阶段边界（#71）：只做评估与设计，**不做批量构建**。文中所有数字都标注测量方法、测量机器与时间；
+> 本阶段边界：只做评估与设计，**不做批量构建**。文中所有数字都标注测量方法、测量机器与时间；
 > 没实测的给方法，不填猜测值。
 
 ## 15.1 结论摘要（先看六条）
@@ -131,7 +131,7 @@ chromium 158.0.8127.88、libreoffice 26.8.3.1、gcc 16.2.0、go 1.27.4、electro
    `valgrind`、`onlyoffice-desktopeditors`、`wechat`、`qq`、`feishu`、`wemeet`（多为**预编译二进制**：
    Electron 桌面应用、闭源办公/IM）；另 2 个是依赖链问题：`wine`（x86 专属，错误原文
    `i686 Linux package set can only be used with the x86 family`）、`mpv`（依赖 `deno` 无龙芯件，
-   见 15.4 #16）。
+   见 §15.4）。
 3. **E 许可门禁（2）**：`terraform`（BUSL-1.1，`bsl11`；`allowUnfree=true` 可实例化 → 归 A 类（需
    allowUnfree），是否发布取决于 §15.10 第 3 条 unfree 政策）、`steam`（`unfreeRedistributable`）。
    这是许可问题，不是龙芯移植问题。
@@ -173,14 +173,14 @@ chromium 158.0.8127.88、libreoffice 26.8.3.1、gcc 16.2.0、go 1.27.4、electro
 | E 许可门禁（非移植问题；`allowUnfree=true` 时 terraform 转 A） | 2 | 1% | `terraform`（BUSL-1.1）、`steam`（unfreeRedistributable） |
 | 不计入（上游无此顶层名） | 5 | — | `wps-office`、`dingtalk`、`ttf-mscorefonts-installer`、`nerdfonts`、`pipewire-jack` |
 
-**全量数字（#76/W3 已完成）**：用 nix-eval-jobs 对 loong-master `0ff1aae` 的顶层 28,207 条目做了全量实例化分级——
+**全量数字（W3 已完成）**：用 nix-eval-jobs 对 loong-master `0ff1aae` 的顶层 28,207 条目做了全量实例化分级——
 **A 候选 21,053（74.6%）、B 需移植 2,863、E 许可门禁 1,255、D 别名/移除 2,167、其他 869**；
 并做了 build 探测抽样（eval-OK ≠ 可构建）。完整方法、错误细类、失败模式匹配表与容量校准见 §15.15。
 
 ### 15.3.3 代表样本与现有证据
 
-- **C 类里我们已经有现成成果的**：`telegram-desktop`（#30 起的龙芯补丁与构建，进过 stable 缓存）、
-  `libreoffice`（#51 的 26.8.3.1 无 Java 构建，`nixos/packages/libreoffice-loongarch64`）、
+- **C 类里我们已经有现成成果的**：`telegram-desktop`（龙芯补丁与构建，进过 stable 缓存）、
+  `libreoffice`（26.8.3.1 无 Java 构建，`nixos/packages/libreoffice-loongarch64`）、
   `qt6.qtwebengine`（fork 补丁）、`ghc`（fork 补丁）、`vscodium`（fork 补丁，上游 PR #591421）、
   `llama-cpp`、`prometheus`（fork 补丁）。这些证明「C 类可以靠补丁解决」，也说明 C 类应优先复用
   fork 与 AOSC 的补丁。
@@ -218,7 +218,7 @@ chromium 158.0.8127.88、libreoffice 26.8.3.1、gcc 16.2.0、go 1.27.4、electro
 | 7 | `git` | W0 | 日常高频 | 无 |
 | 8 | `sqlite` | W0 | C，依赖浅、被大量包依赖 | 无 |
 | 9 | `python3` | W1 | 大量包的基础运行时 | 解释器本身无难题，难在生态 |
-| 10 | `nodejs` | W1 | DSH/前端生态基础（#69 pnpm 已验证可用） | 无 |
+| 10 | `nodejs` | W1 | DSH/前端生态基础（pnpm 已验证可用） | 无 |
 | 11 | `go` | W1 | 服务端工具基础（terraform 等） | 无 |
 | 12 | `rustc` | W1 | 桌面/工具链基础，Rust 生态入口 | 构建重（--cores 4） |
 | 13 | `cmake` | W1 | 构建系统，依赖浅 | 无 |
@@ -228,9 +228,9 @@ chromium 158.0.8127.88、libreoffice 26.8.3.1、gcc 16.2.0、go 1.27.4、electro
 | 17 | `gimp` | W2 | GTK 应用，验证图形栈 | 依赖深 |
 | 18 | `qemu` | W2 | 虚拟化，平台声明异常却可实例化 | 需核对平台声明与运行验证 |
 | 19 | `firefox` | W2 | 浏览器，日常高频；unstable 161.0 可实例化 | 构建重（Rust + 大量补丁） |
-| 20 | `telegram-desktop` | W2 | 我们已有龙芯补丁与构建经验（#30） | 实例化失败，需把补丁带回 unstable 分支 |
+| 20 | `telegram-desktop` | W2 | 我们已有龙芯补丁与构建经验 | 实例化失败，需把补丁带回 unstable 分支 |
 
-**第二阶段（W3，本阶段只列不排期）**：`libreoffice`（#51 配方）、`qt6.qtwebengine`（fork 补丁）、
+**第二阶段（W3，本阶段只列不排期）**：`libreoffice`（自有配方）、`qt6.qtwebengine`（fork 补丁）、
 `ghc`（fork 补丁）、`chromium`（最难，v8 端口）、`vscodium`（fork 补丁 + 上游 PR #591421）、
 `llama-cpp`、`prometheus`。
 
@@ -386,7 +386,7 @@ done < <(jq -c 'select(…)' queue.jsonl)
   ```
 - **systemd timer**：`loongarch64nix-unstable-build.timer` 每日 01:30（stable publish 之后）触发
   `run.sh`；`Persistent=true` 补跑错过的任务。
-- **巡检整合（复用 #62 的 nvchecker）**：在现有 `nvchecker.toml` 增加源
+- **巡检整合（复用既有的 nvchecker）**：在现有 `nvchecker.toml` 增加源
   `[nixpkgs-unstable]`（`source=github`, `github=NixOS/nixpkgs`, `branch=nixos-unstable`,
   `risk="info"`）；`check-updates.sh` 发现 rev 变化时调用 `enqueue-unstable.sh <旧rev> <新rev>`，
   只把「试点集 + 上次失败项」入队（不做全量）。
@@ -440,7 +440,7 @@ meta = {
 2. `nix flake check` 通过（会评估系统闭包）；
 3. `nix build .#<attr>` 成功（本机或打包机）；
 4. 补丁文件头有来源/原因/上游状态注释；
-5. 隐私扫描（用户名/token/密钥/IP 五口径，同 #65）通过。
+5. 隐私扫描（用户名/token/密钥/IP 五口径）通过。
 
 ### 15.7.3 补丁管理
 
@@ -464,13 +464,13 @@ meta = {
 `docs/15` 维护一张**包台账**：包名、级别（A/B/C/D）、状态（待建/通过/失败/补丁中）、最后验证 rev、
 负责人、**变体/override**。跟进 unstable 时以台账为唯一事实来源。
 
-**「变体/override」列（#76 增补，白砚 #75 建议）**：凡发布的是带 override 的变体而不是 stock 路径，台账必须记：
+**「变体/override」列（后续增补，白砚建议）**：凡发布的是带 override 的变体而不是 stock 路径，台账必须记：
 ① stock 路径（若可求值）；② 我们发布的变体路径；③ 客户端命中所需 override 片段；④ 为什么需要 override
 （测试时序/依赖缺失/许可策略）。示例：telegram-desktop（stock `9pf36s7l…` vs 变体 `6iq1y8kn…`，需
 `tlottie.overrideAttrs (_: { doCheck = false; })`）、mpv（stock 在龙芯不可求值，需 `mpv.override { youtubeSupport = false; }`）。
 记录模板见 §15.15.6。
 
-**telegram-desktop 7.4.7（#79，本地 uplift）**：stock 路径 `9pf36s7l…`（7.4.4）与 nixpkgs 7.4.4 变体 `6iq1y8kn…`；
+**telegram-desktop 7.4.7（本地 uplift）**：stock 路径 `9pf36s7l…`（7.4.4）与 nixpkgs 7.4.4 变体 `6iq1y8kn…`；
 我们发布的 7.4.7 变体为 **`y64ji56v…`**（`sha256-TCDRuWtLHaFHu6GfRvymU0kwI8JDrrQ+E7tVpZVHHVQ=` 的 tdesktop 源码
 + twidget cargo vendor + wallet-engine `b6ab1d68…` 补丁 + tlottie `doCheck=false`）。**客户端命中配置** = 整段
 `queue.jsonl` 里 telegram 的 `expr`（作为 nixpkgs overlay 应用）；**原因** = 上游 nixpkgs 仍是 7.4.4，等其跟上后删除
@@ -555,7 +555,7 @@ in { up = builtins.length upN; lm = builtins.length lmN;
 机器与缓存状态：台式机 8 核/63 GiB；笔记本 `/srv/loongarch64nix-cache` 7.0G、缓存盘 219G 空闲；
 VPS 49G 盘 8.3G 已用、stable cache 7.0G/2005 narinfo；入站带宽 0.4–0.5 MB/s（docs/13 §13.4 实测）。
 
-## 15.12 M1 执行记录：管线骨架 + W0 八包发布（#73，2026-12-03）
+## 15.12 M1 执行记录：管线骨架 + W0 八包发布（2026-12-03）
 
 **结论**：M1 最小闭环完成——管线骨架落地（断点续跑 / 单实例 / 进展文件）、W0 八包从
 loong-master `0ff1aae` 构建成功、签名入独立 unstable 源、VPS 分发可访问、台式机从新源拉取并通过签名校验。
@@ -659,7 +659,7 @@ nix.settings.trusted-public-keys = [
 - 下一步：把 W1 六包（`python3`/`nodejs`/`go`/`rustc`/`cmake`/`neovim`）加入 `queue.jsonl` 用同一管线构建；
   失败项按 `state.jsonl` 分类统计，为 P3 的批量分级提供数据。
 
-## 15.13 W1 执行记录与 P3 三项收尾（#74，2026-12-03）
+## 15.13 W1 执行记录与 P3 三项收尾（2026-12-03）
 
 **结论**：W1 六包全部构建成功并逐包签名入独立源；P3 三项收尾落地——① **增量化发布**（run.py 每包 ok 即签名、
 publish.sh 只做 rsync 增量 + 状态页）；② **定时器**（`loongarch64nix-unstable-build.timer` 已通过
@@ -726,11 +726,11 @@ publish.sh 只做 rsync 增量 + 状态页）；② **定时器**（`loongarch64
 - 定时器窗口 01:00 起（随机延迟 ≤15 分钟）、保留 7 天，按 PMO 2026-12-03 决策；
 - 声明式配置已在笔记本 switch 生效；后续每次定时运行会复用同一套 run.py/publish.sh/retention.py。
 
-## 15.14 W2 执行记录与白砚三项观察处理（#75，2026-12-03）
+## 15.14 W2 执行记录与白砚三项观察处理（2026-12-03）
 
 **结论**：W2 六包全部构建成功并逐包签名入独立源（ffmpeg/mpv/gimp/qemu/firefox/telegram-desktop，
 其中 gimp 真编 27 个派生、telegram 先遇 tlottie 测试失败后以「仅该包禁测试」的表达式修复并通过）；
-白砚 #74 的三项非阻塞观察全部处理并实测。
+白砚的三项非阻塞观察全部处理并实测。
 
 ### 15.14.1 W2 六包结果
 
@@ -782,7 +782,7 @@ nixpkgs.overlays = [
 （mpv 关 youtubeSupport）；② 需要局部修正依赖的包（telegram 关 tlottie 测试）。表达式在
 `run.py` 的 `let pkgs = import …; in <expr>` 上下文里求值，可引用 `pkgs` 与 `pkgs.extend`。
 
-### 15.14.3 白砚 #74 三项观察的处理
+### 15.14.3 白砚三项观察的处理
 
 1. **TimeoutStartSec 与窗口口径**：模块 `TimeoutStartSec` 从 6h 改为 **5h**（01:00 + ≤15m 随机延迟后起算，
    上限 ≈06:15，落在 01:00–06:00 窗口内）；已 `nixos-rebuild switch`（新系统 `33dqv6zh…`），
@@ -804,9 +804,9 @@ nixpkgs.overlays = [
 
 - 本卡只做 P3 第二增量：W3（全量分级，§15.3.4 的 nix-eval-jobs 方法）未做；
 - tlottie 的测试问题只在本包表达式里规避，未改 nixpkgs 全局；若上游修复（或龙芯性能变化）可去掉 `doCheck=false`；
-- 定时器/保留/增量化沿用 #74 已生效的同一服务。
+- 定时器/保留/增量化沿用已生效的同一服务。
 
-## 15.15 W3 全量分级执行记录（#76，2026-12-03）
+## 15.15 W3 全量分级执行记录（2026-12-03）
 
 **结论**：用 `nix-eval-jobs` 对 loong-master `0ff1aae` 的完整包集跑了全量实例化评估（顶层 28,207 个 leaf），
 并按 meta 与错误类型分成 A/B/E/D；再用 `nix build` 对「eval 层已拒绝的大包」与「eval 层通过的大包」做复核。
@@ -899,14 +899,14 @@ nixpkgs.overlays = [
 
 | 失败模式 | 全量数量（eval 层） | 已有方案/出处 | 覆盖评估 |
 |---|---|---|---|
-| 平台/依赖在龙芯不可用（hostPlatform、simde/livekit-libwebrtc 类依赖、预编译 x86/arm 二进制） | B 类 2,863 | 架构移植补丁：fork 的 qtwebengine/llama-cpp/vscodium/ghc；我们的 #30 telegram、#51 libreoffice、#53/#66 node-addon、#69 pnpm | 现有补丁仅覆盖约 10–20 个包，对 B 类覆盖率 <1%；多数需上游或厂商 |
+| 平台/依赖在龙芯不可用（hostPlatform、simde/livekit-libwebrtc 类依赖、预编译 x86/arm 二进制） | B 类 2,863 | 架构移植补丁：fork 的 qtwebengine/llama-cpp/vscodium/ghc；我们的 telegram、libreoffice、node-addon、pnpm 补丁成果 | 现有补丁仅覆盖约 10–20 个包，对 B 类覆盖率 <1%；多数需上游或厂商 |
 | Chromium/Electron 架构拒绝（Rosetta Stone 表） | 抽样 2 例（eval 层即拒绝，计入「其他 eval 错误」869） | 无通用方案；需 V8/Chromium 龙芯移植（大工程） | 无现成；桌面 Electron 应用建议替代品 |
 | unfree 许可门禁 | E 1,255 | 策略：allowUnfree + 再分发评估（stable 已按 Human 决策发布 unfree） | 可解（策略，不是代码） |
-| 时序敏感测试失败（如 tlottie） | W2 1 例 | `doCheck=false` 局部 override（#75 已把 `expr` 机制固化进管线） | 可解（局部，不污染全局） |
+| 时序敏感测试失败（如 tlottie） | W2 1 例 | `doCheck=false` 局部 override（`expr` 机制已固化进管线） | 可解（局部，不污染全局） |
 | 移除/改名/broken/非派生 | D 2,167 | 别名映射或用新名；不构建 | 可解（台账记录） |
 | 其他 eval 错误（KDE Gear5 移除等） | 869 | 逐项分类，多数归 D | 待逐项 |
 
-**已有补丁知识迁移结论**：我们历史上解决的 #30/#51/#53/#66/#69 与 fork 的 9 条补丁，主要解决的是
+**已有补丁知识迁移结论**：我们历史上解决的 telegram/libreoffice/node-addon/pnpm 等补丁与 fork 的 9 条补丁，主要解决的是
 「依赖/构建脚本对 loongarch64 的适配」这一类（对应 B 类中**依赖链**子集）；对 **Chromium/Electron 架构级**
 失败没有积累，需要单独立项。
 
@@ -919,7 +919,7 @@ nixpkgs.overlays = [
 - 策略建议：只发布「上游缓存没有的、我们本地构建的」包（如自有 packages、补丁版、unfree 重打包）+ 系统闭包；
   其余包客户端从 cache.nixos.org / cache.nix4loong.cn 命中；按需构建走「入队 → 构建 → 发布」的同一管线。
 
-### 15.15.6 override 台账字段（白砚 #75 建议落地）
+### 15.15.6 override 台账字段（白砚建议落地）
 
 §15.7.4 的包台账新增一列 **「变体/override」**：
 
@@ -939,7 +939,7 @@ mpv（stock 在龙芯不可求值，需 `mpv.override { youtubeSupport = false; 
 - 下一步（P4）：① 对「eval-OK 的桌面/大包」做 C 类普查（build 探测，按 W2 的方式记录错误原文）；
   ② 发布纪律：按 §15.15.5 的 curated 策略，避免全量镜像；③ 把 override 台账字段用于后续每个变体包。
 
-## 15.16 P4 执行记录：发布纪律落地 + curated 首批 50 包（#77，2026-12-03）
+## 15.16 P4 执行记录：发布纪律落地 + curated 首批 50 包（2026-12-03）
 
 **结论**：按 §15.15 的容量校准选了 **50 个 A 类小中型包**（batch `p4-curated1`）批量构建：
 **49/50 构建成功并逐包签名入独立源**（1 失败），独立缓存从 1,928,751,434 B / 628 narinfo
@@ -973,7 +973,7 @@ Go/Rust 中等 **120–380 s**（sd 123.1、restic 143.0、rclone 181.5、hyperf
 
 ### 15.16.3 发布纪律（四项落地 + 实测）
 
-1. **构建窗口**：沿用 #74 的 `loongarch64nix-unstable-build.timer`（01:00 起、`TimeoutStartSec=5h`、随机延迟 ≤15m）；
+1. **构建窗口**：沿用既有的 `loongarch64nix-unstable-build.timer`（01:00 起、`TimeoutStartSec=5h`、随机延迟 ≤15m）；
    本批为手动触发（`run.py`），窗口机制不变。
 2. **失败检查与重试策略**（`run.py`）：
    - `--max-attempts`（默认 2）限制重试次数；
@@ -990,7 +990,7 @@ Go/Rust 中等 **120–380 s**（sd 123.1、restic 143.0、rclone 181.5、hyperf
      （`哈希-名字-版本`），targets 是裸哈希，比较前必须归一；本脚本修复了这个归一化 bug（否则保护永不触发）；
    - `--sync` 对 VPS 做 rsync --delete，带「本地 narinfo ≥50」安全门槛；
    - **真实缓存实测（dry-run）**：`--batch p4-curated1` → 目标 67 个路径（含多输出）、**可删 66、引用保护 1**：
-     `0fy21jsc…-less-710`（本批 less 输出）仍被批次外的 `xww04fyy…-bat-0.27.0`（#73 的 W0 包）引用，不能删；
+     `0fy21jsc…-less-710`（本批 less 输出）仍被批次外的 `xww04fyy…-bat-0.27.0`（首批 W0 包）引用，不能删；
      约 488 MiB。若在没有引用保护的情况下回退，bat 的闭包会对所有客户端断裂——这就是该保护存在的理由。
    - 夹具（/tmp/rbfix）：批次内 A（无引用）→ 可删；批次内 B（被批次外 C 引用）→ 受保护，输出
      「引用保护（不删）：bbbb… cccc….narinfo」。
@@ -1024,7 +1024,7 @@ Go/Rust 中等 **120–380 s**（sd 123.1、restic 143.0、rclone 181.5、hyperf
 - 下一步（P5）：① 按 §15.16.3 的纪律把批次扩大（100–200 包/批，分多个 batch 记录）；② C 类普查（eval-OK 的桌面/大包）；
   ③ 逐步把高频包从「按需」转为「常驻发布」。
 
-## 15.17 P4 收尾项 R10：unstable 管线 rev 自动跟随（#78，2026-12-03）
+## 15.17 P4 收尾项 R10：unstable 管线 rev 自动跟随（2026-12-03）
 
 **结论**：按观澜方案 A 落地 rev 自动跟随——rev 从 `/etc/nix/loongarch64nix-unstable-rev` 读取，文件缺失/非法时
 回退钉死值 `0ff1aae…`（保留可复现性）；新增 `rev-check` 服务每日 00:30 查 loong-master head，合法 40 位 sha 才
@@ -1089,7 +1089,7 @@ build next 01:03）。
 - `switch` 后 `list-timers`：rev-check next **2026-12-04 00:30:21**、build next **2026-12-04 01:03:53**；
 - rev 文件当前 `0ff1aae797fc469769d26895ac2a393ba5a01e17`（0600）；`rev.json` 最后一条为 bump 记录。
 
-## 15.18 首个更新周期：巡检检出 → 构建 → 分发 → 桌面拉取（#79，2026-12-03）
+## 15.18 首个更新周期：巡检检出 → 构建 → 分发 → 桌面拉取（2026-12-03）
 
 **结论**：按「巡检 → 构建 → 分发 → 客户端命中」的完整周期走通一次。nvchecker 巡检（2026-12-02T18:39Z）
 唯一检出的更新是 **telegram-desktop v7.4.7**（上游 2026-11-26 发布；其余 caelestia-dots / libreoffice-stable /
@@ -1177,15 +1177,15 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
 6. **验证**：VPS 逐字节 + 客户端按路径拉取命中；
 7. **记录**：本节 + `state.jsonl`（batch 字段）+ `rev.json`/`progress`。
 
-**踩过的坑（#79 白砚验收）**：只改仓库不 switch，store 队列仍是旧表达式；nightly 覆盖 `/srv/unstable-build/queue.jsonl` 后，
+**踩过的坑（白砚验收发现）**：只改仓库不 switch，store 队列仍是旧表达式；nightly 覆盖 `/srv/unstable-build/queue.jsonl` 后，
 7.4.7 的 uplift 只活在 state 记录里——下一次 rev-check bump 到新 rev 时 `done_ok(telegram-desktop, 新 rev)` 无记录，
 会用旧表达式重建 7.4.4。**改 expr 后必须 switch + 手动同步一次运行时队列**。
 
-### 15.18.7 部署状态（#79 收尾 switch）
+### 15.18.7 部署状态（收尾 switch）
 
-- **问题**：本卡 ad-hoc 构建 7.4.7 时只改了仓库，未 `nixos-rebuild switch`——store 里的 queue/run.py 仍是 #78 版本
+- **问题**：本卡 ad-hoc 构建 7.4.7 时只改了仓库，未 `nixos-rebuild switch`——store 里的 queue/run.py 仍是上一版
   （queue 无 v7.4.7、run.py 无 `--only/--force`），12-04 01:09 nightly 已用旧 store 队列覆盖运行时。
-- **修复（#79 返工，已执行）**：从仓库当前状态 `nixos-rebuild switch` → **current-system
+- **修复（返工，已执行）**：从仓库当前状态 `nixos-rebuild switch` → **current-system
   `msyyizp78w396pan8kxwlfyw3p5b1rnr-nixos-system-loongarch64-laptop-27.05.20261127.6aa9dfb`**
   （SWITCH6_EXIT=0）；`systemctl cat` 指向新单元脚本 `3jl6f2h8…-unit-script-loongarch64nix-unstable-build-start`，
   其引用的 **store 队列 `5r0jfmbr…-loongarch64nix-unstable-queue.jsonl` 含 `v7.4.7`（grep -c = 1）**、
@@ -1202,7 +1202,7 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
 - 构建耗时约 8675.2 s（2h24m35s）（含 wallet-engine 重建与全量 unwrapped 编译；3A6000 上 Rust/C++ 混合工程的正常成本）。
 - **台式机离线**：02:20–07:13 因 R13 现场回退离线，恢复后 07:16 补测 COPY_EXIT=0；期间以笔记本隔离 store 的等价命令先行验证源与签名正确性。
 
-## 15.19 失败发现与及时干预机制（#81，2026-12-04）
+## 15.19 失败发现与及时干预机制（2026-12-04）
 
 **结论**：unstable 管线补上「失败主动告警 + 标准处理流程」：
 构建失败的每个包、发布/保留/服务级失败，都会写结构化失败台账（`failures.jsonl` + `failures.md`）并输出
@@ -1264,7 +1264,7 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
 - 服务级 trap 依赖 bash `set -E`（已启用）；run.py 内部单包失败不会中断整轮构建（继续处理后续包）；
 - 告警不是「失败即重启」：不自动重试修复，必须按 Runbook 人工/代理介入（避免坏表达式反复重建）。
 
-### 15.19.6 超时与被信号终止的台账覆盖（#91，2026-12-11）
+### 15.19.6 超时与被信号终止的台账覆盖（2026-12-11）
 
 - **背景**：12-11 06:02 构建服务撞 `TimeoutStartSec=5h` 被 SIGTERM 杀掉（journal「start operation timed out.
   Terminating.」），`trap ERR` 不覆盖信号杀，台账无记录、无人收到告警（§15.21.1 已如实登记此缺口）。
@@ -1280,7 +1280,7 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
 - **生效路径**：模块改动经「提交 → 推送 → 笔记本 pull → switch」生效（PMO 安排）；生效前生产单元
   无 ExecStopPost，超时被杀仍不记账。
 
-### 15.19.7 触达验收标准与真实触达演练（#91）
+### 15.19.7 触达验收标准与真实触达演练
 
 - **验收标准改为「有人收到」**，不是「接口返回成功」。台账记录自本日起含两个新字段：
   `delivery`（ok=接口接受、fail=发送失败、skipped=未配置 webhook）与 `http`（接口返回码，或
@@ -1295,12 +1295,12 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
   （换可达端点或补解析），修正后重跑一次触达演练，预期 `ALERT_WEBHOOK_OK`。**
 - **夹具**：`nixos/unstable-build/test-alert.sh`（7 断言：2xx/5xx/进程级失败/未配置/老格式记录兼容/
   webhook 地址与令牌不外泄），本机全过。
-- **解除记录（2026-12-11 12:3x，#91 收尾）**：Human 授权 PMO 定告警地址，采用实测过的 ntfy 私有频道
+- **解除记录（2026-12-11 12:3x 收尾）**：Human 授权 PMO 定告警地址，采用实测过的 ntfy 私有频道
   （频道名不落文档，只落在两个 0600 文件里）。生产 webhook 文件就位（0600）后按 RUNBOOK §6.2 只发一次
   演练 → `ALERT_WEBHOOK_OK http=200`，生产台账记 `delivery=ok`，服务端读回同一条演练消息 ok；Human 在
   手机端的订阅确认由 PMO 补验收。告警链路自此从「从未真正通」变为「接口接受 + 服务端可读回」。
 
-### 15.19.8 分发服务器失联检查（deadman-check，#91）
+### 15.19.8 分发服务器失联检查（deadman-check）
 
 - **背景**：整条链（rev-check/构建/签名/发布/巡检/告警）都在笔记本上跑；笔记本夜间掉线时所有定时任务
   都不跑，「没有告警」与「一切正常」看起来一模一样（笔记本 12-10 曾因无线网络离线 3 小时）。
@@ -1320,19 +1320,19 @@ kernel-stable / nixpkgs-loong 均无变化）。而 loong-master 与上游 nixpk
 - **边界**：本检查发现的是「状态页不更新」；若 VPS 本身宕机则无法自告警（更深一层的外部监督属后续
   可选事项）。
 
-## 15.20 自定义产物的发布出口（#84，2026-12-10）
+## 15.20 自定义产物的发布出口（2026-12-10）
 
 unstable 队列（queue.jsonl + run.py）只管 nixpkgs loong-master 的普通包。chromium、内核变体、
 electron/DSH 等**专项构建产物**不进队列，统一走通用发布脚本：
 
 - 发布：`nixos/cache-node/publish-artifact.sh`（签名 → stable/unstable/双缓存 → rsync VPS → 公网 narinfo 逐路径验证；
-  复用本文的 20G 配额闸门与 #81 失败告警钩子）；
+  复用本文的 20G 配额闸门与失败告警钩子）；
 - 客户端验证：`nixos/cache-node/verify-pull.sh`（narinfo + path-info + 可选 --pull；`--system-config` 验证机器
   nix.conf 是否已够用）；
 - 台式机双源固化：`nixos/modules/nix.nix` 已加入 unstable 源 substituter 与公钥，部署与实测记录见
   **`docs/20-instant-update.md`**。
 
-## 15.21 clang-23 泳道与 rev 68877f09 全量更新（#85，2026-12-11）
+## 15.21 clang-23 泳道与 rev 68877f09 全量更新（2026-12-11）
 
 ### 15.21.1 rev 68877f09 全量更新（完成）
 
@@ -1386,7 +1386,7 @@ electron/DSH 等**专项构建产物**不进队列，统一走通用发布脚本
 - **实际首发采用的是「运行时队列先行」变体**（2026-12-11 06:50）：rev 68877f09 波次 06:31 收完时仓库改动尚未推送
   （本地 main 领先 origin/main 若干提交），为不当夜等待，把 8 条 clang23 条目**原样**（与仓库逐字节一致）追加进
   运行时队列 `/srv/unstable-build/queue.jsonl`（先备份 `.bak-85`）并手动 `--only` 起跑；仓库推送+笔记本 switch 后
-  声明式内容与运行时一致，done_ok 键相同、不会重复构建。这是 #79 以来认可的「ad-hoc 先行、声明式随后固化」路径，
+  声明式内容与运行时一致，done_ok 键相同、不会重复构建。这是首个更新周期以来认可的「ad-hoc 先行、声明式随后固化」路径，
   唯一注意事项：服务每次启动会用 store 队列覆盖运行时文件，未 switch 前的 nightly 不感知泳道条目（不会误建）。
 - **第一批适配记录（泳道首夜的预期功课）**：
   - ffmpeg-clang23 首跑失败（112s，configure 层）：`vidstab >= 0.98 not found using pkg-config`。
@@ -1396,7 +1396,7 @@ electron/DSH 等**专项构建产物**不进队列，统一走通用发布脚本
     修正后 drv `bq72nh8a…`（与失败 drv `f72nzgw0…` 不同），复跑 `--retry` 补建。OpenMP 类依赖（gegl/babl 之于 gimp）
     属同一风险族，首夜逐包观察。
 
-## 15.22 撞 5 小时上限后的自动接续（#97，2026-12-11）
+## 15.22 撞 5 小时上限后的自动接续（2026-12-11）
 
 背景：全量重建一个 rev 时 5h 窗口装不下（2026-12-11 06:02 超时实证），以前要人工接续。现在的机制：
 
@@ -1411,12 +1411,12 @@ electron/DSH 等**专项构建产物**不进队列，统一走通用发布脚本
   ② 无新编不重复发布——本段无新编且段前队列就已完结时跳过发布与
   同步（段前未完结则照常发布，发布前几段的成果）；③ 删除传播先索引后数据——保留脚本 `--rsync` 拆两遍
   （先索引层含删除、后数据层），与新增的「先数据后索引」方向相反、各自安全。
-- **机制**：run.py `--budget-minutes/--segment/--queue-complete`（#99）；服务脚本由模块的
+- **机制**：run.py `--budget-minutes/--segment/--queue-complete`；服务脚本由模块的
   `mkSegService` 生成器产出三段（`loongarch64nix-unstable-build` + `-cont1` + `-cont2`）；
   **队列完结才发布**（`--queue-complete` 退出码 0 才走 publish+retention，不发残缺批次）。
 - **台账与状态页**：每段结束写 `segments.jsonl`（段号/起止/尝试/完成/失败/剩余）；progress.md
   在分段模式下多一行「第几段、剩余几个、下一段几点」。
 - **人工干预入口**：`python3 run.py --rev <rev> --only <包> --retry`（定向重跑，照旧）；
   想看还剩什么：`python3 run.py --rev <rev> --queue-complete`；段历史：`cat /srv/unstable-build/segments.jsonl`。
-- **RUNBOOK 的「人工接续」一节建议改写**（该文件另有归属，文本见 #97 Thread）：超时不再意味着
+- **RUNBOOK 的「人工接续」一节建议改写**（该文件另有归属）：超时不再意味着
   「今晚发不出去」——先看 segments.jsonl 与状态页，后续段会自动接续；只有最后一段告警才需要人介入。

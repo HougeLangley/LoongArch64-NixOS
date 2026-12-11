@@ -2,14 +2,14 @@
 
 - 日期：2026-11-28 23:49 – 2026-11-29 00:15
 - 执行：青岚（执行）
-- 关联任务：#17 部署 caelestia 桌面并验证真实可进入（总卡 #14 第一问）
-- 部署基线：#21 闭包（v2raya 2.5.16 官方上游最新版），**非** #16 的 2.2.7.5 闭包
+- 关联任务：部署 caelestia 桌面并验证真实可进入
+- 部署基线：本次部署闭包（v2raya 2.5.16 官方上游最新版），**非**先前的 2.2.7.5 闭包
 
 ## 0. 结果一览
 
 | 项 | 结果 |
 |---|---|
-| 部署闭包 | `/nix/store/q1hhg5l1qyfnnvgxrm5804kz8i58qcc2-nixos-system-loongarch64-27.05.20261127.6aa9dfb`（= #21 闭包 i1smfjlwx… + mmap_rnd_bits 一行配置修正） |
+| 部署闭包 | `/nix/store/q1hhg5l1qyfnnvgxrm5804kz8i58qcc2-nixos-system-loongarch64-27.05.20261127.6aa9dfb`（= 闭包 i1smfjlwx… + mmap_rnd_bits 一行配置修正） |
 | 内核 | 6.18.65 → **7.3.6**（linuxPackages_latest，跨大版本升级） |
 | 桌面 | **Hyprland 0.57.2 + Caelestia Shell（quickshell 0.3.2 + caelestia-shell 1.0.0）真实运行于真实显示器**（HDMI-A-1，小米 2560×1440） |
 | 登录管理器 | greetd 0.10.3 active（cage→foot→tuigreet 单行 command，坑 #47 预检通过） |
@@ -26,7 +26,7 @@ nixos-rebuild list-generations | tail -3
 #  → Gen 1：2026-11-28 17:34，内核 6.18.65，闭包 jmw72spf…（当前运行）
 #  → 回滚命令：sudo nixos-rebuild switch --rollback；或 systemd-boot 菜单选 Gen 1
 readlink -f /root/result-desktop
-#  → /nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-…（#21 新闭包，确认非 #16 旧闭包）
+#  → /nix/store/i1smfjlwx0mpnabamalf0x3wyywgndss-…（新闭包，确认非先前的旧闭包）
 md5sum /root/nixos/flake.lock   # → 34db85bb…（与玄策记录一致）
 
 # ② test 切换（第一次失败见 §3.1；修正后第二次成功）
@@ -44,7 +44,7 @@ cat /nix/store/w044cp9703…-greetd.toml
 nixos-rebuild boot --flake /root/nixos#loongarch64 --option substituters "…"
 #  → BOOT_EXIT=0；systemd-boot 默认项 = 新代（含 7.3.6 内核）
 printf '%s\n' 'root:<Human 指定密码>' 'user:<Human 指定密码>' | chpasswd   # → PASSWD_SET_OK
-#  说明：密码按 Human 在总卡 #14 指定的值设置（明文不写入任何文档与提交历史）；
+#  说明：密码按 Human 指定的值设置（明文不写入任何文档与提交历史）；
 #  哈希同时以 hashedPassword 形式存在于 modules/users.nix（白砚已验证与 Human 指定值一致）。
 
 # ⑥ 重启
@@ -75,11 +75,11 @@ hyprctl monitors → HDMI-A-1 2560x1440@59.95（小米显示器，真实输出�
 grim → docs/images/desktop-01-caelestia.png（2.5 MB 首屏全景）
 ```
 
-## 3. 遇到的问题与处理（全部已解，细节同步 #16 Thread seq 29）
+## 3. 遇到的问题与处理（全部已解）
 
 ### 3.1 `vm.mmap_rnd_bits=20` 导致 test 切换失败（exit 4）
 - 根因：nixpkgs 新 ASLR 加固默认 `55-nixos-aslr-entropy.conf` 写 `vm.mmap_rnd_bits=20`（x86 取值）；龙芯 7.3.6 内核实测上限 **18**（19/20 → EINVAL）→ systemd-sysctl 失败。
-- 解法：`modules/kernel.nix` 加一行 `boot.kernel.sysctl."vm.mmap_rnd_bits" = 18;`（已公告 #16 Thread seq 29，两侧配方同步，署名青岚，勘误依据实测 14–18 可写、19/20 EINVAL）。
+- 解法：`modules/kernel.nix` 加一行 `boot.kernel.sysctl."vm.mmap_rnd_bits" = 18;`（已公告，两侧配方同步，署名青岚，勘误依据实测 14–18 可写、19/20 EINVAL）。
 
 ### 3.2 `hyprctl dispatch exec` 在 Hyprland 0.57（Lua 配置）不可用
 - 现象：dispatch 走 Lua 引擎报语法错（坑 #36 同族）。
@@ -88,7 +88,7 @@ grim → docs/images/desktop-01-caelestia.png（2.5 MB 首屏全景）
 ### 3.3 greetd autologin 三连坑
 - ① TOML 值必须加引号（裸字符串导致解析失败→静默回退 greeter）；
 - ② `/etc/systemd/system` 在 NixOS 是 store 只读，单元覆盖放 `/run/systemd/system/greetd.service.d/`（运行时位置，重启即失效，正好符合「临时取证」语义）；
-- ③ **`/run/greetd.run` 标记文件**：greetd 的 initial_session 只在标记不存在时运行（防重启 autologin 死循环）——删标记后 initial_session 正常执行。此机制已写入 docs/08 供 #19 收录。
+- ③ **`/run/greetd.run` 标记文件**：greetd 的 initial_session 只在标记不存在时运行（防重启 autologin 死循环）——删标记后 initial_session 正常执行。此机制已写入 docs/08。
 
 ### 3.4 桌面空闲后被 hypridle 锁屏（正常行为，成就锁屏证据）
 - `hyprctl reload` 后桌面空闲约 12 分钟 → caelestia 锁屏自动出现（时钟/系统信息/密码框全部正常渲染，见 docs/images/desktop-03-lock.png）。
@@ -102,7 +102,7 @@ grim → docs/images/desktop-01-caelestia.png（2.5 MB 首屏全景）
 ### 3.6 foot/btop 启动小坑（非阻塞）
 - `runuser -u` 不改 HOME → foot 的 slave 进程 chdir /root 被拒 → btop 未启动。第 5 个抽查应用改用 gwenview。foot 修复方式：显式 `HOME=/home/user`。
 
-## 4. 六字段取证（对齐 #19 README 引用）
+## 4. 六字段取证（对齐 README 引用）
 
 1. **系统指纹（部署前 → 部署后）**：`uname -r` 6.18.65 → **7.3.6**；`nixos-version` 27.05.20261127.6aa9dfb（不变）；`findmnt /` → /dev/nvme0n1p2 ext4（不变）；代次 Gen 1 → Gen 2。
 2. **会话证据**：`hyprctl clients -j` 窗口 6 个（firefox/foot+btop/mpv/kate/thunar/gwenview + Hyprland 首启通知窗）；`pgrep -x Hyprland` 存活（uwsm 管理，--watchdog-fd）；`pgrep -x quickshell` 存活（caelestia-shell 1.0.0）；`systemctl --user` 无 failed 单元（hyprland-session.target + portal active）。
@@ -149,7 +149,7 @@ user = "greeter"
 - 可行性依据：docs/06-caelestia-probe.md（青岚探测）
 - Human x86 经验：docs/06 §1 引用的《安装：一步到位部署》《避坑：全部问题与解决汇总》
 
-## 9. 运行事件补记与回归数据（2026-11-29，#22）
+## 9. 运行事件补记与回归数据（2026-11-29）
 
 ### 9.1 整机离线事件（00:40 – 06:46）
 
@@ -168,7 +168,7 @@ user = "greeter"
 
 - **现象**：06:46 重启时 boot activation 把 `/etc/shadow` 重写为**非 Human 指定值**的密码哈希，Human 以指定密码登录失败。
 - **处置**：PMO `chpasswd` 重置为 Human 指定值，并以 user 身份 `sudo` PAM 验证通过。
-- **根因（待玄策定位 users.nix）**：配方中 `modules/users.nix` 的 `hashedPassword` 与 shadow 实际重写值不一致——可能是：① users.nix 中哈希并非 Human 指定值的哈希（与 #16 验收时的复算结论矛盾，需复核）；② activation 对已存在用户应用了 `initialHashedPassword` 或其他来源；③ HM home-manager 侧也有密码相关写入。定位后应让「配方哈希 = Human 指定值」且 activation 幂等。
+- **根因（待玄策定位 users.nix）**：配方中 `modules/users.nix` 的 `hashedPassword` 与 shadow 实际重写值不一致——可能是：① users.nix 中哈希并非 Human 指定值的哈希（与先前验收时的复算结论矛盾，需复核）；② activation 对已存在用户应用了 `initialHashedPassword` 或其他来源；③ HM home-manager 侧也有密码相关写入。定位后应让「配方哈希 = Human 指定值」且 activation 幂等。
 - **已知现象**：在根因修复前，每次 rebuild/重启都可能重写回错误值（PMO 约定会再次重置，不算新事故）。
 
 ### 9.3 mmap_rnd_bits 回归数据（供玄策 mmap 反馈定稿）
@@ -205,7 +205,7 @@ user = "greeter"
 | is-system-running | running | — |
 | GPU | HDMI-A-1 connected；本次启动 dmesg 无挂死报错（仅正常初始化） | 07:45 挂死未复现 |
 
-- **回归结论**：第二次重启（物理断电上电）**未复现**密码重写——06:46 那次重写是 Gen 2 首次激活时应用新配方哈希的一次性事件（Gen 1→Gen 2 时 users.nix 新增了 hashedPassword 行）。玄策定位根因的线索：`modules/users.nix` 中 `passwordHash` 的值需与 Human 指定明文重新核验（#16 验收时的复算结论与 06:46 实际登录失败相互矛盾，二必有一误）。
+- **回归结论**：第二次重启（物理断电上电）**未复现**密码重写——06:46 那次重写是 Gen 2 首次激活时应用新配方哈希的一次性事件（Gen 1→Gen 2 时 users.nix 新增了 hashedPassword 行）。玄策定位根因的线索：`modules/users.nix` 中 `passwordHash` 的值需与 Human 指定明文重新核验（先前验收时的复算结论与 06:46 实际登录失败相互矛盾，二必有一误）。
 - **当前有效密码**：Human 指定值（PMO 07:1x 重置 + 本次验证未被重写）。
 
 ### 9.6 门面截图重拍（17:29–19:12，含多轮重拍，覆盖 docs/images/desktop-01/02，文件名不变）
@@ -226,9 +226,9 @@ user = "greeter"
 - 硬件：amdgpu gfx_v8_0（Polaris 级，0000:07:00.0）；当前 HDMI-A-1 connected、显示正常。
 - 观察建议（供后续决策，不在本卡执行）：① 回滚 Gen 1（6.18.65）对比是否复现；② amdgpu 参数（如 `amdgpu.gpu_recovery=1` 或关闭）实验；③ 向 AOSC/上游找 Polaris + loongarch 组合的已知问题；④ 三次事件（23:59/00:21 崩溃 + 07:45 挂死）与本次离线是否同源待更多样本。
 
-## 10. 中文化改进部署与三项体验验证（#26，2026-11-29 18:0x–18:5x）
+## 10. 中文化改进部署与三项体验验证（2026-11-29 18:0x–18:5x）
 
-### 10.1 部署（#25 闭包 j77fcska…）
+### 10.1 部署（闭包 j77fcska…）
 
 | 步骤 | 命令 | 结果 |
 |---|---|---|
@@ -237,7 +237,7 @@ user = "greeter"
 | boot | 同参数 `nixos-rebuild boot` | BOOT 后重启 |
 | 重启后 | uname -r=7.3.6；current-system=j77fcska…；mmap_rnd_bits=18；greetd/v2raya/sshd active；is-system-running=running | 全部通过 |
 
-- 密码回归（重要数据）：**本次重启后 shadow 双账户前缀与重启前逐字一致**（`$y$j9T$Z6v0mtfjsS…`/`$y$j9T$uoiHQiXUKxQLFjWvYy…`）——06:46 的重写未复现。结合 §9.2/9.4：重写发生在 Gen 2 首次激活（users.nix 新增 hashedPassword 的一次性应用），后续同值激活不再改写。玄策根因定位聚焦「users.nix 中 passwordHash 的值本身是否 = Human 指定明文的哈希」（#16 复算结论与实际登录失败矛盾待解）。
+- 密码回归（重要数据）：**本次重启后 shadow 双账户前缀与重启前逐字一致**（`$y$j9T$Z6v0mtfjsS…`/`$y$j9T$uoiHQiXUKxQLFjWvYy…`）——06:46 的重写未复现。结合 §9.2/9.4：重写发生在 Gen 2 首次激活（users.nix 新增 hashedPassword 的一次性应用），后续同值激活不再改写。玄策根因定位聚焦「users.nix 中 passwordHash 的值本身是否 = Human 指定明文的哈希」（先前复算结论与实际登录失败矛盾待解）。
 
 ### 10.2 三项体验严格验证
 
@@ -268,16 +268,16 @@ user = "greeter"
 - qq/wechat 等应用缺口：归 Human 决策（docs/06 §7）
 - v2rayA 节点配置：Human 首启一次性步骤（Web 192.168.50.14:2017）
 
-## 11. 显示器配置固化部署与验证（#32，2026-11-29 21:0x）
+## 11. 显示器配置固化部署与验证（2026-11-29 21:0x）
 
 ### 11.1 部署切换
 
 | 代次 | 构建 | 内核 | 状态 |
 |---|---|---|---|
-| Gen 4 | 3yqyj5f3…（#29 显示器配置固化闭包） | 7.3.6 | **Current** |
-| Gen 3 | j77fcska…（#25 中文化闭包） | 7.3.6 | 回滚保留 |
-| Gen 2 | q1hhg5l1…（#16 基础桌面闭包） | 7.3.6 | 回滚保留 |
-| Gen 1 | jmw72spf…（#8 基础系统闭包） | 6.18.65 | 回滚保留 |
+| Gen 4 | 3yqyj5f3…（显示器配置固化闭包） | 7.3.6 | **Current** |
+| Gen 3 | j77fcska…（中文化闭包） | 7.3.6 | 回滚保留 |
+| Gen 2 | q1hhg5l1…（基础桌面闭包） | 7.3.6 | 回滚保留 |
+| Gen 1 | jmw72spf…（基础系统闭包） | 6.18.65 | 回滚保留 |
 
 - test 切换 TEST_EXIT=0 → boot 固化 → 重启一次到位；Gen 1/2/3 三个回滚锚点完整。
 
@@ -303,7 +303,7 @@ availableModes: 2560x1440@59.95/143.98/120.00/99.95 + 1080p 系列…
 - 重启前后 shadow 前缀逐字一致（user `$y$j9T$Z6v0mtfjsS…`、root `$y$j9T$uoiHQiXUKxQLFjWvYy…`）→ **多次切代下密码未被重写**（06:46 重写确认为 Gen 2 首次激活一次性事件）。
 - sudo PAM 指定密码验证持续有效（PMO 07:2x 链路实测 + 本次 shadow 一致性复核）。
 
-## 13. 四件套应用闭包部署与验证（#38，2026-11-30）
+## 13. 四件套应用闭包部署与验证（2026-11-30）
 
 ### 13.1 部署切换（heavy 变体）
 
@@ -337,7 +337,7 @@ dmesg: [5.12] la_ow_syscall: loading out-of-tree module taints kernel
 
 ### 13.4 回归验证
 
-- **fcitx5 守护**：新会话自启（fcitx5 -d --replace，IM 环境四项正确）；拼音/WowType 输入路径已在 #26/#32 以候选框实证，本轮远程键入回归受 ydotool 焦点注入局限未复现候选框（非机器问题），完整输入路径复验归 #40（WPS 输入修复卡）。
+- **fcitx5 守护**：新会话自启（fcitx5 -d --replace，IM 环境四项正确）；拼音/WowType 输入路径已以候选框实证，本轮远程键入回归受 ydotool 焦点注入局限未复现候选框（非机器问题），完整输入路径复验归 WPS 输入修复一项。
 - **分辨率/显示器**：HDMI-A-1 2560x1440@59.951 显式配置在 heavy 代次继续生效 ✓
 - **密码回归**：重启前后 shadow 前缀逐字一致（多次切代不重写结论维持）✓
 - **回滚锚点**：Gen 1–4 全部在 boot 菜单 ✓
@@ -346,20 +346,20 @@ dmesg: [5.12] la_ow_syscall: loading out-of-tree module taints kernel
 
 - Gen 5 **首次启动**发生 systemd 卡死（PID 1 控制套接字不可达、SSH 无法 fork 会话、ping 通——与 07:53 事件同签名），Human 断电重启后**同一闭包第二次启动正常**（当前运行即 Gen 5）。
 - 定性：**首次启动偶发竞态**（与 07:53 在 Gen 2 上发生、Gen 3/4/5 二次启动均正常的模式一致），非 heavy 闭包必现。journalctl -b -1 取证与定性见后续补充；知微已将用户视角排错条目写入 docs/00 §9（提交 1638d11）。
-- 与 GPU 挂死（07:45）、编译器高负载崩溃（#34 telegram 三轮）并列为本机稳定性观察清单（docs/10 §六.1）。
+- 与 GPU 挂死（07:45）、编译器高负载崩溃（telegram 三轮）并列为本机稳定性观察清单（docs/10 §六.1）。
 
 ### 13.6 遗留
 
-- deepseek：等 Human 对 A/B/C 拍板后以小卡执行（#36 冻结等归档；lead 已批四件套先行拆分）。
-- WPS 输入法接入：QT_IM_MODULE（单数）缺失致 Qt5 应用无法走 fcitx5——#40 修复卡执行中（会话环境只有 Qt6 拼写 QT_IM_MODULES）。
+- deepseek：等 Human 对 A/B/C 拍板后以小卡执行（暂缓等归档；lead 已批四件套先行拆分）。
+- WPS 输入法接入：QT_IM_MODULE（单数）缺失致 Qt5 应用无法走 fcitx5——WPS 输入修复执行中（会话环境只有 Qt6 拼写 QT_IM_MODULES）。
 - krita/thunderbird 恢复条件见 heavy-apps.nix 注释（mlt 换 cmake 构建 / 机器空闲单独构建）。
 
-## 14. DSH 原生运行部署与端到端验证（#44，2026-11-30）
+## 14. DSH 原生运行部署与端到端验证（2026-11-30）
 
-> 前置：#43 交付的 loongarch64 原生绑定（require-builtin + internal-loader）与启动器 token 逻辑。
+> 前置：此前交付的 loongarch64 原生绑定（require-builtin + internal-loader）与启动器 token 逻辑。
 > 已知边界：node-addon-system（沙箱/会话持久化）拆后续卡；DSH 启动与 Web GUI 不依赖它。
 
-### 14.1 交付物与来源（#43 最小可交接）
+### 14.1 交付物与来源（最小可交接）
 
 | 项 | 内容 | 位置/证据 |
 |---|---|---|
@@ -371,7 +371,7 @@ DSH 本体装在用户 `~/.local`（`npm install -g --prefix ~/.local @deepseek-
 
 ### 14.2 身份回填（防止 rebuild 把 SSH 锁死；只在本机）
 
-`/root/nixos` 从公开仓库同步后是默认身份（`userName = "user"`、`adminKeys = []`），直接 rebuild 会创建 `user` 账号并让现有账号失去公钥——#43 曾因此把目标机 SSH 锁死，只能靠 Human 断电重启回 Gen 5。
+`/root/nixos` 从公开仓库同步后是默认身份（`userName = "user"`、`adminKeys = []`），直接 rebuild 会创建 `user` 账号并让现有账号失去公钥——此前一次部署曾因此把目标机 SSH 锁死，只能靠 Human 断电重启回 Gen 5。
 
 本次做法（可复用）：
 1. 目标机本地 `/root/identity/identity.json`（**0600，不入库**）：`userName=<真实用户名>` + 2 把公钥（取自 Gen 5 闭包的 `/etc/ssh/authorized_keys.d/root`）；`passwordHash` 不填（沿用 `users.nix` 里与当前 `/etc/shadow` 一致的哈希，密码不变）。
@@ -390,7 +390,7 @@ nixos-rebuild boot --flake .#loongarch64-heavy   # BOOT_EXIT=0，Gen 6 成为默
 
 - 新闭包：`/nix/store/pfq71p4lpl04gwbb870q2ci0xi7b4mq7-nixos-system-loongarch64-27.05.20261127.6aa9dfb`
 - `/run/current-system/sw/bin/dsh-desktop` → `/nix/store/2mw0rj83hy8myknn5sx3qi301356k739-dsh-launcher-1.0.0/bin/dsh-desktop`（token 抓取逻辑在 `lib/dsh-launcher/dsh-desktop.sh` 的 66–67 行）
-- `/etc/set-environment` 含 `GTK_IM_MODULE=fcitx`、`QT_IM_MODULE=fcitx`、`QT_IM_MODULES=wayland;fcitx`、`XMODIFIERS=@im=fcitx`（#40 输入法修复随本闭包生效）
+- `/etc/set-environment` 含 `GTK_IM_MODULE=fcitx`、`QT_IM_MODULE=fcitx`、`QT_IM_MODULES=wayland;fcitx`、`XMODIFIERS=@im=fcitx`（输入法修复随本闭包生效）
 - 回滚锚点：Gen 1–6 全部在启动菜单；Gen 6 为默认。
 
 ### 14.4 端到端验证：桌面入口 → 原生 DSH GUI
@@ -399,7 +399,7 @@ nixos-rebuild boot --flake .#loongarch64-heavy   # BOOT_EXIT=0，Gen 6 成为默
   - 自动拉起 `node /home/<用户名>/.local/bin/dsh web --no-open --port 3080`（pid 2452），`/run/user/1000/dsh-web.log` 打印带 token 的链接，日志无 `No usable native binding`；
   - 打开独立 Firefox profile 窗口，标题「DeepSeek Harness — Mozilla Firefox」，截图 `docs/images/44-dsh-native-gui.png`。
 - HTTP token 流（临时实例 3083，干净测）：无 token = **401**「Connect to this Host」；带 token + cookie jar → **303 → 200**，44,555 字节，`<title>DeepSeek Harness`；首次访问下发 `dsh-auth-*` cookie（HttpOnly、SameSite=Strict、30 天）。
-- 进程级证据（20:42）：`dsh web`（pid 2452）的 `/proc/<pid>/maps` 映射的是 `node-addon-require-builtin-linux-loong64-gnu/0.1.10/linux-loong64-gnu/linux-loong64-gnu-napi-v9.node`（sha256 前缀 3b3087f2），即 #43 本地构建件，不是 x64/arm64 预编译件。离屏补充截图 `docs/images/44-dsh-web-gui-native-headless.png`（无头 Firefox 1600x1000 渲染同一原生实例的完整界面「探索未至之境 预览版 / 选择工作区」）。
+- 进程级证据（20:42）：`dsh web`（pid 2452）的 `/proc/<pid>/maps` 映射的是 `node-addon-require-builtin-linux-loong64-gnu/0.1.10/linux-loong64-gnu/linux-loong64-gnu-napi-v9.node`（sha256 前缀 3b3087f2），即本地构建件，不是 x64/arm64 预编译件。离屏补充截图 `docs/images/44-dsh-web-gui-native-headless.png`（无头 Firefox 1600x1000 渲染同一原生实例的完整界面「探索未至之境 预览版 / 选择工作区」）。
 - 桌面入口：`/run/current-system/sw/share/applications/dsh-desktop.desktop`（`Exec=dsh-desktop`、`StartupWMClass=Navigator`），在系统闭包内。
 
 ### 14.5 重启回归（Gen 6）
@@ -410,9 +410,9 @@ nixos-rebuild boot --flake .#loongarch64-heavy   # BOOT_EXIT=0，Gen 6 成为默
 
 ### 14.6 遗留与边界
 
-- `node-addon-system`（沙箱 / 会话持久化）未接：DSH 启动与 Web GUI 不需要它；登录后用工具/会话持久化会用到，源码公开，构建需 `musl-gcc` 与 sparse 检出的 `patches/`，拆后续卡。**→ #66 已补上（§20）：其实不需要 pnpm 工作区也不需要 musl，npm 包随附的 `src/flock.c` 一条 `cc` 就能编。**
+- `node-addon-system`（沙箱 / 会话持久化）未接：DSH 启动与 Web GUI 不需要它；登录后用工具/会话持久化会用到，源码公开，构建需 `musl-gcc` 与 sparse 检出的 `patches/`，拆后续卡。**→ 后已补上（§20）：其实不需要 pnpm 工作区也不需要 musl，npm 包随附的 `src/flock.c` 一条 `cc` 就能编。**
 - DSH 本体在用户 `~/.local`（不在 NixOS 系统闭包）：系统只提供 node 与启动器；`npm update -g @deepseek-ai/dsh` 会重建 node_modules 冲掉平台包，升级后需重跑 `install.sh`。
-- token 机制（#44 实测更正）：带 token 的 URL 每次访问都返回 303 并下发新的 `dsh-auth-*` cookie（HttpOnly、SameSite=Strict、30 天），之后靠 cookie 访问；token 本身不是一次性（Human 用过 6 分钟后同一 token 仍可换到新 cookie）。手动访问不带 token 的 `http://127.0.0.1:3080` 只会看到「Connect to this Host」401 页（不是故障）；用 `curl -L` 不带 cookie jar 去测 token URL 也会得到 401，属测试方法问题，不是服务故障。
+- token 机制（实测更正）：带 token 的 URL 每次访问都返回 303 并下发新的 `dsh-auth-*` cookie（HttpOnly、SameSite=Strict、30 天），之后靠 cookie 访问；token 本身不是一次性（Human 用过 6 分钟后同一 token 仍可换到新 cookie）。手动访问不带 token 的 `http://127.0.0.1:3080` 只会看到「Connect to this Host」401 页（不是故障）；用 `curl -L` 不带 cookie jar 去测 token URL 也会得到 401，属测试方法问题，不是服务故障。
 - 身份文件 `/root/identity/identity.json` 只放目标机（0600），不入库；每次重新同步部署副本后必须重跑 `apply-local-identity.sh`。
 - 密码未改动：Human 20:32 用原密码登录成功，即密码回归证据。
 
@@ -430,16 +430,16 @@ cd /root/nixos && nixos-rebuild boot --flake .#loongarch64-heavy
 # 4) 重启后点桌面「DSH」图标（或执行 dsh-desktop）
 ```
 
-## 15. WPS 与 fcitx5 无法输入：诊断与修复（#40，2026-11-30）
+## 15. WPS 与 fcitx5 无法输入：诊断与修复（2026-11-30）
 
-> 前置：#43 代办的配方层修复（`nixos/modules/desktop/input.nix` 补单数 `QT_IM_MODULE=fcitx`）已随 Gen 6 部署并在 20:32 真实重启后生效。
-> 已知边界：WPS 侧的中文上屏验证依赖 #47（WPS 新建文档卡死）修复后才能在可编辑文档里完成；普通应用（foot / Thunar / Kate）已实测通过。
+> 前置：配方层修复（`nixos/modules/desktop/input.nix` 补单数 `QT_IM_MODULE=fcitx`）已随 Gen 6 部署并在 20:32 真实重启后生效。
+> 已知边界：WPS 侧的中文上屏验证依赖 WPS 新建文档卡死问题的修复，修复后才能在可编辑文档里完成；普通应用（foot / Thunar / Kate）已实测通过。
 
 ### 15.1 根因（修复前实证）
 
 会话环境只有复数 `QT_IM_MODULES=wayland;fcitx`（Qt6 读取），**缺单数 `QT_IM_MODULE`（Qt5 读取）**。WPS 是自带 Qt5（`libQt5CoreKso.so.5`）的应用，`QT_IM_MODULE` 为空时不会加载任何输入法上下文插件 → 按键直达应用、无法唤起 fcitx5。GTK 应用读 `GTK_IM_MODULE=fcitx`，不受影响——这解释了 Human 看到「普通应用能输、WPS 不能」。
 
-### 15.2 修复（配方层，#43 代办）
+### 15.2 修复（配方层）
 
 `nixos/modules/desktop/input.nix:29-34`，经 `environment.sessionVariables`（PAM 层）同时下发四项：
 
@@ -474,19 +474,19 @@ XMODIFIERS=@im=fcitx
 - Kate（Qt6）：第二次上屏 `你好`（`kate-clip2.txt` 7 字节）；首次尝试上屏的是原始拉丁串 `nihao`，说明第一次 Ctrl+Space 未切到拼音，第二次成功——候选与上屏行为正常。
 - 注意：Kate 是 Qt6，走复数变量，只能证明通用通路；Qt5 通路必须由 WPS 证明。
 
-**WPS ⏳（待 #47）** — 20:37 的自动化键入测试没有产生证据：`wps-committed.png` 与 `wps-candidate.png` 是同一帧（WPS 停在「正在新建文档...」），剪贴板 0 字节；20:54 WPS 首页显示「加载失败」。原因是 #47 范围的 WPS 新建/打开故障（编辑器进程启动早期 `exit_group(-1)`），不是输入法问题。#47 修复后在其回归项「fcitx5 输入正常」中补 WPS 上屏截图，引用到本节。（**2026-12-01 更新：WPS 已随 #52/Gen 8 移除，本待补项作废，见 §16.5。**）
+**WPS ⏳（待修）** — 20:37 的自动化键入测试没有产生证据：`wps-committed.png` 与 `wps-candidate.png` 是同一帧（WPS 停在「正在新建文档...」），剪贴板 0 字节；20:54 WPS 首页显示「加载失败」。原因是 WPS 新建/打开故障（编辑器进程启动早期 `exit_group(-1)`），不是输入法问题。修复后在其回归项「fcitx5 输入正常」中补 WPS 上屏截图，引用到本节。（**2026-12-01 更新：WPS 已随 Gen 8 移除，本待补项作废，见 §16.5。**）
 
 **重启后仍生效 ✅** — Gen 6 于 20:32:09 真实重启（`systemctl reboot`），上述会话进程 env 四项与全部键入测试都发生在重启之后。
 
 ### 15.5 与 WPS 崩溃的关系（如实记录）
 
-Gen 5/6 上 `ksolaunch` SIGSEGV 在修复前（16:35–18:59）就有 10 次、修复后（20:35–20:43）4 次，签名一致；`wpsoffice` kcef 浏览器子进程 SIGABRT 修复前 17:34 一次。与输入法修复无因果，归 #47 处理。
+Gen 5/6 上 `ksolaunch` SIGSEGV 在修复前（16:35–18:59）就有 10 次、修复后（20:35–20:43）4 次，签名一致；`wpsoffice` kcef 浏览器子进程 SIGABRT 修复前 17:34 一次。与输入法修复无因果，归 WPS 故障处理。
 
 ### 15.6 遗留
 
-- WPS 中文上屏截图待 #47 修复后补（QA 第三项）。（**2026-12-01 更新：WPS 已随 #52/Gen 8 移除，作废，见 §16.5。**）
+- WPS 中文上屏截图待 WPS 修复后补（QA 第三项）。（**2026-12-01 更新：WPS 已随 Gen 8 移除，作废，见 §16.5。**）
 - 任何重新同步部署副本后的 rebuild，都要先跑 `apply-local-identity.sh`（见 §14.2），否则 SSH 会被锁死。
-- 公开仓库的 `users.nix` 为 `user` + 空公钥（#42），本机身份只存在于 `/root/identity/identity.json`。
+- 公开仓库的 `users.nix` 为 `user` + 空公钥（默认配置），本机身份只存在于 `/root/identity/identity.json`。
 
 ### 15.7 复现命令（给读者）
 
@@ -498,10 +498,10 @@ fcitx5-remote
 # 键入测试：foot / Thunar / WPS 各一次：Ctrl+Space → nihao → 候选 → 上屏
 ```
 
-## 16. WPS 移除与 LibreOffice 部署验证（#52，2026-12-01）
+## 16. WPS 移除与 LibreOffice 部署验证（2026-12-01）
 
-> 前置：#51 已交付（LibreOffice 26.8.3.1 龙芯构建成功，无 Java、关 Skia，见 docs/07 §16）。
-> 决策背景：WPS 365 弃用（新建文档卡死，根因见 #47/#48；Human 指令），办公套件改 LibreOffice；liblol 本体保留（微信/QQ 仍用）。
+> 前置：LibreOffice 26.8.3.1 龙芯构建已交付（无 Java、关 Skia，见 docs/07 §16）。
+> 决策背景：WPS 365 弃用（新建文档卡死，根因见 docs/07 §15；Human 指令），办公套件改 LibreOffice；liblol 本体保留（微信/QQ 仍用）。
 
 ### 16.1 配方变更（heavy 变体）
 
@@ -542,21 +542,21 @@ fcitx5-remote
 
 - **新建文档 ✅**：Writer 窗口正常打开、界面中文（`52-writer-new.png`）。
 - **编辑 + fcitx5 中文输入 ✅**：fcitx5 候选条在 Writer 内正常弹出（`52-writer-candidate.png`），拼音上屏成功（`52-writer-committed.png`）。另如实记录：18:53 起 Human 本人登录桌面亲测 Writer 中文输入成功（候选图中的「xian'zai'shu'ru'fa'jiu'hao」为 Human 键入），与自动化键入互为印证——对照 WPS 时代的「新建文档卡死」（§15.4），LibreOffice 全流程无障碍。
-- **保存 → 重开 ✅（2026-12-02 10:2x–11:2x）**：Ctrl+S 保存对话框正常弹出（`52-writer-save-dialog.png`，Documents 路径面包屑中的用户名已按 #42 惯例用底色融合框遮盖）；**保存动作由 Human 亲自点击生效**（11:13:06，原因见下「已知坑」），文件落盘 `~/Documents/lo52.odt`（stat mtime 实测）；关闭 Writer 后重开 `lo52.odt` 成功、内容完整（`52-writer-reopened.png`，content.xml 文本核验「你好保存中楷」在档）。
+- **保存 → 重开 ✅（2026-12-02 10:2x–11:2x）**：Ctrl+S 保存对话框正常弹出（`52-writer-save-dialog.png`，Documents 路径面包屑中的用户名已按既有惯例用底色融合框遮盖）；**保存动作由 Human 亲自点击生效**（11:13:06，原因见下「已知坑」），文件落盘 `~/Documents/lo52.odt`（stat mtime 实测）；关闭 Writer 后重开 `lo52.odt` 成功、内容完整（`52-writer-reopened.png`，content.xml 文本核验「你好保存中楷」在档）。
 - **微信/QQ/Telegram/DSH 启动回归 ✅（Human 亲用确认）**：QA 第④项由 Human 本人落账「微信/QQ/Telegram/DSH不用截图了，我已经正常使用了」（主对话 11:2x）。此前我在桌面稳定窗口已实测四款均可拉起并取证窗口标题（hyprctl clients：QQ 4s 出窗口、dsh-desktop 14s 出「DeepSeek Harness」Firefox 应用窗、Telegram/微信已在运行）——Telegram/微信的聚焦截图因含聊天内容，按 Human 要求未入库并已删除。
 
 **已知坑（如实记录）**：GTK4 portal 保存对话框对全部合成激活方式无效——wtype 的 Return/Alt+S/Alt+N/Tab+Space、ydotool 的单击/双击逐一实测均不触发（对话框不关闭、文件不产生），但文本键入（wtype 打字进名称框）完全正常；按钮坐标经 numpy 蓝按钮定位精确命中（1876,395）、显示器 scale=1 排除缩放错位。初步判断为合成输入的 pointer focus/activate 时序问题，绕行方案 = 请用户亲自点击（本次即此）或改用 LibreOffice 内部对话框。另如实记录：收尾时一次 `focuswindow` 语法失败导致 Ctrl+Q 误送 Firefox（弹出「退出 Firefox」确认框，已用 Escape 撤销、未退出），教训——合成输入每一步都要截图回读焦点目标。
 
 ### 16.5 与 §15 的关系
 
-WPS 已随 Gen 8 移除：§15.4 的「WPS 中文上屏截图待 #47 修复后补」随之作废（WPS 不在系统，无从补验；#47 已取消）。fcitx5 通路在 LibreOffice（gtk3 VCL）内已复证（§16.4），输入法覆盖面不劣于 WPS 时代。
+WPS 已随 Gen 8 移除：§15.4 的「WPS 中文上屏截图待修复后补」随之作废（WPS 不在系统，无从补验；该项已随 WPS 移除取消）。fcitx5 通路在 LibreOffice（gtk3 VCL）内已复证（§16.4），输入法覆盖面不劣于 WPS 时代。
 
 ### 16.6 遗留
 
 - ~~保存→重开、四款应用启动两组截图~~ **已全部完成（2026-12-02 上午）**，见 §16.4。
 - `wps-office-loongarch64` 包仍可从 packages 输出单独构建；如 Human 确认彻底不再需要，可在后续卡清理包目录与 liblol 注释中的 WPS 背景描述（不影响系统）。
 
-## 17. fcitx5 主题在微信未套用修复（#60，2026-12-01 22:5x–23:0x）
+## 17. fcitx5 主题在微信未套用修复（2026-12-01 22:5x–23:0x）
 
 ### 17.1 根因（配置与实装不一致）
 
@@ -572,7 +572,7 @@ WPS 已随 Gen 8 移除：§15.4 的「WPS 中文上屏截图待 #47 修复后�
 ### 17.3 事故与纪律（如实记录）
 
 - test 切换激活时发生 status 4 切换失败：Hyprland/fcitx5 被打断 → **Human 正在使用的微信窗口中断**（需重新扫码登录，聊天记录在服务端不丢）——已致歉并入档。
-- 意外正收益：**#41 的 144Hz 高刷随本次切换落地**（hyprctl 实测 2560x1440@143.981，重启后持续）。
+- 意外正收益：**144Hz 高刷随本次切换落地**（hyprctl 实测 2560x1440@143.981，重启后持续）。
 - **调度纪律（全员）**：GUI 自动操作（ydotool/截图/应用启动）前必须查 Human 会话活跃状态（loginctl IdleHint/State）——Human 实名使用微信期间零 GUI 干涉（本次事件后全员执行）。
 
 ### 17.4 验证状态
@@ -582,7 +582,7 @@ WPS 已随 Gen 8 移除：§15.4 的「WPS 中文上屏截图待 #47 修复后�
 - 候选窗 mocha-blue 外观：待 Human 下次键入自然验证（Human 活跃使用中，不做注入式测试——纪律）
 - 微信内候选窗：同上（Human 的微信已登录使用中）
 
-## 18. Hyprland 崩溃进入安全模式：根因是 amdgpu 挂起，不是配置（#61，2026-12-01 夜）
+## 18. Hyprland 崩溃进入安全模式：根因是 amdgpu 挂起，不是配置（2026-12-01 夜）
 
 ### 18.1 现象与取证
 
@@ -606,10 +606,10 @@ Human 重启（23:02 关机、23:03 开机，Gen 8）后桌面不可用：Hyprla
 
 | 嫌疑 | 实际改动 | 结论 |
 |---|---|---|
-| #60 HM catppuccin-mocha-blue 主题持久化 | 只新增 `xdg.dataFile."fcitx5/themes/catppuccin-mocha-blue"` 链接 + 颜色方案 `scheme/current.lua`；`hyprland.lua` 未动（mtime 11-28） | 与 GPU 无关，排除。但审核发现它留下一个**真 bug**（16.4） |
+| HM catppuccin-mocha-blue 主题持久化 | 只新增 `xdg.dataFile."fcitx5/themes/catppuccin-mocha-blue"` 链接 + 颜色方案 `scheme/current.lua`；`hyprland.lua` 未动（mtime 11-28） | 与 GPU 无关，排除。但审核发现它留下一个**真 bug**（16.4） |
 | Gen 8 heavy（LibreOffice 接入 / WPS 移除 / specialArgs） | 只换软件包集合；同一闭包已稳定运行 10 小时 | 排除 |
-| fcitx5 修复系列（#40/#60） | 输入法环境变量与主题 | 排除 |
-| #51 LibreOffice 构建闭包 | 应用包 | 排除 |
+| fcitx5 修复系列 | 输入法环境变量与主题 | 排除 |
+| LibreOffice 构建闭包 | 应用包 | 排除 |
 
 GPU：AMD **Polaris11**（`1002:67EF`，RX 5xx 系列），驱动 amdgpu；同款"ring gfx timeout … thread Hyprland:cs0"签名见
 [omarchy #12607](https://github.com/omacom/omarchy/issues/12607)（重启后 GPU 复位失败），经典绕法见
@@ -625,11 +625,11 @@ GPU：AMD **Polaris11**（`1002:67EF`，RX 5xx 系列），驱动 amdgpu；同�
 - 第二档（备注，未启用）：`boot.kernelParams = [ "amdgpu.dpm=0" ]`，若仍复发再上。
 - 代价：空闲功耗略高（GPU 不降频）。
 
-### 18.4 代码审核发现并修复：#60 的手工副本让 Home Manager 激活失败
+### 18.4 代码审核发现并修复：主题配置的手工副本让 Home Manager 激活失败
 
-`home-manager-<真实用户名>.service` 自 22:58（#60 的 test 切换）起一直失败：
+`home-manager-<真实用户名>.service` 自 22:58（主题配置 test 切换）起一直失败：
 `Existing file '/home/<真实用户名>/.local/share/fcitx5/themes/catppuccin-mocha-blue' would be clobbered`——测试时手工 `cp -r` 了一份主题到
-HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同），HM 拒绝覆盖真实目录，**整次 HM 激活失败**（意味着 #60 之后 HM 管理的
+HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同），HM 拒绝覆盖真实目录，**整次 HM 激活失败**（意味着那次切换之后 HM 管理的
 其它文件也没有更新）。修复：删掉手工副本（HM 已重建为符号链接）、`systemctl restart home-manager-<真实用户名>` → active；
 加固：`home-manager.backupFileExtension = ".hm-backup"`（以后冲突文件改名备份而不是拒绝激活）。教训：测 HM 托管的文件不要往目标路径 `cp`。
 
@@ -642,19 +642,19 @@ HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同）
 
 ### 18.6 验证状态（2026-12-02 07:30–07:40，Human 重新登录后）
 
-- **重启进入正常 Hyprland** ✓：Human 重启（07:29:52 开机，启动默认已是 #61 闭包）并在 greetd 登录（07:30:10）→ Hyprland 以正常模式启动
+- **重启进入正常 Hyprland** ✓：Human 重启（07:29:52 开机，启动默认已是修复后闭包）并在 greetd 登录（07:30:10）→ Hyprland 以正常模式启动
   （进程行 `Hyprland --watchdog-fd 4`，**无 `--safe-mode``），caelestia-shell（quickshell）与 fcitx5 随会话拉起，显示器 2560x1440@143.98；
   截图 `docs/images/61-fresh-login-normal-hyprland.png`（Human 的 Firefox / DSH 窗口与 dock）。
 - 开机后 `ring gfx timeout` 0、Hyprland abort 0（Human 同时在用 Firefox 浏览 GitHub；缓解前的复现是开机 4 分钟内必挂）。
 - 应用回归（进程/窗口级，07:36）：Telegram、微信、QQ、LibreOffice Writer、DSH 在新会话里都能启动（`hyprctl clients` 可见
   `org.telegram.desktop` / `wechat` / `QQ` 类窗口，`soffice.bin` 运行，`dsh web` 原生运行）。fcitx5 守护进程随会话运行；
-  中文上屏的键入复测因 Human 正在使用桌面而中止（上一轮 #40/#52/#60 已在同类会话验证），请 Human 日常使用时顺带确认。
+  中文上屏的键入复测因 Human 正在使用桌面而中止（上一轮已在同类会话验证），请 Human 日常使用时顺带确认。
 - 测试后已关闭我拉起的全部测试窗口，桌面恢复为 Human 自己的 Firefox + DSH。
 - **修复过程中抓到并修掉的问题**：第一版 `amdgpu-dpm-high.service` 在开机时被 skipped（条件在 amdgpu 绑定前求值），DPM 回到 auto——
   改为 udev 规则 `ACTION=="add", SUBSYSTEM=="drm", KERNEL=="card*", ATTR{device/vendor}=="0x1002"` 在设备出现时写入（受控测试：
   置 auto → `udevadm trigger` → 变 high），服务保留为开机后兜底。drm_minor 设备没有 `DRIVER` 环境变量，第一版规则匹配不到，已改按 PCI vendor 匹配。
 
-## 19. 二进制包更新/安装实测与双机定时 GC（#63，2026-12-02）
+## 19. 二进制包更新/安装实测与双机定时 GC（2026-12-02）
 
 ### 19.1 多路径安装实测（台式机，全部通过）
 
@@ -680,10 +680,10 @@ HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同）
 - 磁盘 938G 仅用 25G（3%）——GC 紧迫性为零；周日 05:00 周期合理；构建产物保留逻辑内建于 cache-node GC 设计（发布产物为 GC root）。
 - 结论：**无需改动**（「笔记本同款 GC」由 cache-node 模块以更完整的形态满足）。
 
-### 19.4 附：lo51 LibreOffice 构建完成（#52 前置达成）
+### 19.4 附：lo51 LibreOffice 构建完成（部署前置达成）
 
 - /nix/store/0ap6wqrpafw4hnzsrkprl5ypfzrny631-libreoffice-26.8.3.1-wrapped 构建完成（04:32 DONE）；bin/libreoffice → soffice 在位；`libreoffice --version` → **LibreOffice 26.8.3.1 680(Build:1)** 实测可运行（headless 验证）。
-- #52（LibreOffice 部署）解锁待 #51 卡务收口（Human UI accept）。
+- LibreOffice 部署解锁待其构建工作的卡务收口（Human UI accept）。
 
 ### 18.7 结局：第二档试过并撤回，最终落点 = DPM=high + 144Hz（2026-12-02 09:08 重启固化）
 
@@ -701,7 +701,7 @@ HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同）
 - 回退/再试方法：`nixos/modules/gpu-amd.nix` 里保留了 `amdgpu.dpm=0` 的注释行与撤回原因；`hypr-user.lua` 注释写明 @144 与 @100 的取舍。
 - 教训：修复必须在它起作用的时机验证（第一版服务在开机时被 skipped；这次重启后专门核对了 udev/服务生效），而且"消除挂起"不等于"可用"——撕裂、卡顿都是 Human 一眼就能看出来、而我从 journal 看不出来的东西，GPU 类实验必须 Human 在场目测。
 
-### 18.8 真根因（Human 发现）：Telegram 的 OpenGL 加速；双修复 = 关 OpenGL + 内核 7.3.7（#64，2026-12-02）
+### 18.8 真根因（Human 发现）：Telegram 的 OpenGL 加速；双修复 = 关 OpenGL + 内核 7.3.7（2026-12-02）
 
 - **Human 的发现**：「是 telegram 在高级选项中关闭 OpenGL 加速就不会崩溃了」——比我们驱动层的 DPM 系列实验更准：那些实验处理的是症状。
   崩溃链：Telegram OpenGL 加速 → Polaris11 `amdgpu ring gfx timeout` → GPU 复位 → Hyprland GL 上下文丢失硬断言 / Firefox 连带崩。
@@ -710,17 +710,17 @@ HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同）
 - **修复 ①（Telegram，持久化）**：设置项本身存在 tdata（随用户数据保留，升级不重置）。声明式保险：`modules/home.nix` 用
   `xdg.dataFile."applications/org.telegram.desktop.desktop"` 写用户级 desktop 条目覆盖系统条目（同 id），
   `Exec=env LIBGL_ALWAYS_SOFTWARE=1 Telegram -- %U`——Mesa 强制软件 GL，即便有人重新打开 OpenGL 也不会再碰 amdgpu。
-  不改 telegram 包装层：改它会触发 3 小时重编译，而且 unwrapped 输出已被 GC、缓存里也没有（#58 发布集只含自包含的 wrapper）。
+  不改 telegram 包装层：改它会触发 3 小时重编译，而且 unwrapped 输出已被 GC、缓存里也没有（当时发布集只含自包含的 wrapper）。
   坑：这版 HM 的 `xdg.desktopEntries` 不产出文件，改用 `xdg.dataFile`。
 - **修复 ②（内核 7.3.7，Human 拍板）**：`modules/kernel.nix` 改为 `boot.kernelPackages = pkgs.linuxPackagesFor linux-kernel-org`
-  （#62 的产物，out/modules 直接命中我们的二进制缓存），`la-ow-syscall` 改随同一内核构建（vermagic 必须一致，flake.nix）。
+  （其产物 out/modules 直接命中我们的二进制缓存），`la-ow-syscall` 改随同一内核构建（vermagic 必须一致，flake.nix）。
   build 37 秒（缓存命中 27，本地 30 个小派生）→ test/boot EXIT=0 → 代执行重启（授权先例）→ `uname -r` = 7.3.7，la_ow_syscall 已加载，
   greetd/HM active，失败单元 0，ring timeout 0。
   坑：`linux-kernel-org` 用 callPackage 时，NixOS 对 kernel 调 `.override`（features/randstructSeed）会报 "unexpected argument"——改 `import`。
 - **回滚预案**：systemd-boot 菜单 timeout 5，保留 10 个代次（9 个是 7.3.6），开机选上一代即可；7.3.7 只是 stable 补丁版，补丁集与 7.3.6 完全相同。
 - **纵深防御**：DPM=high 的 udev 规则与服务保留（第一档），120Hz 保留（Human 指定）。
 
-## 20. 台式机 DSH 新建会话失败：补上 node-addon-system 的 loong64 平台包（#66，2026-12-02）
+## 20. 台式机 DSH 新建会话失败：补上 node-addon-system 的 loong64 平台包（2026-12-02）
 
 ### 20.1 现象与根因（证据级）
 
@@ -735,9 +735,9 @@ HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同）
   （mtime 20:25:45），没有会话日志——正是 open 成功、加锁抛错的位置。隔离复现：把入口包复制到一棵没有平台包的
   node_modules 里调用 `tryLockExclusive`，得到逐字相同的错误与 Require stack。
 - **根因**：`@deepseek-ai/node-addon-system` 0.1.2 的 `optionalDependencies` 只列了 darwin-arm64 / darwin-x64 /
-  linux-x64 / linux-arm64 四个平台包，npm 在 loongarch64 上 os/cpu 都不匹配，一个都不装。和 #43 的
+  linux-x64 / linux-arm64 四个平台包，npm 在 loongarch64 上 os/cpu 都不匹配，一个都不装。和
   require-builtin 缺平台包是同一类问题（上游 CI 没发 loong64 件），但 `flock.c` 是纯 Node-API v8 的 C 代码，
-  **不需要 #44 的 LoongArch64 解码器补丁**（任务描述里的"移植补丁"在这里用不上）。
+  **不需要 LoongArch64 解码器补丁**（任务描述里的"移植补丁"在这里用不上）。
 - **源码来源**：npm 包随附 `src/flock.c`（sha256 `c1aa773c…`）与 `src/main.c`（`0b3f13a6…`），与 deepseek-harness
   仓库 tag `dsh-v0.2.3-alpha.3` 的 `native/system/packages/entry/src/` 同名文件逐字节一致；上游构建脚本
   `native/system/scripts/build.ts` 对 glibc flock 插件就是一条 `cc` 命令（参数见 20.2），不需要 pnpm 工作区。
@@ -772,7 +772,7 @@ HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同）
 
 ### 20.3 验证
 
-- **上游自己的测试套件跑我们的构建**（在 #43 留下的 deepseek-harness 克隆 `native/system` 副本里，平台包按上游
+- **上游自己的测试套件跑我们的构建**（在之前留下的 deepseek-harness 克隆 `native/system` 副本里，平台包按上游
   `test/link-platform.mjs` 链接）：
   - `node --test test/flock.test.js`：**23/23 通过**（643 ms）——同 fd 重取、分开 open 争用、不同文件并行、关 fd 让位、
     关另一 fd 不释放、EBADF、原生参数错误、回调异步且请求局部、回调抛异常成 uncaught、并发各自 errno、两个子进程互斥、
@@ -787,7 +787,7 @@ HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同）
 - **修复前复现**：没有平台包的 node_modules 里同样调用 → 逐字相同的 `Cannot find module …` 与 Require stack。
 - **Human 一眼确认（2026-12-02 23:25）**：在桌面 DSH GUI 里重新新建会话、发一条会用到工具的消息，无报错、一切正常——
   隔离验证与真实场景一致（现在 Landlock 一档可用；bwrap 不在系统闭包，所以此前沙箱链两档都不可用）。
-- **23:20 独立复核（玄策接手 #66 后按 README-QA 复跑）**：脚本幂等重跑 `INSTALL_EXIT=0`，重装后两件哈希与上表逐字节相同；
+- **23:20 独立复核（玄策接手后按 README-QA 复跑）**：脚本幂等重跑 `INSTALL_EXIT=0`，重装后两件哈希与上表逐字节相同；
   上游测试 `flock.test.js` 23/23、`launcher.test.js` ok；隔离实例 `create()` 2 ms 成功（`session.lock` 0 B +
   `session.v4.jsonl.zstd` 146 B，重复 create 被 `SessionAlreadyExistsError` 拒绝）；运行中的 `dsh web`（pid 14363，已运行 6h34m）
   未受影响，Human 的 `~/.dsh` 未被触碰（mtime 仍为 16:55）。
@@ -800,7 +800,7 @@ HM 托管路径（22:55 生成，内容与 store 原件 `diff -r` 0 处不同）
   交叉编译器（nixpkgs 里只有 .drv，没有现成件）。
 - 上游工具缺口：`native/system/scripts/repo.mjs` 的 `E_MACHINE` 表只有 `x64: 62 / arm64: 183`，不认 loong64
   （EM_LOONGARCH = 258），所以 `verify-launcher-binary.mjs` 对我们的包报 "unsupported or missing os/cpu metadata"。
-  若将来为 node-addon-system 提上游 PR（同 #43/#44 的 PR 路径，见 docs/09 §10），需一并加表项与 CI 矩阵。本卡**未发帖**
+  若将来为 node-addon-system 提上游 PR（上游 PR 路径见 docs/09 §10），需一并加表项与 CI 矩阵。本卡**未发帖**
   （这是补本地缺件，不是上游 bug 报告，且没有稳定的 PR 准备）。
 - 版本快照：DSH 0.2.3-alpha.2、node-addon-system 0.1.2、node 24.22.3（nixpkgs nodejs-slim，含头文件）、GCC 16.2.0、glibc 2.44、内核 7.3.7。
 - 其他文档里的"node-addon-system 尚未接入"表述（docs/00 §DSH、docs/11 §3.5）不在本卡写域，已在 Thread 里提请负责人更新。
