@@ -377,7 +377,7 @@ done < <(jq -c 'select(…)' queue.jsonl)
 ### 15.6.3 tmux 与 systemd 分工
 
 - **tmux**：跑长任务时 SSH 断开不影响，`tmux attach -t <会话名>` 可看实时输出。要手工跑构建
-  脚本，用系统闭包里的生效副本（`/srv` 下那份是 12 月 4 日的旧副本，夜间定时任务不用它），
+  脚本，用系统闭包里的生效副本（`/srv` 下的旧脚本副本已于 2026-12-11 清除，那里只留运行时记录），
   取法见 [`../nixos/unstable-build/RUNBOOK.md`](../nixos/unstable-build/RUNBOOK.md) §3 第 5 步，即：
   ```bash
   UNIT=$(systemctl cat loongarch64nix-unstable-build.service \
