@@ -44,3 +44,19 @@ bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh --expect-path /nix/st
 （官方有、龙芯补丁不认）→ 求值必须失败并指明 44.7.0 与白名单；③ 改成 99.0.0 → 同上；④ 删掉 0003 里 43.7.7 的 getter
 样本 → 两处补丁不自洽，求值必须失败。任何一条不符预期脚本以非零退出；反向用例都在临时拷贝上改，不碰真实仓库。
 升 Electron 或 dsh 内核时的顺序：先给两处补丁加上新版本，再改桌面包的 `electronVersion`；忘了就会在这里或求值时被拦下。
+
+## 龙芯上桌面应用只用随包内核（#106）
+
+行为：宿主补丁 `nixos/patches/dsh-electron-loongarch/0004-loong64-desktop-uses-bundled-core-only.patch` 在
+`src/service/core/local.rs` 的 `local_core()` 开头对 loongarch64 直接返回「没有本地内核」（`cfg!` 编译期常量，其它架构不变）。
+效果：龙芯上桌面应用启动一律用随包内核（`$out/lib/DSH Tauri/resources/dsh/`），不去探测、不去使用本机 PATH 或用户目录里的
+`dsh`；设置里显式选过「本地内核」也只会被忽略、不会被改写。原因：本机 `npm i -g` 的 dsh 带的原生插件未必认这个 Electron
+运行时（#98 的断言只保证随包内核与它同步）。所以**桌面应用不依赖本机 dsh**——对本机那份执行 `npm update -g` 不再影响桌面版；
+终端里的 `dsh` 命令（CLI shim）是另一条路，不在本补丁范围内。
+
+升级注意：换 Electron 或 dsh 内核时，随包内核仍然要满足 #98 的断言；本机 dsh 与桌面版从此无关，不必再手工替换它的插件文件。
+
+验证命令（在龙芯机上，纯求值）：`bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh`。
+三组对照的冒烟（无头、不预置设置、进主界面为准）用 `smoke-test-nix-package.sh`（OUT=新包路径），分别在三份 env 下跑：
+(a) 默认 PATH（本机有打过补丁的 dsh）；(b) PATH 前置一个临时目录，里面放一份未打补丁的官方 `dsh`；(c) PATH 里没有 dsh、HOME 指向空目录。
+判定：三组都进主界面，且 harness 进程的入口都在包内 `resources/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js`（不在用户目录）。

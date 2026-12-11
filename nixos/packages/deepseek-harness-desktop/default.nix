@@ -19,8 +19,10 @@
 #      （2026-12-10 从同一提交构建，sha256 见 shell.mjsSha256）。
 #   4. 官方离线包里带的 x64 asar 内核不能用，换成 dsh-core-loongarch64（纯 JS 的 npm 包 + 两个龙芯原生平台包）。
 #
-# 三个龙芯补丁（nixos/patches/）：electron-rs 认识 loongarch64；构建脚本的 Electron 版本可用环境变量指定；
-# 宿主在龙芯上默认用「目录型」内核（官方没有龙芯的 asar 内核，默认 asar 会让启动把目录型内核退役掉）。
+# 四个龙芯补丁（nixos/patches/dsh-electron-loongarch/）：electron-rs 认识 loongarch64；构建脚本的 Electron 版本可用环境变量指定；
+# 宿主在龙芯上默认用「目录型」内核（官方没有龙芯的 asar 内核，默认 asar 会让启动把目录型内核退役掉）；
+# 0004 让宿主在龙芯上不探测、不使用本机 PATH / 用户目录里的 dsh，只用随包内核（#106：Human 决定只用桌面应用；
+# 本机 dsh 的原生插件未必认这个 Electron 运行时，#98 的断言只保证随包内核与它同步）。
 {
   lib,
   stdenv,
@@ -193,6 +195,8 @@ rustPlatform.buildRustPackage {
     ../../patches/dsh-electron-loongarch/0001-electron-rs-support-loongarch64.patch
     ../../patches/dsh-electron-loongarch/0002-tauri-runtime-electron-version-env.patch
     ../../patches/dsh-electron-loongarch/0003-tauri-default-directory-core-on-loongarch64.patch
+    # 0004：龙芯上不探测本机 dsh，桌面应用只用随包内核（#106，Human 决定「只用 DSH 桌面应用」）
+    ../../patches/dsh-electron-loongarch/0004-loong64-desktop-uses-bundled-core-only.patch
   ];
 
   nativeBuildInputs = [

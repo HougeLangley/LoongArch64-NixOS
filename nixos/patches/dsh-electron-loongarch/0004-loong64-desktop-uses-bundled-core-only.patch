@@ -1,0 +1,17 @@
+--- a/apps/desktop/src-tauri/src/service/core/local.rs
++++ b/apps/desktop/src-tauri/src/service/core/local.rs
+@@ -325,6 +325,14 @@
+ 
+ /// 本地核心：包目录 + 版本 + bin.js 入口。任一环节缺失视为不存在。
+ pub(super) fn local_core<R: Runtime>(app_handle: &AppHandle<R>) -> Option<LocalCore> {
++    // LoongArch64（龙芯补丁 0004，见 nixos/patches/dsh-electron-loongarch/）：桌面应用只用随包内核。
++    // 龙芯社区 Electron 的运行时指纹只有随包内核的原生插件认（构建期有断言保证两者同步），
++    // 本机经 npm 全局安装的 dsh 带的不是配套的平台包，被优先使用时启动即报
++    // 「不支持该运行时」。所以这里不探测本机 PATH / 用户目录里的 dsh：核心来源一律
++    // 落到预打包（随包）内核，设置里显式选过 local 也只会被忽略、不会被改写。
++    if cfg!(target_arch = "loongarch64") {
++        return None;
++    }
+     let package_dir = user_dsh_package_dir(app_handle)?;
+     let version = read_package_version(&package_dir)?;
+     let bin = package_dir.join("lib").join("bin.js");
