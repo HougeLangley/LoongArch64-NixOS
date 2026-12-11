@@ -36,10 +36,27 @@
         "type": "github"
       }
     },
+    "nixpkgs-queue": {
+      "locked": {
+        "lastModified": 1796844062,
+        "narHash": "sha256-nbJvOKQtCbToUCmRtRA2pvR69zgGgXpVp+W5wDI6HZA=",
+        "owner": "loongson-community",
+        "repo": "nixpkgs",
+        "rev": "68877f0927d27c569669844a4e78a318f5d2ca9b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "loongson-community",
+        "repo": "nixpkgs",
+        "rev": "68877f0927d27c569669844a4e78a318f5d2ca9b",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "home-manager": "home-manager",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "nixpkgs-queue": "nixpkgs-queue"
       }
     }
   },
