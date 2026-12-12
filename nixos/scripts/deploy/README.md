@@ -9,6 +9,16 @@
 | `deploy-gate.sh` | 唯一入口。子命令：`release`（登记放行）、`switch`（切换系统）、`sync`（同步部署树）、`gc`（垃圾回收）、`revoke`（撤销放行）、`bypass`（故障恢复绕过，必须写原因）、`status`（看锁、放行记录、审计） |
 | `test-deploy-gate.sh` | 自测夹具：在临时目录里把每种情况走一遍（拒绝、演练、锁互斥、作废、撤销、绕过、残留信息清理），不碰真的 `/root/deploy`、不碰系统 |
 
+## 按机器的部署树路径（gate.env，2026-12-12 加）
+
+两台机器共用同一份脚本，但部署树在不同位置——脚本启动时读一个按机器的配置文件，避免「靠人记得 export」：
+
+- 位置与格式：`/root/deploy/gate.env`，`KEY=VALUE` 每行一个，支持注释与空行。支持的键：`DEPLOY_FLAKE`（部署树 flake 路径）、`DEPLOY_ATTR`（配置名）、`DEPLOY_DIR`（放行状态目录）。
+- 优先级：**环境变量 > gate.env > 内置默认**（环境变量已设时配置不覆盖；测试可用 `DEPLOY_GATE_ENV` 改配置文件位置）。
+- **两台机器各自的值**：台式机 `/root/nixos-git/nixos`（不建 gate.env，用内置默认即可）；构建机（笔记本）`/root/nixos/nixos`（需建 gate.env 写入 `DEPLOY_FLAKE=/root/nixos/nixos`，由执行卡落地）。
+- 配置文件里的 `DEPLOY_FLAKE` 若不是 git 仓库（或其父目录不是），脚本会明确拒绝并提示当前取值、配置文件路径与 README 位置。
+- 注意：检出里带身份回填的本地改动是预期状态（见 deploy_tree_local_check 的约定清单），gate.env 只解决「路径按机器取值」，不改变本地状态检查的规则。
+
 ## 安装到台式机
 
 ```bash

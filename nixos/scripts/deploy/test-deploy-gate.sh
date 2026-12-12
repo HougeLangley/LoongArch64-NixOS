@@ -223,6 +223,42 @@ check "只在本机的提交被拦" 2 "$rc"
 "$GATE" sync --operator 甲 --discard-local -- echo x >/dev/null 2>&1; check "本地提交显式确认后放行" 0 "$?"
 aud "result=discard_confirmed.*只在本机的提交"
 
+# gate.env（按机器持久配置，2026-12-12 加）：三种情况
+# 情况 1：无配置文件 → 默认行为不变（流程照常、无配置读取副作用）
+mkdir -p "$T/gateenv-dir"
+export DEPLOY_GATE_ENV="$T/gateenv-dir/gate.env"; rm -f "$DEPLOY_GATE_ENV"
+eval_is "$A"; : > "$T/eval.rc"
+# 前段用例在树上留了「只在本机的提交」——先重置回 origin/main，给本组一个干净起点
+git -C "$T/tree" reset -q --hard origin/main
+out="$("$GATE" sync --operator 甲 -- echo gateenv-default-ok 2>&1)"; rc=$?
+check "gate.env 不存在时默认行为不变" 0 "$rc"
+# 情况 2：配置文件指定另一路径（被正确采用）
+mkdir -p "$T/tree2/nixos"; printf '{ }\n' > "$T/tree2/nixos/flake.nix"
+git -C "$T/tree2" init -q -b main; git -C "$T/tree2" config user.email f@e.invalid; git -C "$T/tree2" config user.name f
+git -C "$T/tree2" add -A; git -C "$T/tree2" commit -qm tree2
+git init -q --bare "$T/tree2-origin.git"
+git -C "$T/tree2" remote add origin "$T/tree2-origin.git"
+git -C "$T/tree2" push -q origin main
+printf 'DEPLOY_FLAKE=%s/tree2/nixos\n' "$T" > "$DEPLOY_GATE_ENV"
+unset DEPLOY_FLAKE
+eval_is "$A"; : > "$T/eval.rc"
+out="$("$GATE" sync --operator 甲 -- echo tree2-ok 2>&1)"; rc=$?
+check "gate.env 指定另一路径被采用（tree2 干净时放行）" 0 "$rc"
+printf 'local change\n' >> "$T/tree2/nixos/flake.nix"
+eval_is "$A"; : > "$T/eval.rc"
+out="$("$GATE" sync --operator 甲 -- echo x 2>&1)"; rc=$?
+check "gate.env 的路径真被检查（tree2 脏时被拒）" 2 "$rc"
+has "$out" "未同步到主线的本地内容" "拒绝原因指向 tree2 的本地改动"
+# 情况 3：配置文件指向非 git 目录 → 明确拒绝并提示（含当前取值与 README 指向）
+rm -rf "$T/notagit"; mkdir -p "$T/notagit/nixos"
+printf 'DEPLOY_FLAKE=%s/notagit/nixos\n' "$T" > "$DEPLOY_GATE_ENV"
+eval_is "$A"; : > "$T/eval.rc"
+out="$("$GATE" sync --operator 甲 -- echo x 2>&1)"; rc=$?
+check "gate.env 指向非 git 目录被拒" 2 "$rc"
+has "$out" "不是 git 仓库" "有明确拒绝输出"
+has "$out" "README.md" "提示里指向 README"
+unset DEPLOY_GATE_ENV
+
 echo
 echo "通过 $pass 项，失败 $fail 项"
 [ "$fail" -eq 0 ]

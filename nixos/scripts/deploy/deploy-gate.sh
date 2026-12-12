@@ -40,6 +40,22 @@
 # DEPLOY_OPERATOR。
 set -uo pipefail
 
+# gate.env（按机器的持久配置，2026-12-12 加）：KEY=VALUE，每行一个，支持注释与空行；支持的键：
+#   DEPLOY_FLAKE（部署树 flake 路径）、DEPLOY_ATTR（配置名）、DEPLOY_DIR（放行状态目录）。
+# 优先级：环境变量 > gate.env > 内置默认（环境变量已设时配置不覆盖）。
+# 构建机（笔记本）的 gate.env 应写 DEPLOY_FLAKE=/root/nixos/nixos；台式机不建此文件（用内置默认
+# /root/nixos-git/nixos）。两台机器各自的值见 scripts/deploy/README.md。
+GATE_ENV="${DEPLOY_GATE_ENV:-${DEPLOY_DIR:-/root/deploy}/gate.env}"
+if [ -f "$GATE_ENV" ]; then
+  while IFS='=' read -r cfg_key cfg_val; do
+    case "$cfg_key" in
+      DEPLOY_FLAKE|DEPLOY_ATTR|DEPLOY_DIR)
+        [ -n "${!cfg_key:-}" ] || eval "$cfg_key=\$cfg_val"
+        ;;
+    esac
+  done < "$GATE_ENV"
+fi
+
 DEPLOY_DIR="${DEPLOY_DIR:-/root/deploy}"
 DEPLOY_FLAKE="${DEPLOY_FLAKE:-/root/nixos-git/nixos}"   # 部署树（flake）的路径
 # 部署树里按设计保留的本地修改清单（不入库的本地文件，见 README）：这些文件的未提交改动不算违规。
@@ -181,6 +197,7 @@ CMDLINE="${CMD[*]-}"
 deploy_tree_local_check() {  # 打印部署树「只在本机的提交」与「未提交改动」清单；有则返回 1，干净返回 0
   local root; root="$(git -C "$DEPLOY_FLAKE" rev-parse --show-toplevel 2>/dev/null)" || {
     echo "✗ 部署树 $DEPLOY_FLAKE 不是 git 仓库，无法核对本地状态（拒绝同步）" >&2
+    echo "  （当前取值来自：$([ -f "$GATE_ENV" ] && echo "配置文件 $GATE_ENV 或环境变量" || echo "内置默认或环境变量")；两台机器的应有值见 scripts/deploy/README.md——台式机 /root/nixos-git/nixos，构建机 /root/nixos/nixos）" >&2
     return 1
   }
   # git status 的路径相对仓库根；约定本地文件在 flake 子目录时，先算出相对前缀剥掉再匹配
