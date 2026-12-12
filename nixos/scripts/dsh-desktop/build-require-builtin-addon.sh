@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #82：在龙芯上从源码重建 dsh 的 require-builtin 原生插件（带「接受 Electron 43.7.7 运行时指纹」补丁）。
+# 在龙芯上从源码重建 dsh 的 require-builtin 原生插件（带「接受 Electron 43.7.7 运行时指纹」补丁）。
 # 源码副本：/root/dsh-core-build/repo（deepseek-ai/dsh-node-addon-require-builtin @ a58d359 + 龙芯运行时探测补丁）。
 # 青岚 agent-17，2026-12-10。日志 /root/dsh-core-build/build.log
 set -u

@@ -18,7 +18,7 @@
       # 0022 dropped: 158 原生 v8 loong64 后端已含更优修复（code-generator-loong64.cc:1433 实测）
     ];
     chromiumLoong = pkgs.chromium.browser.overrideAttrs (o: { patches = (o.patches or []) ++ abbsPatches ++ [ ./patches/llvm10-loong64-emptydeps.patch ./patches/ffmpeg-config41.patch ./patches/abbs/dawn-cipd-loongarch.patch ./patches/xnnpack-loong64-riscv-scalar.patch ]; });
-    # chromiumGoogle（#85）：Google 账户登录变体——在 chromiumLoong 上注入 OAuth 凭证 gn 参数。
+    # chromiumGoogle：Google 账户登录变体——在 chromiumLoong 上注入 OAuth 凭证 gn 参数。
     # nixpkgs 的 chromium 只带 google_api_key（注明 NixOS 专用）且没有 client id/secret，
     # 缺了这两个就登录不了 Google 账户（同步被禁用）。凭证不进公开仓库（编译进二进制即半公开，
     # 但原文档不扩散）：放构建机本地 JSON（0600），用 --impure + 环境变量读：

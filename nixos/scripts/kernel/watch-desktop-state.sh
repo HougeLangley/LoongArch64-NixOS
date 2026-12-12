@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #82/#83/#96：台式机状态看守（青岚 agent-17，2026-12-10 建；2026-12-11 按卡 #96 加了模块检查和「只看一次」模式）。
+# 台式机状态看守（2026-12-10 建；2026-12-11 加了模块检查和「只看一次」模式）。
 # 只记录、不改动。看的五件事：内核版本、系统代次、应用菜单里有没有原生 DSH 桌面、开机菜单里有没有 7.3.7 回滚项、
 # 系统状态，以及微信、QQ 依赖的内核模块 la_ow_syscall 有没有加载成功。
 #
@@ -34,7 +34,7 @@ state_once() {  # 打印一行状态；有告警时行首加「!! 告警」。�
   r=$(bootctl list --no-pager 2>/dev/null | grep -c "Linux 7.3.7")
   if [ -n "${WATCH_SYSTEM_STATE:-}" ]; then f="$WATCH_SYSTEM_STATE"; else f=$(systemctl is-system-running 2>/dev/null); fi
   if [ -d "$MODULE_DIR/la_ow_syscall" ]; then m=已加载; else m=未加载; fi
-  # 前五项的名字和顺序从 2026-12-10 起一直没变（旧日志能对照）；la_ow 是 #96 新加的，放在最后
+  # 前五项的名字和顺序从 2026-12-10 起一直没变（旧日志能对照）；la_ow 是新加的，放在最后
   line="kernel=$k gen=$g dsh_desktop=$d rollback_7.3.7_entries=$r state=$f la_ow=$m"
   [ "$m" = 已加载 ] || { alerts="${alerts}微信、QQ 依赖的内核模块 la_ow_syscall 未加载；"; rc=31; }
   [ "$f" = running ] || { alerts="${alerts}系统状态是 $f（不是 running）；"; [ "$rc" -eq 0 ] && rc=32; }

@@ -100,7 +100,7 @@ chk "unstable 腿缓存+密钥" "grep -q 'file://$T/cache-unstable?compression=z
 chk "nix copy 带全部顶层路径" "grep '^NIX copy --to' $FIXTURE_CALLS | grep -q '$P1 $P2\$'"
 chk "rsync stable 目标" "grep -q '^RSYNC -aW --partial --bwlimit=300 --exclude nar/ $T/cache-stable/ fakevps:/srv/http/cache/\$' $FIXTURE_CALLS"
 chk "rsync unstable 目标" "grep -q '^RSYNC -aW --partial --bwlimit=300 --exclude nar/ $T/cache-unstable/ fakevps:/srv/http/cache-unstable/\$' $FIXTURE_CALLS"
-chk "先数据后索引（#94）：每腿先 nar/ 后 --exclude" "python3 -c \"
+chk "先数据后索引：每腿先 nar/ 后 --exclude" "python3 -c \"
 lines = open('$FIXTURE_CALLS').read().splitlines()
 r = [l for l in lines if l.startswith('RSYNC')]
 ok = (len(r) == 4
@@ -115,13 +115,13 @@ chk "nar/ 目录不存在时只推索引 pass（不报错）" "mkdir -p $T/cache
 
 # 4. 配额闸门
 chk "超配额 rc=13 且未 rsync" ": > $FIXTURE_CALLS; env $BASEENV UNSTABLE_MAX_BYTES=1 $PUB --cache unstable $P1 > $T/quota.out 2>&1; [ \$? = 13 ] && ! grep -q '^RSYNC' $FIXTURE_CALLS"
-chk "配额闸门触发 #81 告警钩子（真 notify 脚本写台账）" "[ -s $T/base/failures.jsonl ] && grep -q '\"stage\":\"publish\"' $T/base/failures.jsonl && grep -q 'publish-artifact' $T/base/failures.jsonl"
+chk "配额闸门触发告警钩子（真 notify 脚本写台账）" "[ -s $T/base/failures.jsonl ] && grep -q '\"stage\":\"publish\"' $T/base/failures.jsonl && grep -q 'publish-artifact' $T/base/failures.jsonl"
 chk "UNSTABLE_FORCE=1 越过配额" ": > $FIXTURE_CALLS; env $BASEENV UNSTABLE_MAX_BYTES=1 UNSTABLE_FORCE=1 $PUB --cache unstable $P1 >/dev/null 2>&1 && grep -q '^RSYNC' $FIXTURE_CALLS"
 
 # 5. 签名行不符
 chk "签名行错误 rc=14" ": > $FIXTURE_CALLS; env $BASEENV FIXTURE_BAD_SIG=1 $PUB --cache stable $P1 >/dev/null 2>&1; [ \$? = 14 ]"
 
-# 5b. 手工台账（#93）
+# 5b. 手工台账
 L=$T/base/manual.jsonl
 chk "成功发布后台账多一条（batch=manual/路径/版本解析/bytes 求和/keep_until=null）" ": > $FIXTURE_CALLS; rm -f $L; env $BASEENV $PUB --cache both $P2 >/dev/null 2>&1 && [ -s $L ] && python3 -c \"
 import json
@@ -135,7 +135,7 @@ print('ledger-ok')
 \" | grep -q ledger-ok"
 chk "--keep-until 到期日形态入台账" "rm -f $L; env $BASEENV $PUB --cache stable --keep-until 2027-01-01 $P1 >/dev/null 2>&1 && grep -q '\"keep_until\": \"2027-01-01\"' $L"
 chk "--keep-until 非法形态拒绝 rc=2" "env $BASEENV $PUB --cache stable --keep-until 明年 $P1 2>/dev/null; [ \$? = 2 ]"
-chk "dry-run 末行写明「（演练）核对完成，未发布」，不再说「已发布并验证」（#101 预检提醒）" ": > $FIXTURE_CALLS; env $BASEENV $PUB --cache both --dry-run $P1 > $T/dry2.out 2>&1 && grep -q '（演练）核对完成，未发布' $T/dry2.out && ! grep -q '已发布并验证' $T/dry2.out"
+chk "dry-run 末行写明「（演练）核对完成，未发布」，不再说「已发布并验证」（预检提醒）" ": > $FIXTURE_CALLS; env $BASEENV $PUB --cache both --dry-run $P1 > $T/dry2.out 2>&1 && grep -q '（演练）核对完成，未发布' $T/dry2.out && ! grep -q '已发布并验证' $T/dry2.out"
 chk "真发布末行仍是「已发布并验证」" "env $BASEENV $PUB --cache stable $P1 > $T/real.out 2>&1 && grep -q '已发布并验证' $T/real.out"
 chk "dry-run 不写台账" "rm -f $L; env $BASEENV $PUB --cache both --dry-run $P1 >/dev/null 2>&1 && [ ! -e $L ]"
 chk "发布失败（超配额 rc=13）不写台账" "rm -f $L; env $BASEENV UNSTABLE_MAX_BYTES=1 $PUB --cache unstable $P1 >/dev/null 2>&1; [ ! -e $L ]"
@@ -150,7 +150,7 @@ chk "--system-config：进 daemon store（无 --to 无 --option）" ": > $FIXTUR
 chk "两缓存 404 → FAIL rc=1" ": > $FIXTURE_CALLS; env $BASEENV FIXTURE_CURL_404=1 $VER --cache both $P1 > $T/ver404.out 2>&1; [ \$? = 1 ] && grep -q 'VERIFY-PULL FAIL' $T/ver404.out"
 chk "verify-pull 无路径 rc=2" "env $BASEENV $VER; [ \$? = 2 ]"
 
-# 7. 拒绝名单（#101）：公网两套缓存不得包含带个人凭证的产物；三处发布脚本各带一份同样的名单
+# 7. 拒绝名单：公网两套缓存不得包含带个人凭证的产物；三处发布脚本各带一份同样的名单
 DENA=$REPO/nixos/cache-node/publish-artifact.sh; DENB=$REPO/nixos/cache-node/publish.sh; DENC=$REPO/nixos/unstable-build/publish.sh
 extract() { sed -n '/^PUBLISH_DENY=(/,/^)/p' "$1"; }
 chk "三处发布脚本的拒绝名单逐字一致" "diff <(extract $DENA) <(extract $DENB) && diff <(extract $DENA) <(extract $DENC)"
@@ -167,7 +167,7 @@ printf 'StoreDir: /nix/store\n' > "$U/nix-cache-info"
 printf 'StorePath: /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-linux-7.3.8\nURL: nar/x.nar.zst\nSig: k:s\n' > "$U/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"
 UPENV="PATH=$T/bin:/usr/bin:/bin UNSTABLE_CACHE=$U UNSTABLE_VPS=example.test UNSTABLE_VPS_CACHE=/x/ UNSTABLE_VPS_STATUS=/y/"
 chk "unstable publish.sh：目录里有名单 narinfo → rc=1、报拒绝、未 rsync" ": > $FIXTURE_CALLS; cp $U/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $U/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; env $UPENV bash $UP > $T/up1.out 2>&1; [ \$? = 1 ] && grep -q '拒绝发布' $T/up1.out && grep -q 'qf3px2hy' $T/up1.out && ! grep -q '^RSYNC' $FIXTURE_CALLS"
-chk "unstable publish.sh：没有名单 narinfo → 照常发布，且仍是 #94 的两遍同步（先 nar 后索引）" "rm $U/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; : > $FIXTURE_CALLS; env $UPENV bash $UP > $T/up2.out 2>&1 && [ \$? = 0 ] && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 2 ] && grep -q '^RSYNC -aW --partial --bwlimit=450 .*ucache/nar/ example.test:/x/nar/' $FIXTURE_CALLS && grep -q -- '--exclude nar/' $FIXTURE_CALLS"
+chk "unstable publish.sh：没有名单 narinfo → 照常发布，且仍是原定的两遍同步（先 nar 后索引）" "rm $U/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; : > $FIXTURE_CALLS; env $UPENV bash $UP > $T/up2.out 2>&1 && [ \$? = 0 ] && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 2 ] && grep -q '^RSYNC -aW --partial --bwlimit=450 .*ucache/nar/ example.test:/x/nar/' $FIXTURE_CALLS && grep -q -- '--exclude nar/' $FIXTURE_CALLS"
 # cache-node/publish.sh（路径写死：拷一份到临时目录，把缓存目录/私钥/身份文件/挂载检查换成临时的，只验证拒绝发生在任何 git/nix 之前）
 cat > "$T/bin/mountpoint" <<'EOF'
 #!/usr/bin/env bash

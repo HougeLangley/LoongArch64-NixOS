@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 自定义产物通用发布（#84）：把 chromium / 内核 / electron / DSH 等「非 unstable 队列包」的
+# 自定义产物通用发布：把 chromium / 内核 / electron / DSH 等「非 unstable 队列包」的
 # store 路径签名写入 stable / unstable 文件缓存并同步到 VPS。
 #
-# 背景：本脚本把 #82 的 ch82-publish.sh（chromium 双缓存发布）与 publish-kernel-demo.sh
+# 背景：本脚本把此前的 ch82-publish.sh（chromium 双缓存发布）与 publish-kernel-demo.sh
 # （内核签名发布）的做法通用化：产物构建成功后，一条命令完成「签名 → 写缓存 → 同步 VPS →
 # 公网 narinfo 验证」。unstable 队列包（nixpkgs loong-master）仍走 unstable-build/run.py，
 # 本脚本只管仓库/专项卡构建出的自定义产物。
@@ -19,11 +19,11 @@
 #   --dry-run      只做校验并打印执行计划，不签名、不同步、**不记台账**（测试/演练用）
 #   --no-verify    跳过发布后的公网 narinfo 验证（离线演练用）
 #   --keep-until   YYYY-MM-DD 或 never（默认 never=长期保留；给临时性产物一个到期日，
-#                  到期后才会被保留演练列为「可议回收」——本卡 #93 不开启手工产物删除）
+#                  到期后才会被保留演练列为「可议回收」——不开启手工产物删除）
 #   --version      源码版本号（默认从 store 路径名解析：取最后一个以数字开头的 `-` 段）
 #   PATH...        要发布的 store 路径（/nix/store/<hash>-<name>，可为 result 符号链接）
 #
-# 台账（#93）：完整成功后往 $UNSTABLE_BASE/manual.jsonl（默认 /srv/unstable-build/manual.jsonl）
+# 台账：完整成功后往 $UNSTABLE_BASE/manual.jsonl（默认 /srv/unstable-build/manual.jsonl）
 # 追加一条手工发布记录（路径/版本/字节/时间/keep_until），retention.py --report 据此把手工产物
 # 纳入保留视野。dry-run 与失败不写。
 #
@@ -47,7 +47,7 @@ STABLE_VPS_DIR=${STABLE_VPS_DIR:-/srv/http/cache/}
 UNSTABLE_VPS_DIR=${UNSTABLE_VPS_DIR:-/srv/http/cache-unstable/}
 STABLE_URL=${STABLE_URL:-https://loongarch64nix.homebrewloongarch64.site/cache}
 UNSTABLE_URL=${UNSTABLE_URL:-https://loongarch64nix.homebrewloongarch64.site/cache-unstable}
-UNSTABLE_MAX_BYTES=${UNSTABLE_MAX_BYTES:-21474836480}   # 20 GiB 配额（#77 纪律）
+UNSTABLE_MAX_BYTES=${UNSTABLE_MAX_BYTES:-21474836480}   # 20 GiB 配额（纪律）
 STORE_PREFIX=${STORE_PREFIX:-/nix/store}   # store 前缀校验（夹具测试可覆盖；真实运行勿改）
 BW=450
 TARGET=both
@@ -58,12 +58,12 @@ KEEP_UNTIL=never
 VERSION_OVERRIDE=""
 MANUAL_LEDGER=${MANUAL_LEDGER:-${UNSTABLE_BASE:-/srv/unstable-build}/manual.jsonl}
 
-# 拒绝名单（#101 全员须知，docs/13「公网缓存不得包含带个人凭证的产物」一节）：分发服务器的两套公网缓存不得包含
+# 拒绝名单（docs/13「公网缓存不得包含带个人凭证的产物」一节）：分发服务器的两套公网缓存不得包含
 # 带个人凭证的产物。名单里的 store 路径一律拒绝发布；按路径的 32 位哈希比对（narinfo 文件名就是它）。
 # 三处发布脚本（cache-node/publish-artifact.sh、cache-node/publish.sh、unstable-build/publish.sh）各带一份同样的名单，
 # test-publish-artifact.sh 会校验三份一致；增删条目三处同改。名单里只有路径，不写任何凭证值。
 PUBLISH_DENY=(
-  # 带 Google 凭证的 chromium 158（#87 构建；2026-12-11 Human 决定：只在台式机编译维护，永不发布到分发服务器）
+  # 带 Google 凭证的 chromium 158（2026-12-11 Human 决定：只在台式机编译维护，永不发布到分发服务器）
   "/nix/store/qf3px2hywhi0gdfldvljwpdz1ssby134-chromium-unwrapped-158.0.8127.107"
   "/nix/store/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v-chromium-unwrapped-158.0.8127.107-sandbox"
 )
@@ -133,7 +133,7 @@ for p in "${RAW_PATHS[@]}"; do
 done
 
 
-# 拒绝名单（#101）：按路径发布的在这里逐个比对（dry-run 也查，便于演练）；命中就以退出码 2 中止，不签名不同步
+# 拒绝名单：按路径发布的在这里逐个比对（dry-run 也查，便于演练）；命中就以退出码 2 中止，不签名不同步
 deny_hit=""
 for p in "${PATHS[@]}"; do
   h=$(basename "$p"); h=${h:0:32}
@@ -169,7 +169,7 @@ sign_leg() {
     log "[$leg]   (dry-run) nix copy --to file://$cache?…&secret-key=$key ${PATHS[*]}"
   fi
 
-  # 配额闸门：unstable 20 GiB（#77；签名后、同步前检查，超限拒绝发布）
+  # 配额闸门：unstable 20 GiB（签名后、同步前检查，超限拒绝发布）
   if [ "$leg" = "unstable" ] && [ "$DRY_RUN" = "0" ]; then
     local bytes
     bytes=$(du -sb "$cache" | cut -f1)
@@ -180,9 +180,9 @@ sign_leg() {
     fi
   fi
 
-  log "[$leg] ② rsync → $VPS:$vpsdir（bwlimit ${BW}KB/s，只增不删；#94 先数据后索引）"
+  log "[$leg] ② rsync → $VPS:$vpsdir（bwlimit ${BW}KB/s，只增不删；先数据后索引）"
   if [ "$DRY_RUN" = "0" ]; then
-    # 顺序纪律（#94）：先推 nar/ 数据文件，再推 narinfo 索引——消除「索引在、数据不在」的窗口
+    # 顺序纪律：先推 nar/ 数据文件，再推 narinfo 索引——消除「索引在、数据不在」的窗口
     # （客户端先拿到 narinfo 却拉不到 nar 会报下载失败；先 nar 后 narinfo 则最坏只是索引晚到几秒）。
     if [ -d "$cache/nar" ]; then
       rsync -aW --partial --bwlimit="$BW" "$cache/nar/" "$VPS:${vpsdir}nar/"
@@ -231,7 +231,7 @@ if [ "$rc" != "0" ]; then
   exit "$rc"
 fi
 
-# 手工产物台账（#93）：完整成功后追加一条记录；dry-run/失败不写
+# 手工产物台账：完整成功后追加一条记录；dry-run/失败不写
 if [ "$DRY_RUN" = "0" ]; then
   python3 - "$MANUAL_LEDGER" "$TARGET" "$KEEP_UNTIL" "$VERSION_OVERRIDE" "$STABLE_CACHE" "$UNSTABLE_CACHE" "${PATHS[@]}" <<'PY'
 import json, os, re, sys, datetime
@@ -277,7 +277,7 @@ print(f"台账：{ledger} +1（{len(paths)} 路径，bytes={nbytes}，keep_until
 PY
 fi
 if [ "$DRY_RUN" = "1" ]; then
-  # 演练也要让人一眼看出「没有真的发布」（#101 预检提醒：撤下这类敏感操作前后会反复跑演练）
+  # 演练也要让人一眼看出「没有真的发布」（预检提醒：撤下这类敏感操作前后会反复跑演练）
   log "（演练）核对完成，未发布：目标=$TARGET，${#PATHS[@]} 个顶层路径（去掉 --dry-run 才会真正签名与同步）"
 else
   log "全部完成：目标=$TARGET，${#PATHS[@]} 个顶层路径已发布并验证"

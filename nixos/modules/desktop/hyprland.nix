@@ -1,9 +1,9 @@
 # 桌面：Hyprland 合成器 + 登录链（greetd → cage → foot → tuigreet）+ 门户 + 桌面基础服务
 #
 # 结构照搬 Human 的 x86_64 NixOS 配置（见 zip《安装：一步到位部署》§2.2），并沿用避坑记录：
-#   #47 greetd 的 command 必须写成单行双引号（多行字符串进 config.toml 会解析崩 → 黑屏），
+#   greetd 的 command 必须写成单行双引号（多行字符串进 config.toml 会解析崩 → 黑屏），
 #       cage 不分配 PTY，所以要用 foot 包一层给 tuigreet 终端；
-#   #11 xdg-desktop-portal 需要 graphical-session.target active —— 这里用 NixOS 的 programs.hyprland
+#   xdg-desktop-portal 需要 graphical-session.target active —— 这里用 NixOS 的 programs.hyprland
 #       默认 uwsm 方式启动（start-hyprland），由 uwsm 激活会话 target；用户层再补一个
 #       hyprland-session.target（见 modules/home.nix），双保险。
 {

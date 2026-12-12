@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 巡检里的「内核线检查」（#96）：被 nixos/cache-node/check-updates.sh 在运行时加载（. 本文件），然后调用 kernel_line。
+# 巡检里的「内核线检查」：被 nixos/cache-node/check-updates.sh 在运行时加载（. 本文件），然后调用 kernel_line。
 # 只检查、只告警——不下载、不改配方、不升级、不改构建与发布。放在这里而不是写进巡检脚本，是因为巡检脚本被内联进系统闭包，
 # 改它要重新切换；这份文件是从源码副本里加载的，源码副本更新后即生效。
 #

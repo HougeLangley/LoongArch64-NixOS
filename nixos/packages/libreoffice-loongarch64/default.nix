@@ -1,4 +1,4 @@
-# LibreOffice（无 Java、关 Skia）—— 龙芯 loongarch64 构建（#51）
+# LibreOffice（无 Java、关 Skia）—— 龙芯 loongarch64 构建
 #
 # 背景（docs/07 §16、docs/11 §8）：Human 2026-12-01 拍板弃用 WPS 365（新建文档卡死，根因二未解）改用 LibreOffice。
 # nixpkgs loong-master 自带 LibreOffice 26.8.3.1，表达式已有 `withJava ? true`；默认求值在龙芯上直接失败
@@ -20,7 +20,7 @@
 libreoffice.override {
   unwrapped = (libreoffice-unwrapped.override {
     withJava = false;
-    # libmwaw 0.3.23 的 Canvas5Image.cxx 在龙芯上触发 GCC 16.2 编译器内部错误（段错误，#51 实测）；
+    # libmwaw 0.3.23 的 Canvas5Image.cxx 在龙芯上触发 GCC 16.2 编译器内部错误（段错误实测）；
     # 与 telegram-desktop 同类（docs/07 §12.4），只给这一个依赖换 clang stdenv（clang 21.1.8，libstdc++ ABI 兼容）
     libmwaw = libmwaw.override { stdenv = clangStdenv; };
   }).overrideAttrs (old: {

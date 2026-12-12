@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# #83：新旧内核同口径对比（在当前启动的内核上跑，青岚 agent-17，2026-12-10 23:15）
+# 新旧内核同口径对比（在当前启动的内核上跑；2026-12-10 23:15）
 # 项目：启动耗时、7z 基准、cyclictest 调度延迟、Electron（DSH 桌面）GPU 进程是否崩溃及其 WebGL 渲染器。
 # 结果写 /root/k83-evidence/ab-<内核版本>.txt
 set -u
-# 使用者不写死在仓库里：环境变量 DESKTOP_USER，没有就按 uid 1000 查（#104 去标识化）
+# 使用者不写死在仓库里：环境变量 DESKTOP_USER，没有就按 uid 1000 查（去标识化）
 U="${DESKTOP_USER:-$(getent passwd 1000 | cut -d: -f1)}"; UH="$(getent passwd "$U" | cut -d: -f6)"
 K=$(uname -r); O=/root/k83-evidence/ab-$K.txt
 export NIX_CONFIG="experimental-features = nix-command flakes"

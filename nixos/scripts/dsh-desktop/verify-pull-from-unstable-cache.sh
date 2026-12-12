@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #82：从 unstable 缓存把 deepseek-harness-desktop 的整个闭包拉进一个一次性商店，并校验签名与内容。
+# 从 unstable 缓存把 deepseek-harness-desktop 的整个闭包拉进一个一次性商店，并校验签名与内容。
 # 相当于外部用户 `nix run github:…#deepseek-harness-desktop` 时的取包路径（前提：配方已推送、客户端信任 unstable 公钥）。
 set -u
 PKG=/nix/store/wzagrnwp41vbnf7vlh0hjadhfww2apql-deepseek-harness-desktop-0.34.0

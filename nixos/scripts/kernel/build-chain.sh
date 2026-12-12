@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #83 内核 7.3.8（clang-23 + full-LTO + PREEMPT_RT）构建链 —— 在台式机 .14 的 tmux 里运行
+# 内核 7.3.8（clang-23 + full-LTO + PREEMPT_RT）构建链 —— 在台式机 .14 的 tmux 里运行
 # 青岚 agent-17，2026-12-10。只做「构建到 nix store」，不切换系统、不重启。
 #
 # 第一步：构建内核包（out / dev / modules 三个输出），日志 /root/k83-kernel.log

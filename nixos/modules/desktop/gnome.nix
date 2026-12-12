@@ -1,4 +1,4 @@
-# GNOME 桌面变体（#80）：在台式机上启用完整 GNOME（GDM + gnome-session + 全套组件），
+# GNOME 桌面变体：在台式机上启用完整 GNOME（GDM + gnome-session + 全套组件），
 # 与 Hyprland/Caelestia 变体并存（各自独立的 nixosConfiguration），greetd 关闭、GDM 接管登录。
 #
 # 用法：nix build .#nixosConfigurations.loongarch64-gnome.config.system.build.toplevel
@@ -30,7 +30,7 @@
     pkgs.gsettings-desktop-schemas
     pkgs.gnome-settings-daemon
   ];
-  # 声明式有线连接（白砚 #80 验收退回：NM 运行时自建的 profile 只存在 /run/NetworkManager/system-connections/，重启即丢）。
+  # 声明式有线连接（白砚验收退回：NM 运行时自建的 profile 只存在 /run/NetworkManager/system-connections/，重启即丢）。
   # NixOS 的 NetworkManager-ensure-profiles.service 每次启动把 profile 生成到
   # /run/NetworkManager/system-connections/ 并 nmcli reload（上游规范位置；nmcli 的 FILENAME 显示为
   # /var/run/…，/var/run 是指向 /run 的符号链接，同一位置，2026-12-11 实机 nmcli 输出核过）。

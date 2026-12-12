@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# #83 重启后验证：旧世界 ABI 的国产应用（微信 / QQ / WPS）在 7.3.8 RT 内核上能否启动。
+# 重启后验证：旧世界 ABI 的国产应用（微信 / QQ / WPS）在 7.3.8 RT 内核上能否启动。
 # 做法：无头 Xvfb + 临时 HOME（不碰 Human 的数据），每个应用启动后等 25 秒，看进程是否还活着并抓一帧。
 # 依据：docs/10 §Q5 —— 没有旧世界系统调用时这些程序「启动后直接退出」。
 # 青岚 agent-17，2026-12-10。用法：bash k83-apps-smoke.sh（root）
 set -u
 E=/tmp/k83-apps; rm -rf "$E"; mkdir -p "$E"; chmod 755 /tmp/k83-apps
 XVFB="$(ls -d /nix/store/*-xorg-server-*/bin/Xvfb 2>/dev/null | head -1)"
-# 使用者不写死在仓库里：环境变量 DESKTOP_USER，没有就按 uid 1000 查（#104 去标识化）
+# 使用者不写死在仓库里：环境变量 DESKTOP_USER，没有就按 uid 1000 查（去标识化）
 U="${DESKTOP_USER:-$(getent passwd 1000 | cut -d: -f1)}"; UH="$(getent passwd "$U" | cut -d: -f6)"
 for app in wechat qq; do
   d="$E/$app"; mkdir -p "$d/home" "$d/run" "$d/fb"

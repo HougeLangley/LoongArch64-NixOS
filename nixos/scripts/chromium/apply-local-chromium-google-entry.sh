@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 给台式机装「带 Google 登录的 chromium」的应用菜单入口，并把它设成默认浏览器（#100）。
+# 给台式机装「带 Google 登录的 chromium」的应用菜单入口，并把它设成默认浏览器。
 # 入口配置只放在部署树里不入库的本地模块中——参照本地身份回填（nixos/scripts/apply-local-identity.sh）的做法。
 #
 # 为什么要有它：Human 的决定——带个人凭证的 chromium 只装在他自己的台式机上，不发布到分发服务器；并且它是台式机
@@ -90,7 +90,7 @@ USER_NAME="$(sed -nE 's/^[[:space:]]*userName[[:space:]]*=[[:space:]]*"([^"]*)";
 hook_block() {  # hook_block <pre-commit|pre-push>：输出一段带标记的守卫
   case "$1" in
     pre-commit) cat <<HOOK
-# ---- $MARK（apply-local-chromium-google-entry.sh）：防止把带凭据 chromium 的本地入口模块提交出去（#100）----
+# ---- $MARK（apply-local-chromium-google-entry.sh）：防止把带凭据 chromium 的本地入口模块提交出去 ----
 K100_MOD="$MOD_REL"
 if git diff --cached --name-only -- "\$K100_MOD" 2>/dev/null | grep -qx "\$K100_MOD"; then
   echo "拒绝提交：\$K100_MOD 是本地文件（含带凭据 chromium 的商店路径），不能进仓库。撤销暂存：git reset -q -- \$K100_MOD" >&2
@@ -99,7 +99,7 @@ fi
 HOOK
     ;;
     pre-push)   cat <<HOOK
-# ---- $MARK（apply-local-chromium-google-entry.sh）：防止把带凭据 chromium 的本地入口模块推送出去（#100）----
+# ---- $MARK（apply-local-chromium-google-entry.sh）：防止把带凭据 chromium 的本地入口模块推送出去 ----
 K100_MOD="$MOD_REL"
 if [ -n "\$(git log --oneline --branches --not --remotes -- "\$K100_MOD" 2>/dev/null)" ]; then
   echo "拒绝推送：有待推送的提交包含 \$K100_MOD（本地文件，含带凭据 chromium 的商店路径）。请先把那个提交撤掉或改掉。" >&2
@@ -233,7 +233,7 @@ let
       # WRAP 这个 here-document 的引号不能去掉：不加引号时构建用的 shell 会把启动脚本里的 "$@" 展开成空字符串
       cat > "$out/bin/chromium-google" <<'WRAP'
 #!/bin/sh
-# 带 Google 登录的 chromium 的启动入口（#100，本地文件，不入库）
+# 带 Google 登录的 chromium 的启动入口（本地文件，不入库）
 # 沙箱：setuid 助手由系统模块装成 /run/wrappers/bin/下面那个；seccomp-BPF 这一层关掉（这份构建的策略有缺陷，见模块头注释）
 export CHROME_DEVEL_SANDBOX="/run/wrappers/bin/@SUID_HELPER@"
 exec "@GOOGLE@/libexec/chromium/chromium" --disable-seccomp-filter-sandbox "$@"
@@ -347,6 +347,6 @@ if [ -n "$USER_NAME" ]; then
 else
   echo "  3. 切换之后把使用者一级的默认浏览器也指过去：$0 … --set-user-default（现在没从 modules/users.nix 读到 userName，先做本地身份回填）"
 fi
-echo "  4. 核对：菜单入口、系统状态、回收根（nix-store --gc --print-roots | grep chromium-google）、setuid 助手、默认浏览器查询（见 #100 的卡面）"
+echo "  4. 核对：菜单入口、系统状态、回收根（nix-store --gc --print-roots | grep chromium-google）、setuid 助手、默认浏览器查询"
 echo "提醒：每次同步部署树之后重跑本脚本；切换前可用 --check 确认都在。"
 check

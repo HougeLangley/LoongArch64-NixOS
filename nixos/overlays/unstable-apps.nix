@@ -1,4 +1,4 @@
-# 精准覆盖：把 Telegram / Firefox 指向 unstable 源里已发布的同一份表达式（#107）
+# 精准覆盖：把 Telegram / Firefox 指向 unstable 源里已发布的同一份表达式
 #
 # 原理：夜间管线（unstable-build/run.py）在固定的 loong-master rev 上求值队列表达式并发布；
 # 这里在**同一个 rev** 上求值**同一份表达式**——store 路径逐字节一致，客户端从 unstable 缓存

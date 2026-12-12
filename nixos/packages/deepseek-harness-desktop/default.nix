@@ -1,4 +1,4 @@
-# deepseek-harness-desktop —— DSH 桌面（dsh-tauri）的 LoongArch64 原生包（#82 第二项）
+# deepseek-harness-desktop —— DSH 桌面（dsh-tauri）的 LoongArch64 原生包
 #
 # 安装布局与官方离线包（Deepseek.Harness.Desktop_Bundle_*.deb）完全一致：宿主按「可执行文件上一级的
 # lib/DSH Tauri/」找资源与运行时（见上游 config/manifest.rs 与 tauri-runtime-electron/src/runtime.rs）：
@@ -12,7 +12,7 @@
 # 哪些东西不从源码重建、为什么（详见 docs/20）：
 #   1. Electron：上游 Electron 没有 loongarch64 发行包，用龙芯社区移植版（darkyzhou/electron-loong64）。
 #      内核原生插件 node-addon-require-builtin 只认特定的 Electron 版本，所以 electronVersion 与插件白名单
-#      （两个龙芯补丁）必须在求值期就对上，对不上直接报错，见下面 electronWhitelistCheck（#98）。
+#      （两个龙芯补丁）必须在求值期就对上，对不上直接报错，见下面 electronWhitelistCheck。
 #   2. resources 里的内置插件：前端完整构建（vite）在龙芯上还卡在 @tailwindcss/oxide 的原生模块；
 #      这部分是与架构无关的 JS，官方包里就是同一提交（27f9236 / v0.34.0）的构建产物。
 #   3. prebuilt/shell.mjs：应用在编译期用 include_str! 内嵌的壳层脚本，由 `pnpm build:shell` 产出
@@ -21,8 +21,8 @@
 #
 # 四个龙芯补丁（nixos/patches/dsh-electron-loongarch/）：electron-rs 认识 loongarch64；构建脚本的 Electron 版本可用环境变量指定；
 # 宿主在龙芯上默认用「目录型」内核（官方没有龙芯的 asar 内核，默认 asar 会让启动把目录型内核退役掉）；
-# 0004 让宿主在龙芯上不探测、不使用本机 PATH / 用户目录里的 dsh，只用随包内核（#106：Human 决定只用桌面应用；
-# 本机 dsh 的原生插件未必认这个 Electron 运行时，#98 的断言只保证随包内核与它同步）。
+# 0004 让宿主在龙芯上不探测、不使用本机 PATH / 用户目录里的 dsh，只用随包内核（Human 决定只用桌面应用；
+# 本机 dsh 的原生插件未必认这个 Electron 运行时，求值期断言只保证随包内核与它同步）。
 {
   lib,
   stdenv,
@@ -85,7 +85,7 @@ let
   rev = "27f92361eaa0d4109adbaefcb8ca71a6d9bf21bf";
   electronVersion = "43.7.7";
 
-  # 与内核原生插件核对（#98）：dsh 内核启动必需的 node-addon-require-builtin 只认特定 Electron 版本——龙芯上要两处补丁
+  # 与内核原生插件核对：dsh 内核启动必需的 node-addon-require-builtin 只认特定 Electron 版本——龙芯上要两处补丁
   # 都认同一个版本（nixos/patches/dsh-node-addon-loongarch/0002 运行时指纹表、0003 龙芯 getter 形状），少一处运行时
   # 就拒绝加载（2026-12-10 桌面版起不来就是 0002 缺）。版本集合由 dsh-core-loongarch64 经 passthru 透传、在求值期从
   # 补丁文本解析。这里必须命中；断言结果拼在 ELECTRON_RS_VERSION 后面——通过时是空串（不改 env 值、不改产物哈希），
@@ -196,7 +196,7 @@ rustPlatform.buildRustPackage {
     ../../patches/dsh-electron-loongarch/0001-electron-rs-support-loongarch64.patch
     ../../patches/dsh-electron-loongarch/0002-tauri-runtime-electron-version-env.patch
     ../../patches/dsh-electron-loongarch/0003-tauri-default-directory-core-on-loongarch64.patch
-    # 0004：龙芯上不探测本机 dsh，桌面应用只用随包内核（#106，Human 决定「只用 DSH 桌面应用」）
+    # 0004：龙芯上不探测本机 dsh，桌面应用只用随包内核（Human 决定「只用 DSH 桌面应用」）
     ../../patches/dsh-electron-loongarch/0004-loong64-desktop-uses-bundled-core-only.patch
   ];
 

@@ -26,7 +26,7 @@ let
     hash = "sha256-eMGmOe0HBPozMqa+Do4cYeSDZ7QLR+PgphucCFEGG/U=";
   };
   # 与预加载库同源的 GCC 运行时（AOSC 的 gcc-runtime-16，基于同一份 AOSC glibc 构建）。
-  # 为什么不能直接用 nixpkgs 的 libstdc++（#47 教训）：nixpkgs 的 libstdc++/libgcc_s 自带 RUNPATH 指向
+  # 为什么不能直接用 nixpkgs 的 libstdc++（教训）：nixpkgs 的 libstdc++/libgcc_s 自带 RUNPATH 指向
   # glibc-2.44 的 ld-linux-loongarch-lp64d.so.1，被装进旧世界进程后形成"两个加载器"，多线程程序
   # （WPS 的 ksolaunch / wpscloudsvr / wpsoffice）在新线程启动时于 libc 里空指针解引用（SIGSEGV 0x3d8/0x71）。
   # AOSC 版没有 RUNPATH，其 NEEDED ld-linux-loongarch-lp64d.so.1 会解析到 $out/preload 自带的同名加载器。

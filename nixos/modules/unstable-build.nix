@@ -1,4 +1,4 @@
-# NixOS-Unstable 批构管线（#74）：每日 01:00–06:00 窗口构建 + 每包签名 + 增量发布 + 7 天保留
+# NixOS-Unstable 批构管线：每日 01:00–06:00 窗口构建 + 每包签名 + 增量发布 + 7 天保留
 #
 # 与 stable 缓存节点（cache-node.nix）完全隔离：
 #   - 独立缓存目录 /srv/loongarch64nix-cache-unstable
@@ -45,7 +45,7 @@ let
     set -uo pipefail
     ${builtins.readFile ../unstable-build/notify-failure.sh}
   '';
-  # #91：构建服务被超时/信号杀掉时，trap ERR 覆盖不到，经服务收尾步骤读取服务结果记账。
+  # 构建服务被超时/信号杀掉时，trap ERR 覆盖不到，经服务收尾步骤读取服务结果记账。
   # success=正常结束不记；exit-code=trap ERR 已记账告警，跳过避免重复；
   # 其余（timeout/signal/watchdog 等）记台账并调告警脚本。
   stopPost = pkgs.writeShellScript "loongarch64nix-unstable-build-stoppost" ''
@@ -63,7 +63,7 @@ let
       --exit "''${EXIT_CODE:-}" || true
     exit 0
   '';
-  # #97：三段共用的服务脚本生成器（体面收尾 → 完结判定 → 完结才发布）。
+  # 三段共用的服务脚本生成器（体面收尾 → 完结判定 → 完结才发布）。
   mkSegService =
     {
       name ? null, # 段名（只用于单元命名，生成器内不用）
@@ -84,7 +84,7 @@ let
         IOSchedulingClass = "idle";
         # 每段硬上限 5h 兜底（正常段在预算内自己体面收尾，到不了这里）
         TimeoutStartSec = "5h";
-        # #91：超时/信号被杀也进台账并告警（trap ERR 覆盖不到 SIGTERM）
+        # 超时/信号被杀也进台账并告警（trap ERR 覆盖不到 SIGTERM）
         ExecStopPost = stopPost;
       };
       script = ''
@@ -107,7 +107,7 @@ let
           exit 0
         fi
         echo "使用 rev：$REV（rev 文件：${cfg.revFile}，钉死回退：${cfg.rev}）"
-        # #116：本段开始前先记一次「队列是否已完结」（只读）——后面据此判断要不要重复发布
+        # 本段开始前先记一次「队列是否已完结」（只读）——后面据此判断要不要重复发布
         ALREADY_COMPLETE=0
         if UNSTABLE_BASE=${cfg.base} python3 ${runPy} --rev "$REV" --queue-complete >/dev/null 2>&1; then
           ALREADY_COMPLETE=1
@@ -116,9 +116,9 @@ let
         UNSTABLE_CACHE=${cfg.cacheDir} \
         UNSTABLE_KEY=${cfg.keyFile} \
           python3 ${runPy} --rev "$REV" --budget-minutes ${toString budget} --segment ${toString segment} ${lib.optionalString final "--final-segment"}
-        # #97：队列完结才发布（不发残缺批次）；未完结则安静收尾，留待下一段
+        # 队列完结才发布（不发残缺批次）；未完结则安静收尾，留待下一段
         if UNSTABLE_BASE=${cfg.base} python3 ${runPy} --rev "$REV" --queue-complete; then
-          # #116：本段无新编、且本段开始前队列就已完结 → 跳过发布与同步（不多跑一次 VPS 同步）
+          # 本段无新编、且本段开始前队列就已完结 → 跳过发布与同步（不多跑一次 VPS 同步）
           OKSEG=$(python3 -c "import json; print(json.loads(open('${cfg.base}/segments.jsonl').readlines()[-1]).get('ok', 0))" 2>/dev/null || echo 1)
           if [ "$OKSEG" -gt 0 ] || [ "$ALREADY_COMPLETE" = "0" ]; then
             STEP=publish
@@ -130,7 +130,7 @@ let
               --days ${toString cfg.retentionDays} \
               --rsync --vps ${cfg.vps}
           else
-            echo "本段无新编的包且队列早已完结，跳过发布与同步（#116）"
+            echo "本段无新编的包且队列早已完结，跳过发布与同步"
           fi
         else
           echo "本段收尾：队列未完结，剩余包留待下一段（见 segments.jsonl 与状态页）"
@@ -153,7 +153,7 @@ let
       budget = builtins.elemAt cfg.segmentBudgets 1;
       final = false;
       nextNote = "13:00";
-      description = "NixOS-Unstable 批构（接续段 2）：主段没编完的包接着编（#97）";
+      description = "NixOS-Unstable 批构（接续段 2）：主段没编完的包接着编";
     }
     {
       name = "build-cont2";
@@ -161,7 +161,7 @@ let
       budget = builtins.elemAt cfg.segmentBudgets 2;
       final = true;
       nextNote = "明天 01:00";
-      description = "NixOS-Unstable 批构（当天最后一段，#97）";
+      description = "NixOS-Unstable 批构（当天最后一段）";
     }
     ];
   contSegments = builtins.tail segments;
@@ -224,7 +224,7 @@ in
       default = 7;
       description = "保留天数（PMO 2026-12-03 决策：最近 7 天）";
     };
-    # #97：分段接续。主段 01:00 不变（预算 270 分钟）；接续段 07:30、13:00（预算各 240）。
+    # 分段接续。主段 01:00 不变（预算 270 分钟）；接续段 07:30、13:00（预算各 240）。
     # 时间线：主段最晚 06:00 收、段 2 最晚 12:30 收、段 3 起 13:00——段间不重叠；
     # run.py 自带 flock：到点而未结束的段会让后一段秒退，不会起第二个构建实例。
     segmentBudgets = lib.mkOption {
@@ -240,7 +240,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # #97：主段 + 两个接续段由同一生成器产生；主段名字与定时器保持不变
+    # 主段 + 两个接续段由同一生成器产生；主段名字与定时器保持不变
     systemd.services = {
       loongarch64nix-unstable-build = mkSegService (builtins.head segments);
       loongarch64nix-unstable-rev-check = lib.mkIf cfg.revFollow {
@@ -287,7 +287,7 @@ in
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnCalendar = builtins.elemAt cfg.segmentCalendars i;
-          # 白砚 #97 验收建议：接续段只是追进度，错过的段不补跑——否则重启后补跑的段会
+          # 白砚验收建议：接续段只是追进度，错过的段不补跑——否则重启后补跑的段会
           # 经 flock 挤掉主段（主段拿不到锁秒退、当天无最后一段告警），与「段间不叠」相悖。
           Persistent = false;
           RandomizedDelaySec = "5m";

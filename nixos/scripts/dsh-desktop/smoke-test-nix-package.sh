@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #82：Nix 包级冒烟 —— 直接运行 nix 构建出来的 deepseek-harness-desktop（不走 FHS 环境、不用手工产物），
+# Nix 包级冒烟 —— 直接运行 nix 构建出来的 deepseek-harness-desktop（不走 FHS 环境、不用手工产物），
 # 在无头 Xvfb 里确认：壳能起 → 找到随包内核与捆绑 pnpm → 不联网 → 进主界面。
 # 用法：OUT=<包的商店路径> bash dsh82-pkg-smoke.sh
 # 青岚 agent-17，2026-12-10。产物：/root/dsh82-pkg-smoke/{app.log,procs.txt,screen-*.xwd}

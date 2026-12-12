@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把"你自己的身份"套到一份本仓库的配置副本上（公开仓库里 userName 是通用名 user、adminKeys 为空——#42 隐私整改）。
+# 把"你自己的身份"套到一份本仓库的配置副本上（公开仓库里 userName 是通用名 user、adminKeys 为空（隐私整改）。
 #
 # 为什么需要：直接拿公开仓库 nixos-rebuild 会创建名为 user 的新用户、且 SSH 没有任何公钥——远程部署当场失联
 # （我们自己在 2026-11-30 踩过一次：test 切换后所有账号 Permission denied，只能物理重启回滚）。
@@ -16,7 +16,7 @@ DEST="${1:?用法: apply-local-identity.sh <配置副本目录(nixos/)> <identit
 IDENT="${2:?缺少 identity.json}"
 command -v python3 >/dev/null || { echo "需要 python3（NixOS 最小系统可先 nix shell nixpkgs#python3 -c bash scripts/apply-local-identity.sh ...）" >&2; exit 1; }
 # 除 users.nix 外还有三处硬编码身份：configuration.nix 的 home-manager 用户、home.nix 的 username/homeDirectory
-# （#44 青岚实测发现：只改 users.nix 会让 check 通过但 home-manager 挂在 user 上，桌面配置丢失）
+# （青岚实测发现：只改 users.nix 会让 check 通过但 home-manager 挂在 user 上，桌面配置丢失）
 python3 - "$DEST/modules/users.nix" "$DEST/configuration.nix" "$DEST/modules/home.nix" "$IDENT" "$DEST/modules/desktop/gnome.nix" <<'PY'
 import json, pathlib, re, sys
 users = pathlib.Path(sys.argv[1]); ident = json.loads(pathlib.Path(sys.argv[4]).read_text(encoding="utf-8"))

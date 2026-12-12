@@ -1,4 +1,4 @@
-# v2rayA：上游真实构建（总卡 #14 第 5 点；Human 指令：严格使用官方最新版本）
+# v2rayA：上游真实构建（Human 指令：严格使用官方最新版本）
 #
 # 配方里的 pkgs.v2raya 由 flake.nix 的 upstreamV2raya overlay 指向 packages/v2raya——从官方仓库
 # github.com/v2rayA/v2rayA 的最新 release 源码（v2.5.16，2026-11-28 用 GitHub API 实取）用 buildGoModule

@@ -1,4 +1,4 @@
-# AMD GPU 稳定化（#61，docs/08 §18）
+# AMD GPU 稳定化（docs/08 §18）
 #
 # 实测（2026-12-01）：Polaris11（1002:67EF）在 amdgpu 动态调频（DPM=auto）下，开机数分钟内出现
 #   amdgpu 0000:07:00.0: ring gfx timeout … Process .Hyprland-wrapp thread Hyprland:cs0
@@ -33,7 +33,7 @@
   '';
   # 开机后兜底一次（万一 udev 规则没赶上），并留下日志便于核对
   systemd.services.amdgpu-dpm-high = {
-    description = "Force amdgpu DPM performance level to high (Polaris ring gfx timeout workaround, #61)";
+    description = "Force amdgpu DPM performance level to high (Polaris ring gfx timeout workaround)";
     after = [ "multi-user.target" ];
     wantedBy = [ "multi-user.target" ];
     serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };

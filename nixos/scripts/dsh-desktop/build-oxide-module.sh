@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #82：在龙芯上从源码构建 @tailwindcss/oxide 的 N-API 原生模块（DSH 的 dsh-taiwind 插件依赖它，npm 上没有 loong64 预编译包）。
+# 在龙芯上从源码构建 @tailwindcss/oxide 的 N-API 原生模块（DSH 的 dsh-taiwind 插件依赖它，npm 上没有 loong64 预编译包）。
 # 源码：tailwindlabs/tailwindcss v4.3.3（/nix/store/8fci6knyn6ggp31ih37pvf8jvgavjp3y-tailwindcss-4.3.3，crates/node 即 N-API 绑定）。
 # 青岚 agent-17，2026-12-10。日志 /root/dsh-core-build/tw-build.log，结束标记 TW_BUILD_EXIT=<rc>
 set -u

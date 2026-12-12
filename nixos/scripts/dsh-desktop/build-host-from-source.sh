@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# #82 第二项：原生 DSH 桌面（dsh-tauri v0.34.0）的 Rust 宿主构建 —— 台式机 .14，低优先级（nice 19），
-# 与 #83 的内核构建（nice 10）并行但不抢 CPU。青岚 agent-17，2026-12-10。
+# 原生 DSH 桌面（dsh-tauri v0.34.0）的 Rust 宿主构建 —— 台式机 .14，低优先级（nice 19），
+# 与内核构建（nice 10）并行但不抢 CPU。青岚 agent-17，2026-12-10。
 # 只做编译（增量，沿用 /root/dsh-target），日志追加到 /root/dsh-cargo.log，结束标记 DSH_CARGO_EXIT=<rc>。
 #
 # 2026-12-10 14:05 起改走「正规流程」：

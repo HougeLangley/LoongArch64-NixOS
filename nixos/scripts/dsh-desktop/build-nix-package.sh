@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #82 第二项：在 Nix 沙箱里构建 deepseek-harness-desktop（龙芯原生 DSH 桌面包）。
+# 在 Nix 沙箱里构建 deepseek-harness-desktop（龙芯原生 DSH 桌面包）。
 # 用独立的配方副本 /root/nixos-dsh/nixos（与仓库 nixos/ 同步），不动部署用的 /root/nixos-git。
 # 青岚 agent-17，2026-12-10。日志 /root/dsh82-nix.log，结束标记 DSH_NIX_EXIT=<rc>。
 set -u

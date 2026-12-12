@@ -1,6 +1,6 @@
 # 台式机的自动登录：两处开关，默认都关。
 #
-# 一、GNOME（GDM）的自动登录——维护窗口内的临时设置（#110，2026-12-11）。
+# 一、GNOME（GDM）的自动登录——维护窗口内的临时设置（2026-12-11）。
 #   Human 2026-12-04 出于隐私把 gnome.nix 里的开关关掉了；2026-12-11 说维护窗口那几天不用这台机器，可以临时打开。
 #   公开仓库里这个值保持 false。打开的方法：只在台式机的部署树里把下面 maintenanceWindowAutoLogin 改成 true
 #   （本地修改，不入库；同步部署树之后要重新改），再经部署门槛（docs/22-deploy-gate.md）切换。
@@ -8,7 +8,7 @@
 #   窗口结束时由青岚负责改回 false 再切换一次（PMO 指定）；步骤与待办见 docs/26-desktop-access.md。
 #   这里的值用 mkForce：它优先于 gnome.nix 里的那一份，改这一个地方就够。
 #
-# 二、Hyprland（greetd）的自动登录（#67，2026-12-03，Human 换 RX580 显卡后启用）。
+# 二、Hyprland（greetd）的自动登录（2026-12-03，Human 换 RX580 显卡后启用）。
 #   为什么单独成模块而不写进 hyprland.nix：hyprland.nix 同时被笔记本（headless）复用，自动登录只应属于台式机。
 #   greetd 这一部分只由 flake 里带自动登录的变体（loongarch64-heavy）导入；上面的 GDM 开关由 configuration.nix 导入，
 #   对不用 GDM 的机器没有作用。

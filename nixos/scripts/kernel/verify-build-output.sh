@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #83：内核构建一结束就核验产物配置、体积与耗时，写 /root/k83-verify.log（青岚 agent-17，2026-12-10）
+# 内核构建一结束就核验产物配置、体积与耗时，写 /root/k83-verify.log（青岚 agent-17，2026-12-10）
 set -u
 L=/root/k83-kernel.log
 while ! grep -q "^K83K_EXIT=" "$L" 2>/dev/null; do sleep 30; done

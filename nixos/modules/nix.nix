@@ -21,7 +21,7 @@
     # 自动去重（硬链接）相同文件，省磁盘
     auto-optimise-store = true;
 
-    # 「查不到某路径」的负缓存只留 60 秒（#94）。默认 3600 秒：产物刚发布后，谁先查过谁就
+    # 「查不到某路径」的负缓存只留 60 秒。默认 3600 秒：产物刚发布后，谁先查过谁就
     # 在一小时内一直拿到「路径无效」，看起来像缓存坏了。取 60 而不是 0 的理由：本机每次
     # 构建都会拿上游没有的路径问一遍我们的缓存，负缓存把这些询问留在本地；设 0 会让每次
     # 本地构建都为这批路径付出 VPS 往返（慢且没必要），60 秒把陈旧窗口压到一分钟以内即可。
@@ -34,7 +34,7 @@
       # 本项目自己的二进制缓存（龙芯笔记本 3A6000 打包机签名构建，经分发服务器 HTTPS 提供；docs/13）
       # 排在上游之后：先问上游有没有，再问我们。上游没有的（LibreOffice、telegram、工具链、系统装配等）从这里拿。
       "https://loongarch64nix.homebrewloongarch64.site/cache"
-      # 本项目的 unstable 源（#67/#84）：loong-master 滚动包与自定义产物（chromium/内核/DSH 等）的先行源，
+      # 本项目的 unstable 源：loong-master 滚动包与自定义产物（chromium/内核/DSH 等）的先行源，
       # 独立签名密钥、可与 stable 分别吊销；台式机零本地编译拉取即时更新产物走这里（docs/15、docs/20）。
       "https://loongarch64nix.homebrewloongarch64.site/cache-unstable"
     ];
@@ -55,7 +55,7 @@
   # 本配方完全用 flake，不用 channel（nix-channel）：避免两套 nixpkgs 来源打架。
   nix.channel.enable = false;
 
-  # 每天自动清理 7 天前的旧代次（#63：收紧节奏防硬盘装满；台式机已 boot 固化生效）
+  # 每天自动清理 7 天前的旧代次（收紧节奏防硬盘装满；台式机已 boot 固化生效）
   nix.gc = {
     automatic = true;
     dates = "daily";

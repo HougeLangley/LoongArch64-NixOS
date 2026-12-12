@@ -27,7 +27,7 @@
     # flakes 支持与全部龙芯包。具体提交由 flake.lock 锁定。
     nixpkgs.url = "github:loongson-community/nixpkgs/loong-master";
 
-    # #107：unstable 队列管线所用的 loong-master rev（钉住，与夜间管线一致；覆盖层
+    # unstable 队列管线所用的 loong-master rev（钉住，与夜间管线一致；覆盖层
     # overlays/unstable-apps.nix 在同一 rev 求值同一表达式才能命中缓存；升级方法见 docs/27）
     nixpkgs-queue.url = "github:loongson-community/nixpkgs/68877f0927d27c569669844a4e78a318f5d2ca9b";
 
@@ -88,13 +88,13 @@
         loongarchFixes
         chinaNetworkFixes
         upstreamV2raya
-        # #107：Telegram/Firefox 指向 unstable 源已发布新版（精准覆盖，零本地编译）
+        # Telegram/Firefox 指向 unstable 源已发布新版（精准覆盖，零本地编译）
         (import ./overlays/unstable-apps.nix { inherit nixpkgs-queue; })
       ];
 
       # 本 flake 自建的包（caelestia 三包）用这份 pkgs（extend 只接受单个函数，用 composeManyExtensions 合并）
       pkgs = nixpkgs.legacyPackages.${system}.extend (nixpkgs.lib.composeManyExtensions buildFixes);
-      # #30 原型用的包集：QQ / 微信 / WPS 是 unfree（官方闭源二进制），只在原型包上放开 unfree，不改全局 pkgs
+      # 原型用的包集：QQ / 微信 / WPS 是 unfree（官方闭源二进制），只在原型包上放开 unfree，不改全局 pkgs
       # （这个 nixpkgs 的 unfree 检查读的是导入时的 config，用 extend 设 allowUnfree 不生效，所以单独 import 一份）
       unfree = import nixpkgs {
         inherit system;
@@ -102,32 +102,32 @@
         overlays = buildFixes;
       };
 
-      # ---------- 旧世界 ABI 兼容层与三款国产应用（#30 调研 → #34 落地，详见 docs/11）----------
+      # ---------- 旧世界 ABI 兼容层与三款国产应用（详见 docs/11）----------
       # 微信 / QQ / WPS 的官方龙芯包是"旧世界" ABI，新世界 glibc 直接运行报 GLIBC_2.27 not found；
       # AOSC 的 liblol = 内核模块 la_ow_syscall（modules/kernel.nix 加载）+ 用户空间预加载库（本处 liblol，
       # 由三个重打包包经 specialArgs 传入、在 installCheck 阶段把 ELF 改由它的加载器启动）。
       liblol = unfree.callPackage ./packages/liblol { };
-      # #64：la_ow_syscall 必须与实际运行的内核同版本（vermagic），台式机改用 linux-kernel-org 后随它构建
+      # la_ow_syscall 必须与实际运行的内核同版本（vermagic），台式机改用 linux-kernel-org 后随它构建
       la-ow-syscall = (pkgs.linuxPackagesFor linux-kernel-org).callPackage ./packages/la-ow-syscall { };
       qq-loongarch64 = unfree.callPackage ./packages/qq { inherit liblol; };
       wechat-loongarch64 = unfree.callPackage ./packages/wechat { inherit liblol; };
       wps-office-loongarch64 = unfree.callPackage ./packages/wps-office { inherit liblol; };
-      # LibreOffice 26.8.3.1 无 Java + 关 Skia（#51；nixpkgs 表达式自带 withJava 开关，Skia 假定 clang 故关）
+      # LibreOffice 26.8.3.1 无 Java + 关 Skia（nixpkgs 表达式自带 withJava 开关，Skia 假定 clang 故关）
       libreoffice-loongarch64 = pkgs.callPackage ./packages/libreoffice-loongarch64 { };
-      # linux 跟随 kernel.org stable（#62 自动更新管线演示包；版本/哈希由巡检+人工放行更新）
+      # linux 跟随 kernel.org stable（自动更新管线演示包；版本/哈希由巡检+人工放行更新）
       # 属性名不能带点（nix 会把 linux-7.3 当成嵌套路径 linux-7 → 3），所以叫 linux-kernel-org
       # 用 import 而不是 callPackage：NixOS 的 boot.kernelPackages 会对 kernel 调 .override（传 features/randstructSeed），
       # callPackage 的 .override 只认本文件的参数，会报 "unexpected argument 'features'"；import 返回的仍是 generic.nix 的 override
       linux-kernel-org = import ./packages/linux-kernel-org { inherit (pkgs) lib linuxPackages_latest fetchurl pkgs; };
       linuxPackages-kernel-org = pkgs.linuxPackagesFor linux-kernel-org;
-      # telegram-desktop 7.4.4 在龙芯上的三处修正（#30 / #34 实测）：
+      # telegram-desktop 7.4.4 在龙芯上的三处修正（实测）：
       #  ① tlottie 有两个"渲染须在帧预算内完成"的计时类单测在龙芯上失败（240 通过 / 2 失败），关 checkPhase；
       #  ② GCC 16.2.0 在 style_giveaway.cpp 处编译器内部错误（RTL cprop 段错误）；换 GCC 15.3.0 后在 calls_group_menu.cpp
       #     处又段错误；再放开栈上限（ulimit -s unlimited）后过了前两处，却在 core_settings.h 处打印诊断时崩在 GC 标记——
       #     三处互不相同、横跨两个 GCC 版本，不像单个确定的编译器 bug，更像龙芯上编译器持续高负载下不稳定
-      #     （#16 时 rustc 1.99.1 编 eza 也偶发段错误）。改用 clang 21.1.8 的 stdenv（另一个后端，libstdc++ ABI 兼容，
+      #     （rustc 1.99.1 编 eza 也偶发段错误）。改用 clang 21.1.8 的 stdenv（另一个后端，libstdc++ ABI 兼容，
       #     依赖仍是 nixpkgs 的 gcc 构建），并保留 ulimit；见 docs/07 §12.4。
-      # #107：Telegram 指向 unstable 源已发布的 7.4.7（overlays/unstable-apps.nix 在同 rev
+      # Telegram 指向 unstable 源已发布的 7.4.7（overlays/unstable-apps.nix 在同 rev
       # 求值队列同一表达式，缓存命中零本地编译；原 clang 变体绑定退役，历史见 git）
       telegram-desktop = pkgs.telegram-desktop-unstable;
 
@@ -174,18 +174,18 @@
               caelestia-cli
               caelestia-dots
               caelestia-hm-module
-              # #34：旧世界兼容层、三款国产应用、telegram（heavy-apps 模块使用）
+              # 旧世界兼容层、三款国产应用、telegram（heavy-apps 模块使用）
               la-ow-syscall
               telegram-desktop
               qq-loongarch64
               wechat-loongarch64
-              # #52：WPS 365 弃用（新建文档卡死，Human 决策，见 docs/11 §8），办公套件改 LibreOffice（无 Java，#51）
+              # WPS 365 弃用（新建文档卡死，Human 决策，见 docs/11 §8），办公套件改 LibreOffice（无 Java）
               libreoffice-loongarch64
-              # #64：台式机内核跟随 kernel.org stable（modules/kernel.nix 用）
+              # 台式机内核跟随 kernel.org stable（modules/kernel.nix 用）
               linux-kernel-org
               ;
             home-manager-input = home-manager;
-            # 原生 DSH 桌面（#82 第二项，2026-12-10 完成）：传给 heavy-apps 模块装进系统。
+            # 原生 DSH 桌面（2026-12-10 完成）：传给 heavy-apps 模块装进系统。
             # 用 self.packages 取，保证系统里装的和 `nix build .#deepseek-harness-desktop`、
             # unstable 缓存里发布的是同一个产物。原先这里是 null（接入位留空）。
             # 注意：部署树的这一行曾被还原成 null 并切换过一次系统，桌面上就没有图标了（22:50 发现，已恢复）。
@@ -206,11 +206,11 @@
       # 整机配置（默认，不含重型应用）
       nixosConfigurations.${hostName} = nixosSystem;
 
-      # 备选：Caelestia/Hyprland + 重型/国产应用（#80 起 GNOME 为默认，此变体保留可随时切回）：
+      # 备选：Caelestia/Hyprland + 重型/国产应用（GNOME 为默认，此变体保留可随时切回）：
       #   sudo nixos-rebuild switch --flake .#loongarch64-heavy
       nixosConfigurations."${hostName}-heavy" = mkSystem [ ./modules/desktop/autologin.nix ./modules/desktop/heavy-apps.nix ];
 
-      # GNOME 桌面变体（#80）：完整 GNOME（GDM + gnome-session + 组件），与 hyprland 变体并存
+      # GNOME 桌面变体：完整 GNOME（GDM + gnome-session + 组件），与 hyprland 变体并存
       nixosConfigurations."${hostName}-gnome" = mkSystem [ ./modules/desktop/gnome.nix ];
       # GNOME + 国产/重型应用（台式机实际切换目标：all apps preserved）
       nixosConfigurations."${hostName}-gnome-heavy" = mkSystem [ ./modules/desktop/gnome.nix ./modules/desktop/heavy-apps.nix ];
@@ -240,7 +240,7 @@
             telegram-desktop
             qq-loongarch64
             wechat-loongarch64
-            # #52：WPS 365 弃用，办公套件改 LibreOffice（无 Java，#51）
+            # WPS 365 弃用，办公套件改 LibreOffice（无 Java）
             libreoffice-loongarch64
           ];
         };
@@ -248,18 +248,18 @@
         # vendor 的三个包，方便单独构建/调试
         inherit caelestia-shell caelestia-cli m3shapes;
 
-        # #21/#25：v2raya 2.5.16（overlay 后的 pkgs.v2raya）、WowType、Firefox zh-CN、adw-gtk3-dark 兼容主题
+        # v2raya 2.5.16（overlay 后的 pkgs.v2raya）、WowType、Firefox zh-CN、adw-gtk3-dark 兼容主题
         inherit (pkgs) v2raya;
         wowtype = pkgs.callPackage ./packages/wowtype { };
-        # #34：旧世界 ABI 兼容层（la-ow-syscall 内核模块 + liblol 用户空间）、三款国产应用（官方 LoongArch64
+        # 旧世界 ABI 兼容层（la-ow-syscall 内核模块 + liblol 用户空间）、三款国产应用（官方 LoongArch64
         # 包重打包，经 liblol 加载器启动）、telegram-desktop（gcc15 + 关 tlottie 计时单测）
-        # #39：DSH 桌面启动器（独立 Firefox 应用窗口 + .desktop），主系统 apps.nix 也装入
-        # #82 第二项：原生 DSH 桌面（LoongArch64：Rust 宿主从源码构建 + 龙芯社区 Electron 43.7.7 + 官方同版本
+        # DSH 桌面启动器（独立 Firefox 应用窗口 + .desktop），主系统 apps.nix 也装入
+        # 原生 DSH 桌面（LoongArch64：Rust 宿主从源码构建 + 龙芯社区 Electron 43.7.7 + 官方同版本
         # 离线包资源 + 龙芯版 dsh 内核），安装布局与官方离线包一致；来源、哈希与取舍见各目录说明，整体说明见 docs/20。
         # 构建：nix build .#deepseek-harness-desktop
         # （上游许可证是 MIT + 禁止商业性二次开发的附加条款，不是 OSI 开源许可证，所以用放开了 unfree 的包集）
         tailwindcss-oxide-loongarch64 = pkgs.callPackage ./packages/tailwindcss-oxide-loong64 { };
-        # #82 后续：dsh 内核必需的 require-builtin 原生插件的龙芯平台包，从上游源码 + 三个龙芯补丁构建
+        # dsh 内核必需的 require-builtin 原生插件的龙芯平台包，从上游源码 + 三个龙芯补丁构建
         # 与下面 system 平台包的说明见各包文件头；dsh-core-loongarch64 经参数使用它们（属性名带连字符，不能 inherit，要显式写）
         node-addon-require-builtin-loongarch64 = pkgs.callPackage ./packages/node-addon-require-builtin-loongarch64 { };
         # 同上：会话写租约的 flock 插件 + Landlock 启动器的龙芯平台包，从入口包随附的源码构建

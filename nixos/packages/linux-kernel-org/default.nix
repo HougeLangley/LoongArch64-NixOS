@@ -1,4 +1,4 @@
-# linux 跟随 kernel.org stable 的最新补丁版（#62 自动更新管线的演示包；输出名 linux-kernel-org / linuxPackages-kernel-org）
+# linux 跟随 kernel.org stable 的最新补丁版（自动更新管线的演示包；输出名 linux-kernel-org / linuxPackages-kernel-org）
 #
 # 为什么需要它：loong-master 的 nixpkgs 里 linuxPackages_latest 来自自动生成的 kernels-org.json，更新有滞后
 # （2026-12-02 实测：kernel.org stable 当时 7.3.7，nixpkgs 仍钉 7.3.6；2026-12-10 已到 7.3.8）。
@@ -8,7 +8,7 @@
 # 版本与哈希由 nixos/cache-node/check-updates.sh 巡检、人工放行后改这里（内核属于高风险包类，默认不自动构建，
 # 见 docs/14）。哈希来源：https://cdn.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc（GPG 签名的清单）。
 #
-# #83（2026-12-10）：内核优化升级——clang-23 全量构建 + full-LTO + RT 功能：
+# 内核优化升级（2026-12-10）——clang-23 全量构建 + full-LTO + RT 功能：
 #   1. stdenv 换成「全 LLVM 工具链」：CC=clang 23.1.5、LD=ld.lld、AR/NM/OBJCOPY/STRIP=llvm-*。
 #      必须用带 LLVM binutils 的 stdenv（clangUseLLVM），不能用 llvmPackages_23.stdenv：
 #      后者的 ld 是 GNU bfd，内核 7.3.8 的 arch/Kconfig 里 HAS_LTO_CLANG 要求
@@ -44,10 +44,10 @@ let
   clangLldStdenv = pkgs.overrideCC pkgs.stdenv clangLld;
 in
 linuxPackages_latest.kernel.override {
-  # clang-23 全量构建（#83）
+  # clang-23 全量构建
   stdenv = clangLldStdenv;
 
-  # full-LTO + RT（#83）。EXPERT 已由 nixpkgs 的 common-config.nix 以 "option yes" 开启
+  # full-LTO + RT。EXPERT 已由 nixpkgs 的 common-config.nix 以 "option yes" 开启
   # （generate-config.pl 不接受把 EXPERT 当普通 config 行写，故这里不重复设置）。
   # 注意：nixpkgs 的 extraConfig 是「答案文件」格式（NAME ANSWER），不是 Kconfig 的 CONFIG_...=y 格式
   # （generate-config.pl 逐行解析 "NAME ANSWER"，写成 CONFIG_ 行会报 invalid config line）。

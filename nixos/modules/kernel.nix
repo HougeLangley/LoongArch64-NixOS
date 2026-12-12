@@ -1,4 +1,4 @@
-# 内核与工具链：取 loong-master 实际可用的最新版本（总卡 #14 第 3 点）
+# 内核与工具链：取 loong-master 实际可用的最新版本
 #
 # 实测（2026-11-28，目标机 nix eval）：
 #   pkgs.linuxPackages_latest.kernel = 7.3.6（全部命中 cache.nix4loong.cn，不用本地编译）
@@ -10,21 +10,21 @@
 # 回滚：systemd-boot 启动菜单保留最近 10 个代次（含 7.3.6），若 7.3.7 有问题可在开机时选回上一代。
 {
   pkgs,
-  # #34：龙芯"旧世界"ABI 的系统调用兼容内核模块（flake.nix 用 linuxPackages_latest.callPackage 构建）
+  # 龙芯"旧世界"ABI 的系统调用兼容内核模块（flake.nix 用 linuxPackages_latest.callPackage 构建）
   la-ow-syscall,
-  # #64：kernel.org stable 内核（flake 输出 linux-kernel-org，packages/linux-kernel-org）
+  # kernel.org stable 内核（flake 输出 linux-kernel-org，packages/linux-kernel-org）
   linux-kernel-org,
   ...
 }:
 
 {
-  # #64（Human 拍板）：台式机内核用 linux-kernel-org —— 跟随 kernel.org stable 的 7.3.x（2026-12-02 为 7.3.7，
-  # #62 自动更新管线的产物，已签名入二进制缓存）。nixpkgs 的 linuxPackages_latest 当时仍钉 7.3.6（kernels-org.json 滞后）。
+  # 台式机内核用 linux-kernel-org（Human 拍板） —— 跟随 kernel.org stable 的 7.3.x（2026-12-02 为 7.3.7，
+  # 自动更新管线的产物，已签名入二进制缓存）。nixpkgs 的 linuxPackages_latest 当时仍钉 7.3.6（kernels-org.json 滞后）。
   # la_ow_syscall 由 flake 用同一个内核构建（vermagic 必须一致）。
   # 回滚：systemd-boot 菜单（timeout 5）保留最近 10 个代次，选上一个 7.3.6 的代次即可。
   boot.kernelPackages = pkgs.linuxPackagesFor linux-kernel-org;
 
-  # ---------- 旧世界 ABI 兼容内核模块（#34，Human 2026-11-30 批准加载）----------
+  # ---------- 旧世界 ABI 兼容内核模块（Human 2026-11-30 批准加载）----------
   # 微信 / QQ / WPS 的官方龙芯包是"旧世界"ABI（Loongnix / UOS 那套 glibc 与系统调用语义），新世界内核
   # 缺几组旧世界系统调用，程序会在启动后直接退出。AOSC-OS 的 liblol 方案 = 本模块（la_ow_syscall，用 kprobes
   # 给新世界内核补旧世界系统调用）+ 用户空间预加载库（packages/liblol）。README：github.com/AOSC-Dev/la_ow_syscall
@@ -33,7 +33,7 @@
   # 回滚：systemd-boot 菜单选回旧代次即可（旧代次没有这个模块）。
   boot.extraModulePackages = [ la-ow-syscall ];
 
-  # #83（2026-12-10 真机实测）：内核改成 full-LTO 之后，不能再用 boot.kernelModules 直接加载这个模块。
+  # （2026-12-10 真机实测）：内核改成 full-LTO 之后，不能再用 boot.kernelModules 直接加载这个模块。
   # 它初始化时靠「注册 kprobe 的过程中内核内部会调用 kallsyms_lookup_name」来摸出这个函数的地址；
   # LTO 会把 kallsyms_lookup_name 内联进调用它的地方，探测永远摸不到，插入就返回 EINVAL，而且模块只在
   # 调试级日志里报错——表现是模块静默加载失败、微信 / QQ 起不来。改用模块自带的回退口（上游说明：

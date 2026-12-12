@@ -3,7 +3,7 @@
 # 由 loongarch64nix-publish.service 调用（每日）；不自动 nix flake update——版本以仓库锁定的 nixpkgs 为准，
 # 升级 nixpkgs 是仓库维护动作，不是打包机的动作。
 set -euo pipefail
-# #67: 缓存盘改为手动挂载后，盘未挂载时跳过（不报失败、不阻塞启动）
+# 缓存盘改为手动挂载后，盘未挂载时跳过（不报失败、不阻塞启动）
 if ! mountpoint -q /srv/loongarch64nix-cache; then echo "SKIP: cache disk not mounted (/srv/loongarch64nix-cache)"; exit 0; fi
 SRC=/srv/loongarch64nix-src
 CACHE=/srv/loongarch64nix-cache
@@ -12,12 +12,12 @@ IDENTITY=/root/identity/identity.json
 VPS=root@43.132.149.98:/srv/http/cache/
 REPO=https://github.com/HougeLangley/LoongArch64-NixOS.git
 
-# 拒绝名单（#101 全员须知，docs/13「公网缓存不得包含带个人凭证的产物」一节）：分发服务器的两套公网缓存不得包含
+# 拒绝名单（docs/13「公网缓存不得包含带个人凭证的产物」一节）：分发服务器的两套公网缓存不得包含
 # 带个人凭证的产物。名单里的 store 路径一律拒绝发布；按路径的 32 位哈希比对（narinfo 文件名就是它）。
 # 三处发布脚本（cache-node/publish-artifact.sh、cache-node/publish.sh、unstable-build/publish.sh）各带一份同样的名单，
 # test-publish-artifact.sh 会校验三份一致；增删条目三处同改。名单里只有路径，不写任何凭证值。
 PUBLISH_DENY=(
-  # 带 Google 凭证的 chromium 158（#87 构建；2026-12-11 Human 决定：只在台式机编译维护，永不发布到分发服务器）
+  # 带 Google 凭证的 chromium 158（2026-12-11 Human 决定：只在台式机编译维护，永不发布到分发服务器）
   "/nix/store/qf3px2hywhi0gdfldvljwpdz1ssby134-chromium-unwrapped-158.0.8127.107"
   "/nix/store/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v-chromium-unwrapped-158.0.8127.107-sandbox"
 )
@@ -28,7 +28,7 @@ log() { echo "[$(date -u +%FT%TZ)] $*"; }
 mountpoint -q "$CACHE" || { log "缓存盘未挂载：$CACHE"; exit 1; }
 
 
-# 拒绝名单（#101）：整目录同步前先查缓存源目录里有没有名单里的 <hash>.narinfo——有就拒绝，不带上网
+# 拒绝名单：整目录同步前先查缓存源目录里有没有名单里的 <hash>.narinfo——有就拒绝，不带上网
 for d in "${PUBLISH_DENY[@]}"; do
   h=$(basename "$d"); h=${h:0:32}
   if [ -f "$CACHE/$h.narinfo" ]; then
@@ -78,7 +78,7 @@ nix copy --to "file://$CACHE?compression=zstd&compression-level=5&secret-key=$KE
 chmod 644 "$CACHE/nix-cache-info"
 find "$CACHE" ! -perm -o=r -exec chmod a+r {} \;
 
-# 拒绝名单（#101）第二道闸：nix copy 会把闭包里的一切写进缓存（包括将来某个闭包若引用了带凭证的产物），
+# 拒绝名单第二道闸：nix copy 会把闭包里的一切写进缓存（包括将来某个闭包若引用了带凭证的产物），
 # 所以签名之后、rsync 之前再查一次缓存源目录；命中就拒绝同步（服务以非零退出，告警链路会报）。
 for d in "${PUBLISH_DENY[@]}"; do
   h=$(basename "$d"); h=${h:0:32}
@@ -89,7 +89,7 @@ for d in "${PUBLISH_DENY[@]}"; do
 done
 
 # ⑤ 同步到分发服务器（只增不删；删除由 gc 脚本负责并带 --delete）
-# #94 顺序纪律：先推 nar/ 数据文件、再推 narinfo 索引文件——消除「索引在、数据不在」的窗口。
+# 顺序纪律：先推 nar/ 数据文件、再推 narinfo 索引文件——消除「索引在、数据不在」的窗口。
 log "rsync to VPS（先数据后索引）"
 if [ -d "$CACHE/nar" ]; then
   rsync -aW --partial --info=progress2 "$CACHE/nar/" "${VPS%/}/nar/"

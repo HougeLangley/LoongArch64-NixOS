@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #82：把 Nix 构建出来的 deepseek-harness-desktop（或任意一个闭包）发布到 unstable 二进制缓存。
+# 把 Nix 构建出来的 deepseek-harness-desktop（或任意一个闭包）发布到 unstable 二进制缓存。
 # 走的是 docs/13 §发布步骤、docs/15 §15.5 的手工路径，只在「笔记本打包机」上运行：
 #   ① （在台式机上）nix copy --no-check-sigs --to ssh-ng://root@192.168.50.244 <包的商店路径>
 #   ② 本脚本：用 unstable 密钥把整个闭包签名写入本地独立缓存

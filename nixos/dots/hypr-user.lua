@@ -12,10 +12,10 @@
 
 -- ★★ 显示器模式（换机器必改）★★
 -- 本机：HDMI-A-1 = 小米 2560×1440 显示器（EDID 型号 XMI 10161 "Mi Monitor"）。它在 2560x1440 下有四档：
--- 59.95Hz（EDID 首选）、99.95Hz、120.00Hz、143.98Hz（#41 用 hyprctl monitors availableModes 实取）。
+-- 59.95Hz（EDID 首选）、99.95Hz、120.00Hz、143.98Hz（hyprctl monitors availableModes 实取）。
 -- 这一行把分辨率和刷新率钉死，重启后仍然生效；它在本文件里，所以优先级高于 dots 的默认值
 -- （dots 默认是 mode="preferred"，即跟随显示器自己声明的首选模式——对本屏只是 59.95Hz）。
--- 2026-12-02（#61）曾试 amdgpu.dpm=0 + @99.95Hz（Polaris11 动态调频导致 GPU 挂起 → 安全模式；关 DPM 后 144Hz 撕裂）：
+-- 2026-12-02 曾试 amdgpu.dpm=0 + @99.95Hz（Polaris11 动态调频导致 GPU 挂起 → 安全模式；关 DPM 后 144Hz 撕裂）：
 -- 撕裂消失但桌面卡顿不可用，已整体撤回。Human 随后指定 @120（144 的下一档）+ DPM=high，观察挂起频率是否随刷新率变化
 -- （EDID 档位：59.95 / 99.95 / 120 / 143.98；见 nixos/modules/gpu-amd.nix 与 docs/08 §18）。
 -- **换显示器必须改成你自己的值**：用 `hyprctl monitors`

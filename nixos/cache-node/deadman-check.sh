@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 分发服务器「失联报警」（#91）：笔记本管线（rev-check、构建、签名、发布、巡检、告警）
+# 分发服务器「失联报警」：笔记本管线（rev-check、构建、签名、发布、巡检、告警）
 # 全在笔记本上跑；笔记本若夜间掉线或宕机，所有定时任务都不跑，而「没有告警」和
 # 「一切正常」看起来一模一样。本脚本在分发服务器（VPS）上运行，检查状态页状态文件的
 # 更新时间：超过阈值（默认 26 小时）未更新，就通过同一条 webhook 告警链路报警并留账。
@@ -10,7 +10,7 @@
 #   1. 对每个状态文件（默认 status.json、unstable-build.json）取「更新时间」：
 #      优先读 JSON 里的时间字段（checked_at / updated_at），读不到用文件 mtime 兜底；
 #   2. 超过 --max-age-hours 未更新（或文件缺失、JSON 损坏）判定为「失联」；
-#   3. 失联时：通过 webhook 发一条告警（同 #81/#91 的链路），追加记录到
+#   3. 失联时：通过 webhook 发一条告警（同告警链路），追加记录到
 #      $STATUS_DIR/deadman-alerts.jsonl（含 delivery/http 字段，与 notify-failure.sh 同口径），
 #      并刷新 $STATUS_DIR/deadman.json 快照（本身随状态页公开，可供外部再监视）；
 #   4. 一切正常时：只刷新 deadman.json 快照。

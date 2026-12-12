@@ -4,7 +4,7 @@
 #   - qq / wechat / qqmusic：nixpkgs 里是 x86_64 预编译二进制，龙芯无包（docs/06 §7「暂不可行」）
 #   - google-chrome / obsidian / android-studio / localsend / godot_4：预编译二进制或 meta 不含 loongarch64
 #   - libreoffice-*（nixpkgs 默认版）：构建依赖 openjdk-minimal-jre-21，龙芯无 openjdk 包；
-#     heavy 变体已接入无 Java 版（nixos/packages/libreoffice-loongarch64，#51/#52）
+#     heavy 变体已接入无 Java 版（nixos/packages/libreoffice-loongarch64）
 #   - obs-studio：包自身 meta.platforms 不含 loongarch64
 #   - adw-gtk3：构建依赖 dart-sass（预编译二进制，龙芯无包）→ GTK 应用用默认 Adwaita 主题
 #   - steam：客户端 x86 预编译（docs/06 §1.3）
@@ -35,7 +35,7 @@ in
   environment.systemPackages = with pkgs; [
     # 浏览 / 办公 / 阅读
     firefox-zh-cn
-    nodejs # DSH 服务端是 Node 程序（engines: ^24.22.3；nixpkgs nodejs 24.22.3），`dsh` 本体按 npm 全局方式装在用户 ~/.local（#39）
+    nodejs # DSH 服务端是 Node 程序（engines: ^24.22.3；nixpkgs nodejs 24.22.3），`dsh` 本体按 npm 全局方式装在用户 ~/.local
     kdePackages.okular
     kdePackages.gwenview
     kdePackages.kate

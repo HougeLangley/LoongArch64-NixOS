@@ -1,4 +1,4 @@
-# @deepseek-ai/node-addon-system 的 LoongArch64 平台包：从随包发布的源码构建（#82 后续，2026-12-11）
+# @deepseek-ai/node-addon-system 的 LoongArch64 平台包：从随包发布的源码构建（2 后续，2026-12-11）
 #
 # 背景（docs/20）：dsh 内核新建会话/会话持久化时要给 session.lock 上写租约，靠 @deepseek-ai/node-addon-system 的
 # flock 原生插件；它在 npm 上只有 x64/arm64 的平台包。源码随入口包一起发布（node-addon-system/src/flock.c、src/main.c，

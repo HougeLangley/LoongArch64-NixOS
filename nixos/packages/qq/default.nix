@@ -1,4 +1,4 @@
-# QQ Linux 版（官方 LoongArch64 包重打包，经 liblol 旧世界兼容层启动）—— #30 调研 → #34 落地，装在 heavy 变体
+# QQ Linux 版（官方 LoongArch64 包重打包，经 liblol 旧世界兼容层启动），装在 heavy 变体
 #
 # 来源：nixpkgs pkgs/by-name/qq/qq/package.nix（MIT），逐行沿用它的签名下载 / dpkg 解包 / autoPatchelf / 包装逻辑，
 # 只把来源换成腾讯官方 https://im.qq.com/linuxqq 「LoongArch版下载」的 .deb（im.qq.com/rainbow/linuxQQDownload）。
@@ -35,7 +35,7 @@
   writeShellScript,
   makeShellWrapper,
   wrapGAppsHook3,
-  # 旧世界 ABI 兼容运行时（#34）
+  # 旧世界 ABI 兼容运行时
   liblol,
   commandLineArgs ? "",
   disableAutoUpdate ? true,
@@ -83,7 +83,7 @@ let
         )
         curl -fL --retry 3 -o "$out" "$signedUrl"
       '';
-  # ---- loongarch64 来源（#30 原型）：腾讯官方 LoongArch 版 .deb，与 nixpkgs 现有 x86_64 / arm64 条目同系列 3.2.35 ----
+  # ---- loongarch64 来源：腾讯官方 LoongArch 版 .deb，与 nixpkgs 现有 x86_64 / arm64 条目同系列 3.2.35 ----
   # URL 来自 im.qq.com 的下载配置 https://im.qq.com/rainbow/linuxQQDownload 的 loongarchDownloadUrl 系列（同一发布目录 816b3c79）；
   # 下载走上面的签名 RPC（腾讯要求签名 URL，直连 403）。2026-11-29 目标机下载后 sha256sum → SRI（181810658 字节）。
   sources = {
@@ -107,7 +107,7 @@ let
   # doInstallCheck 为 false 时 installCheck 阶段整个被跳过（第一轮实测：改写块没执行）；没有 Makefile，阶段本身不做别的事
   doInstallCheck = true;
   postInstallCheck = ''
-    # ---- 旧世界 ABI 接入（#30/#34）：让整个包走 liblol 的加载器与预加载库 ----
+    # ---- 旧世界 ABI 接入：让整个包走 liblol 的加载器与预加载库 ----
     # 官方龙芯包是"旧世界"构建（引用 GLIBC_2.27 等旧符号版本、解释器 /lib64/ld.so.1），新世界 glibc 直接运行会报
     # `version 'GLIBC_2.27' not found`。AOSC 的 liblol 提供兼容加载器 preload/ld.so.1 与一套预加载库。
     # 做法：对包内每个 ELF——可执行文件把解释器改成 liblol 的加载器（这样应用自己拉起的子进程也走它，

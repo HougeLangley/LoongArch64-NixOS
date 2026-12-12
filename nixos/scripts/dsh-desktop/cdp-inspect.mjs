@@ -1,4 +1,4 @@
-// #82：用 Electron 的远程调试接口（Chrome DevTools Protocol）查看/操作无头冒烟里的 DSH 桌面页面。
+// 用 Electron 的远程调试接口（Chrome DevTools Protocol）查看/操作无头冒烟里的 DSH 桌面页面。
 // DSH 的界面在 shell 页面（tauri://localhost/）里的跨源 iframe 中，属于独立的调试目标（type=iframe），
 // 所以走浏览器级连接：Target.getTargets → attachToTarget(flatten) → 带 sessionId 求值。
 // 用法：node dsh82-cdp.mjs <动作> [参数]

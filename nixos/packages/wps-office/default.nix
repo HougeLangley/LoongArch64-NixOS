@@ -1,4 +1,4 @@
-# WPS Office（官方 LoongArch64 包重打包，经 liblol 旧世界兼容层启动）—— #30 调研 → #34 落地，装在 heavy 变体（Human 拍板用 365 官方版）
+# WPS Office（官方 LoongArch64 包重打包，经 liblol 旧世界兼容层启动），装在 heavy 变体（Human 拍板用 365 官方版）
 # 来源：nixpkgs pkgs/by-name/wp/wpsoffice/package.nix（MIT），逐行沿用解包 / autoPatchelf / 包装逻辑，只换来源与平台。
 # 注意：官方龙芯包是"旧世界" ABI 构建（引用 GLIBC_2.0/2.2/2.27，解释器 /lib64/ld.so.1），
 # 运行需要 liblol（内核模块 la_ow_syscall + 用户空间预加载库），见 docs/11 与 packages/{la-ow-syscall,liblol}。
@@ -37,7 +37,7 @@
   gsettings-qt,
   libde265,
   libcanberra-gtk3,
-  # 旧世界 ABI 兼容运行时（#34）
+  # 旧世界 ABI 兼容运行时
   liblol,
 }:
 let
@@ -179,7 +179,7 @@ stdenv.mkDerivation rec {
   # doInstallCheck 为 false 时 installCheck 阶段整个被跳过（第一轮实测：改写块没执行）；没有 Makefile，阶段本身不做别的事
   doInstallCheck = true;
   postInstallCheck = ''
-    # ---- 旧世界 ABI 接入（#30/#34）：让整个包走 liblol 的加载器与预加载库 ----
+    # ---- 旧世界 ABI 接入：让整个包走 liblol 的加载器与预加载库 ----
     # 官方龙芯包是"旧世界"构建（引用 GLIBC_2.27 等旧符号版本、解释器 /lib64/ld.so.1），新世界 glibc 直接运行会报
     # `version 'GLIBC_2.27' not found`。AOSC 的 liblol 提供兼容加载器 preload/ld.so.1 与一套预加载库。
     # 做法：对包内每个 ELF——可执行文件把解释器改成 liblol 的加载器（这样应用自己拉起的子进程也走它，

@@ -94,7 +94,7 @@ in
     (noGtkIm firefox-zh-cn "firefox") # 清 GTK_IM_MODULE 走 text-input（fcitx5 主题修复）
   ];
 
-  # ---------- GTK 主题（#25：Thunar 深色模式可读）----------
+  # ---------- GTK 主题（Thunar 深色模式可读）----------
   # 根因：会话里没有 xsettings 守护进程、也没有 gtk-3.0/settings.ini，GTK3 根本读不到 Caelestia 写进 dconf 的
   # gtk-theme，回退到内置浅色 Default 主题（黑字），而 Caelestia 写的 thunar.css 把背景刷成深色 → 黑字黑底。
   # 这里用 home-manager 的 gtk 模块写 settings.ini，让 GTK3/GTK4 明确使用名为 adw-gtk3-dark 的真实深色主题
@@ -113,7 +113,7 @@ in
     gtk4.extraConfig.gtk-application-prefer-dark-theme = true;
   };
 
-  # ---------- Telegram：OpenGL 加速的声明式保险（#64，Human 根因）----------
+  # ---------- Telegram：OpenGL 加速的声明式保险（Human 根因）----------
   # Human 实测：关闭 Telegram「高级 → 实验性 → OpenGL 加速」后 GPU 挂起（amdgpu ring gfx timeout）归零。设置项存在
   # tdata（随用户数据保留，升级不重置）。这里再用用户级 desktop 条目覆盖系统条目（同 id org.telegram.desktop），
   # 给 Telegram 进程加 LIBGL_ALWAYS_SOFTWARE=1：Mesa 强制软件 GL，即便有人重新打开 OpenGL 也不会再碰 amdgpu。
@@ -152,13 +152,13 @@ in
     "icons/hicolor/scalable/apps/input-keyboard-symbolic.svg".source = keyboardIcon;
     "fcitx5/themes/catppuccin-latte-sky".source =
       "${pkgs.catppuccin-fcitx5}/share/fcitx5/themes/catppuccin-latte-sky";
-    # #60：classicui.conf 配置的是 mocha-blue（深色），漏装会回退默认主题——微信等所有应用的候选窗都受影响
+    # classicui.conf 配置的是 mocha-blue（深色），漏装会回退默认主题——微信等所有应用的候选窗都受影响
     "fcitx5/themes/catppuccin-mocha-blue".source =
       "${pkgs.catppuccin-fcitx5}/share/fcitx5/themes/catppuccin-mocha-blue";
   };
 
   # GTK 应用读 dconf 而非环境变量；和会话光标一致
-  # GNOME 桌面（#80 Human 需求）：五个扩展 + Flat Remix 主题。
+  # GNOME 桌面（Human 需求）：五个扩展 + Flat Remix 主题。
   # 系统级 gsettings overrides 只是默认值，用户已有 dconf 会覆盖，所以在用户层显式写；
   # 对 Hyprland/Caelestia 变体无副作用（只是无人读取的 GNOME 偏好）。
   dconf.enable = true;
@@ -228,7 +228,7 @@ in
     fi
   '';
 
-  # ---------- fcitx5 默认输入法列表（#25：开机即可用拼音 / WowType）----------
+  # ---------- fcitx5 默认输入法列表（开机即可用拼音 / WowType）----------
   # 规则：profile 不存在 → 写入默认；存在但只是 fcitx5 自动生成的「仅 keyboard-us」原样 → 备份后替换；
   # 用户已自己加过别的输入法 → 不动（日志提示）。只在文件可写的普通路径上操作，不用只读链接。
   home.activation.setupFcitx5Profile = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

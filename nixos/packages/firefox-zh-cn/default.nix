@@ -16,7 +16,7 @@
 let
   langpack = fetchurl {
     url = "https://releases.mozilla.org/pub/firefox/releases/${firefox-unwrapped.version}/linux-x86_64/xpi/zh-CN.xpi";
-    # 2026-12-11 预取实算（firefox-unwrapped 162.0，#107；162.0 的 zh-CN.xpi 经 nix store prefetch-file 验证）
+    # 2026-12-11 预取实算（firefox-unwrapped 162.0；162.0 的 zh-CN.xpi 经 nix store prefetch-file 验证）
     hash = "sha256-cfZWbg2R0M97cn0hmyI17Z1zqDI0smKxZRxPoWr6rMQ=";
   };
 in

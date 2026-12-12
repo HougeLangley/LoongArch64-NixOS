@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #82 第二项：原生 DSH 桌面（龙芯）首次启动冒烟 —— 无头（Xvfb :99），不碰 Human 正在用的桌面会话。
+# 原生 DSH 桌面（龙芯）首次启动冒烟 —— 无头（Xvfb :99），不碰 Human 正在用的桌面会话。
 # 在 buildFHSEnv 里运行（Electron 是非 Nix 二进制，需要 /lib64 等常规路径）。青岚 agent-17，2026-12-10。
 # 产物：/root/dsh-smoke/{app.log,xvfb.log,procs.txt,fb/Xvfb_screen0}
 set -u

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# #83：新旧内核同口径基准（在当前启动的内核上跑；青岚 agent-17，2026-12-10 23:45）
+# 新旧内核同口径基准（在当前启动的内核上跑；2026-12-10 23:45）
 # 口径：等系统安静（1 分钟负载 < 1.0）→ 每次重负载测试前冷却 60 秒 → 各测 2 次单线程、1 次多线程
 #       → 实时线程调度延迟（空载 / 加压）→ Electron（原生 DSH 桌面）GPU 进程与 WebGL。
 # 输出：/root/k83-evidence/bench-<内核版本>.txt
 set -u
-# 使用者不写死在仓库里：环境变量 DESKTOP_USER，没有就按 uid 1000 查（#104 去标识化）
+# 使用者不写死在仓库里：环境变量 DESKTOP_USER，没有就按 uid 1000 查（去标识化）
 U="${DESKTOP_USER:-$(getent passwd 1000 | cut -d: -f1)}"; UH="$(getent passwd "$U" | cut -d: -f6)"
 K=$(uname -r); O=/root/k83-evidence/bench-$K.txt
 Z=$(command -v 7zz || command -v 7z); RT=/nix/store/c2q89kwam1l0q2097fmq2rnkk2y5hvgy-rt-tests-2.11/bin

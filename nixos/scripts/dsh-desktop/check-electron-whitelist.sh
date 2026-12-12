@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 检查「桌面包的 Electron 版本」与「dsh 内核原生插件认可的 Electron 版本」在求值期被强制一致（#98）。
+# 检查「桌面包的 Electron 版本」与「dsh 内核原生插件认可的 Electron 版本」在求值期被强制一致。
 #
 # 背景：桌面版能不能起来，取决于包里的 Electron 运行时版本是否在内核原生插件 node-addon-require-builtin 认可的范围里。
 # 在龙芯上这由两个补丁共同决定（nixos/patches/dsh-node-addon-loongarch/）：0002 运行时指纹表、0003 龙芯 getter 形状，

@@ -9,7 +9,7 @@
 #
 # 维护计划（docs/16-pnpm.md §16.8）：pnpm 每个版本都与 @pnpm/exe.* 同步发布；只要上游
 # `pnpm@<ver>` 的 optionalDependencies 仍列出 @pnpm/exe.linux-loong64，这个脚本就能一键跟随。
-# 建议把 pnpm 加进 #62 的每日巡检（nixos/cache-node/nvchecker.toml，不在本目录，需该文件负责人加一条 github 源）。
+# 建议把 pnpm 加进每日巡检（nixos/cache-node/nvchecker.toml，不在本目录，需该文件负责人加一条 github 源）。
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REGISTRY="${REGISTRY:-https://registry.npmjs.org}"

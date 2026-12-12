@@ -26,13 +26,13 @@
     ./modules/networking.nix
     ./modules/users.nix
     ./modules/kernel.nix
-    ./modules/gpu-amd.nix # AMD GPU 稳定化：DPM 固定 high（#61）
+    ./modules/gpu-amd.nix # AMD GPU 稳定化：DPM 固定 high
     ./modules/desktop/hyprland.nix
     ./modules/desktop/audio.nix
     ./modules/desktop/fonts.nix
     ./modules/desktop/input.nix
     ./modules/desktop/apps.nix
-    ./modules/desktop/autologin.nix # 自动登录的开关（默认关；维护窗口临时打开的方法见文件头；#110）
+    ./modules/desktop/autologin.nix # 自动登录的开关（默认关；维护窗口临时打开的方法见文件头）
     ./modules/services/v2raya.nix
     home-manager-input.nixosModules.home-manager
     (
@@ -47,7 +47,7 @@
       {
         home-manager.useGlobalPkgs = true;
         home-manager.useUserPackages = true;
-        # #61 代码审核：手工往 HM 托管路径里放过真实目录/文件（如 cp 一份 fcitx5 主题）会让 HM 激活因
+        # 代码审核：手工往 HM 托管路径里放过真实目录/文件（如 cp 一份 fcitx5 主题）会让 HM 激活因
         # "would be clobbered" 整体失败——改为把冲突文件改名备份而不是拒绝激活。
         home-manager.backupFileExtension = ".hm-backup";
         home-manager.extraSpecialArgs = {
@@ -64,7 +64,7 @@
 
   # ---------- 时区与语言 ----------
   time.timeZone = "Asia/Shanghai";
-  # 系统中文化（#25）：界面语言由 LC_MESSAGES 决定，必须和 defaultLocale 一样是 zh_CN。
+  # 系统中文化：界面语言由 LC_MESSAGES 决定，必须和 defaultLocale 一样是 zh_CN。
   # 之前为了"程序提示用英文"单独设了 LC_MESSAGES=en_US，结果 GTK / KDE / Thunar 等所有应用界面都跟着变英文。
   i18n.defaultLocale = "zh_CN.UTF-8";
   i18n.extraLocaleSettings = {

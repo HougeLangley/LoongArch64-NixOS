@@ -1,4 +1,4 @@
-# 微信 Linux 版（官方 LoongArch64 包重打包，经 liblol 旧世界兼容层启动）—— #30 调研 → #34 落地，装在 heavy 变体
+# 微信 Linux 版（官方 LoongArch64 包重打包，经 liblol 旧世界兼容层启动），装在 heavy 变体
 #
 # 来源：nixpkgs pkgs/by-name/we/wechat/linux.nix（MIT），逐行沿用它的解包 / autoPatchelf / 包装逻辑，
 # 只把来源换成腾讯官方发布页 https://linux.weixin.qq.com 的 LoongArch .deb（与 nixpkgs 现有 x86_64 / arm64
@@ -57,7 +57,7 @@
   xkeyboard-config,
   zlib,
 
-  # 旧世界 ABI 兼容运行时（#34）
+  # 旧世界 ABI 兼容运行时
   liblol,
 }:
 let
@@ -77,7 +77,7 @@ let
     '';
     meta.platforms = [ "loongarch64-linux" ];
   };
-# ---- loongarch64 来源（#30 原型：上游官方龙芯包，版本与 nixpkgs 现有 x86_64/arm64 条目相同）----
+# ---- loongarch64 来源（上游官方龙芯包，版本与 nixpkgs 现有 x86_64/arm64 条目相同）----
 sources = {
   loongarch64-linux = {
     version = "4.1.13.29";
@@ -254,7 +254,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   # doInstallCheck 为 false 时 installCheck 阶段整个被跳过（第一轮实测：改写块没执行）；没有 Makefile，阶段本身不做别的事
   doInstallCheck = true;
   postInstallCheck = ''
-    # ---- 旧世界 ABI 接入（#30/#34）：让整个包走 liblol 的加载器与预加载库 ----
+    # ---- 旧世界 ABI 接入：让整个包走 liblol 的加载器与预加载库 ----
     # 官方龙芯包是"旧世界"构建（引用 GLIBC_2.27 等旧符号版本、解释器 /lib64/ld.so.1），新世界 glibc 直接运行会报
     # `version 'GLIBC_2.27' not found`。AOSC 的 liblol 提供兼容加载器 preload/ld.so.1 与一套预加载库。
     # 做法：对包内每个 ELF——可执行文件把解释器改成 liblol 的加载器（这样应用自己拉起的子进程也走它，

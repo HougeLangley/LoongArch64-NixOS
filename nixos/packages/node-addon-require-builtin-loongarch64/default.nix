@@ -1,4 +1,4 @@
-# node-addon-require-builtin 的 LoongArch64 平台包：从源码构建（#82 后续，2026-12-11）
+# node-addon-require-builtin 的 LoongArch64 平台包：从源码构建（，2026-12-11）
 #
 # 背景（docs/20）：dsh 内核启动必需的原生插件 node-addon-require-builtin 没有 loong64 平台包。此前桌面包里用的是
 # 入库的预编译件（nixos/packages/dsh-core-loong64/prebuilt/）。这个输出用 Nix 沙箱从上游源码构建同一份插件，
@@ -9,7 +9,7 @@
 # 其中 0002 与 0003 合起来就是「这个插件在龙芯上认可哪些 Electron 版本」的唯一来源，两处都得认同一个版本
 # （少一处运行时就拒绝加载——2026-12-10 桌面版起不来就是 0002 缺）。本文件在求值期直接解析这两个补丁的文本，
 # 把版本集合经 passthru 交出去（acceptedElectronVersions），deepseek-harness-desktop 用它断言自己所用的 Electron 版本；
-# 解析只读文本、不改任何派生项输入，产物路径不受影响（#98）。
+# 解析只读文本、不改任何派生项输入，产物路径不受影响。
 # 产物是一个可以直接放进 node_modules 的平台包目录：
 #   $out/node-addon-require-builtin-linux-loong64-gnu/{index.js,package.json,README.md,prebuilds.json,prebuilt/linux-loong64-gnu-napi-v9.node}
 # 与上游 npm 上的 x64 平地包同构，也与 prebuilt/ 里那一份同构——替换时把整个目录覆盖过去即可。

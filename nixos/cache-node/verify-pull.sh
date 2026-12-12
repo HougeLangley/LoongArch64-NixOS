@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 客户端拉取验证（#84）：从台式机（或任何客户端）验证自定义产物「发布 → 命中 → 可拉取」闭环。
+# 客户端拉取验证：从台式机（或任何客户端）验证自定义产物「发布 → 命中 → 可拉取」闭环。
 #
 # 用法：
 #   verify-pull.sh [--cache stable|unstable|both] [--pull] [--system-config] PATH...
@@ -65,7 +65,7 @@ for p in "$@"; do
     rc=$(curl -sS -o /tmp/verpull.$$ -w '%{http_code}' --max-time 30 "$url/$h.narinfo" 2>/dev/null || echo "000")
     if [ "$rc" != "200" ]; then
       echo "  [$leg] narinfo HTTP $rc（该缓存无此路径）"
-      # #94：若你确信它刚发布，先想是不是本地负缓存——确认没有 nix 进程在跑后，
+      # 若你确信它刚发布，先想是不是本地负缓存——确认没有 nix 进程在跑后，
       # 删掉 ~/.cache/nix/binary-cache-v8.sqlite 再试（docs/13「发布后拉不到新包」一节）。
       echo "  [$leg] 提示：刚发布的包被本地记住「查不到」时（默认记 1 小时），确认没有 nix 进程在跑后删掉 ~/.cache/nix/binary-cache-v8.sqlite 再试；本项目的机器该期限已配置为 60 秒、已入库，生效以各机器切换为准（docs/13 §13.10）。"
       rm -f /tmp/verpull.$$

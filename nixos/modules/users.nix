@@ -6,7 +6,7 @@
 # 下次 nixos-rebuild 时被覆盖——想改密码就改这里的哈希。
 #
 # SSH 策略（本卡决定）：root 与普通用户都只允许公钥登录，禁止密码登录（networking.nix）。
-# 公钥不再入库（#42 隐私整改）：仓库里不含任何真实公钥，部署者把自己的公钥填进下面的 adminKeys。
+# 公钥不再入库（隐私整改）：仓库里不含任何真实公钥，部署者把自己的公钥填进下面的 adminKeys。
 # **远程部署前必做**：用 scripts/apply-local-identity.sh 套上你自己的用户名/公钥/密码哈希（身份文件只放目标机本地），
 # 再用 scripts/check-identity-before-switch.sh 自检——否则 nixos-rebuild 会创建新用户 user 且 SSH 无公钥，远程当场失联。
 {

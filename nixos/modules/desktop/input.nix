@@ -28,7 +28,7 @@
   environment.variables = {
     GTK_IM_MODULE = "fcitx";
     # Qt5 应用（WPS 自带的 Qt 就是 Qt5）读的是单数 QT_IM_MODULE，Qt6 读复数 QT_IM_MODULES——两个都给
-    #（#40 根因：会话里只有复数形式，WPS 无法输入；并入 #43 交付，2026-11-30）
+    #（根因：会话里只有复数形式，WPS 无法输入；2026-11-30 并入交付）
     QT_IM_MODULE = "fcitx";
     QT_IM_MODULES = "wayland;fcitx";
     XMODIFIERS = "@im=fcitx";

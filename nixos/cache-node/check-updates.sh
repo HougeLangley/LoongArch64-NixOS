@@ -2,7 +2,7 @@
 # 上游版本巡检（docs/14）：nvchecker 对比上次记录 → 写出 updates.json（有变化的包）与 status.json（给落地页/告警看）。
 # 只检出、只告警：高风险包类（risk=manual）不自动构建；nixpkgs 分支变化（risk=auto）由每日发布任务自然跟随。
 #
-# 2026-12-11（#96）加了三样：
+# 2026-12-11 加了三样：
 #   1) 内核线检查（只告警）：kernel.org 有没有比配方新的稳定版；台式机上微信、QQ 依赖的内核模块 la_ow_syscall
 #      有没有加载。结果写 kernel-update.json、desktop-state.json 到状态目录（随 status/ 一起同步到分发服务器）。
 #   2) 「取不到」要明说：nvchecker 一条都没查到、或个别条目没查到，都记成告警，不再当成「没有变化」。
@@ -21,7 +21,7 @@
 #     （ssh 台式机 'bash -s -- --once' < 看守脚本），不往台式机装任何东西；
 #   KERNEL_UPDATE_PROXY：查 kernel.org 直连失败后才走的代理，留空就不走代理。
 set -euo pipefail
-# #67: 缓存盘改为手动挂载后，盘未挂载时跳过（不报失败、不阻塞启动）
+# 缓存盘改为手动挂载后，盘未挂载时跳过（不报失败、不阻塞启动）
 if [ "${UPDATE_CHECK_SKIP_MOUNT:-}" != 1 ] && ! mountpoint -q /srv/loongarch64nix-cache; then echo "SKIP: cache disk not mounted (/srv/loongarch64nix-cache)"; exit 0; fi
 SRC="${UPDATE_CHECK_SRC:-/srv/loongarch64nix-src/nixos/cache-node}"
 STATE="${UPDATE_CHECK_STATE:-/srv/loongarch64nix-cache-state}"
@@ -33,7 +33,7 @@ KS="$SRC/../scripts/kernel"
 if [ -f "$KS/kernel-line-checks.sh" ]; then
   . "$KS/kernel-line-checks.sh"
 else
-  # 源码副本还没更新到含 #96 的版本：先用最简版顶上，并把「内核线没人看」明说出来
+  # 源码副本还没更新到最新版本：先用最简版顶上，并把「内核线没人看」明说出来
   log() { echo "[$(date -u +%FT%TZ)] $*"; }
   alert() {
     log "!! 告警 [$1] $2"
@@ -52,7 +52,7 @@ EFF="$STATE/nvchecker-effective.toml"
 nvchecker -c "$EFF" > "$STATE/nvchecker.log" 2>&1 || true
 
 # 更新记录：只保留成功检出的。
-# nvchecker 2.x 的记录文件是 {"version": 2, "data": {各条目}}——要取 data 里面的内容（#96 修正：之前把外层当成条目表，
+# nvchecker 2.x 的记录文件是 {"version": 2, "data": {各条目}}——要取 data 里面的内容（：之前把外层当成条目表，
 # 于是「有变化的包」永远算不出来）。一条都没查到时不算成功：不覆盖上次的记录，退出码 3 让下面发告警。
 prc=0
 python3 - "$STATE" "$OUT" "$SRC/nvchecker.toml" <<'PYEOF' || prc=$?
@@ -114,9 +114,9 @@ else
   [ -z "$failed" ] || alert upstream-versions "这些上游版本没查到（不是没有新版）：$failed。日志：$STATE/nvchecker.log"
 fi
 
-# ---- 内核线两项检查（#96）：只告警，不改构建与发布。逻辑在 nixos/scripts/kernel/kernel-line-checks.sh ----
+# ---- 内核线两项检查：只告警，不改构建与发布。逻辑在 nixos/scripts/kernel/kernel-line-checks.sh ----
 if [ "${MISSING_KERNEL_LINE:-}" = 1 ]; then
-  alert kernel-line "找不到 $KS/kernel-line-checks.sh：源码副本还没更新到含 #96 的版本，kernel.org 新版本和台式机模块加载都没人看"
+  alert kernel-line "找不到 $KS/kernel-line-checks.sh：源码副本还没更新到最新版本，kernel.org 新版本和台式机模块加载都没人看"
 else
   kernel_line
 fi
