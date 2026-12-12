@@ -181,7 +181,7 @@ systemctl list-timers --all --no-pager
 | loongarch64nix-unstable-rev-check | 00:30 | 新管线：版本检查 |
 | loongarch64nix-unstable-build | 01:00 | 新管线：段 1 |
 | loongarch64nix-check-updates | 02:30 | 并行：上游版本巡检（每日） |
-| loongarch64nix-update | 每周日 18:00 | **已启用**（2026-12-12 由周日 04:00 改到 18:00，避开夜间构建窗口；原因与停用办法见 cache-node.nix 配置注释） |
+| loongarch64nix-update | 每周日 18:00 | **已启用**（2026-12-12 由 04:00 改到 18:00 避开夜间窗口；定时器不补跑；部署树领先源码树则跳过并告警；重包实例在跑同样拒绝；细节见 docs/15 §15.6.6，原因与停用办法见 cache-node.nix 配置注释） |
 | loongarch64nix-gc | 每周日 05:00 | 并行：管线 GC |
 | loongarch64nix-check-lag | 08:30（每日） | 新增（2026-12-12）：构建机落后主线超 7 天告警 |
 | loongarch64nix-unstable-build-cont1 | 07:30 | 新管线：段 2 |
