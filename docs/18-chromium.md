@@ -138,6 +138,12 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 
 ## 18.8 Google 账户登录变体（2026-12-11 设计定稿）
 
+> **本节为历史记录（2026-12-12 Human 决定彻底摒弃带 Google 凭证的 chromium）**：
+> chromiumGoogle 输出已退役（求值即得到摒弃说明），scripts/chromium 下的
+> google-env-launcher.sh / tighten-google-secrets.sh / apply-local-chromium-google-entry.sh
+> 三个工具已退役为占位脚本；只保留纯 Chromium（chromiumLoong，笔记本构建、经二进制
+> 分发服务器分发、不带任何个人凭证，做法见 §18.6 与 docs/20 §20.6）。以下原文保留。
+
 > **状态（2026-12-11）**：带凭证版**已撤下**——两套公网缓存只留无凭证版，带凭证版只保留在 Human 自己的台式机
 > （台式机装好的那份）与笔记本私有备份里；台式机上的真机登录仍待 Human 确认。执行记录见 §18.9.3；§18.9 仍是处置手册。
 

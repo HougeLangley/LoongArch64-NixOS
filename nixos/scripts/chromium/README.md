@@ -8,9 +8,9 @@
 | 脚本 | 干什么 | 在哪台机器上跑 | 真正执行的参数 |
 |---|---|---|---|
 | `revoke-google-artifacts.sh` | 把带凭证的 chromium 产物从两套二进制缓存（stable / unstable）里删掉：笔记本上的缓存目录和分发服务器上的目录 | 笔记本（两套缓存目录和到服务器的 ssh 密钥都在它上面） | `--apply-local`（笔记本）、`--apply-vps`（服务器，必须和 `--apply-local` 一起）、`--verify`（公网复核） |
-| `tighten-google-secrets.sh` | 把凭证 JSON 和明文含 client_secret 的 .drv 改成仅 root 可读；再检查这些 .drv 的**输出**：含 secret 的一次性 `nix develop` 环境输出直接删（没有别的引用者时），有引用者则改 0600，带凭证产物本体只报告；报告保留构建树里 args.gn 的情况 | 笔记本，root | `--apply` |
-| `google-env-launcher.sh` | 撤回带凭证版之后，用无凭证版 + 环境变量启动的参考启动器 | 任何要用 Google 登录的机器（需要无凭证版 chromium 和一份 0600 的凭证 JSON） | `--run` |
-| `apply-local-chromium-google-entry.sh` | 给台式机加「Chromium（Google 登录）」的菜单入口并设成默认浏览器；入口配置放在部署树里不入库的本地模块，带凭证包由回收根保护、不会被垃圾回收；带 setuid 沙箱助手 | 台式机（root），部署树上 | 不带选项（回收根、生成模块、加导入、防提交）；`--check`；切换之后 `--set-user-default` |
+| `tighten-google-secrets.sh` | **已退役**（2026-12-12 Human 决定摒弃带 Google 凭证的 chromium）：现在是占位脚本，运行即打印摒弃说明并以非零退出。原功能（收紧凭证文件权限）随凭证一同退役。 |
+| `google-env-launcher.sh` | **已退役**（同上）：占位脚本，运行即打印摒弃说明并以非零退出。原功能（无凭证版启动时注入环境）随之退役——纯 Chromium 直接启动即可。 |
+| `apply-local-chromium-google-entry.sh` | **已退役**（同上）：占位脚本，运行即打印摒弃说明并以非零退出。原功能（台式机应用菜单入口）随之退役——台式机默认浏览器是 Firefox。 |
 
 ## revoke-google-artifacts.sh
 
