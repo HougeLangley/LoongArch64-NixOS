@@ -197,6 +197,20 @@ flock -n /srv/unstable-build/lock -c 'echo 空闲' || echo 被占用   # 直接�
 **原则**：发现并行作业时把它记为混杂因素，**不擅自停掉生产作业**（loongarch64nix-publish 是对外
 发布，停它等于停服务）；新管线的失败处理见下节。
 
+## 首次真实运行（2026-12-12）
+
+三段接续结构的首次夜间运行（观澜晨报，主理人现场核对一致，无异常）：
+
+- 版本检查：00:30:37 触发、00:30:40 结束，success；版本前移 68877f09 → b9180f0f。
+- 第 1 段：01:07:39–05:47:51，success；尝试 20、成功 20、失败 0、剩余 58。
+- 第 2 段：07:32:50–11:32:18，success；尝试 53、成功 53、失败 0、剩余 5。
+- 第 3 段：13:02:07 触发，运行中（按预算最晚约 17:05）；队列 78 个包已成功 73、剩 5 个留给它。
+- 并行的旧每日作业（loongarch64nix-publish）：00:02:28–05:03:45，success；与第 1 段重叠 236 分钟
+  （与第 2、3 段重叠 0）；并行期间可用内存两次读数 11G（02:35）与 10G（03:14），旧作业结束后回到
+  26G 左右。
+- 内存不足记录 0；当天告警 0；例行垃圾回收（00:00:07）正常。
+- 第 1 段比 270 分钟预算多约 10 分钟，是「在编包跑完」的体面收尾，不是超时被杀。
+
 ## 失败告警与处理（重要）
 - 构建失败：`run.py` 每包 `status=fail` 后调用 `notify-failure.sh` → `/srv/unstable-build/failures.jsonl|md` + journal `ALERT`
   +（若配置）webhook；发布/保留/服务失败由服务脚本 `trap ERR` 走同一入口。
@@ -209,6 +223,9 @@ flock -n /srv/unstable-build/lock -c 'echo 空闲' || echo 被占用   # 直接�
 `queue.jsonl` 由 `nixos/modules/unstable-build.nix` 用 `builtins.readFile` 嵌进 Nix store；服务每次运行会用
 store 里的版本**覆盖**运行时 `/srv/unstable-build/queue.jsonl`。所以「加包 / 改表达式」的正确做法是：
 **改仓库 `nixos/unstable-build/queue.jsonl` → `nixos-rebuild switch`（或等每周 update 定时器）**，
+2026-12-12 起队列共 79 个包：桌面包 deepseek-harness-desktop 已加入（第 79 个条目），其表达式指向构建
+机上每日 00:02 自动对齐主线的源码树（`/srv/loongarch64nix-src/nixos`），因此每天按前一夜的主线构建；
+切换后首个夜晚会重编一次（完成判定按表达式哈希）。该树进商店的内容只有低敏感身份字段（核查已验收）。
 不要只改运行时文件（会被下次运行覆盖）。
 
 队列项可带可选 `expr` 字段覆盖默认 `pkgs.<pkg>`，例如 mpv 关掉 youtubeSupport 以避开龙芯缺失的 deno：
