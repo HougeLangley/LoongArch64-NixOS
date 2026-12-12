@@ -94,17 +94,22 @@ bash nixos/scripts/deploy/test-deploy-gate.sh      # 退出码 0 = 全部通过�
 应触发时刻，systemd 在激活时**立刻补跑**，自动切换从滞后的树构建并覆盖了手工切换。
 放行脚本当时对这一风险没有任何提示。
 
-**检查做什么**：`release` / `switch` 在正式动作前，对目标闭包里 wantedBy 含
-`timers.target` 且 `Persistent=true` 的定时器逐个判断（判定口径，含近似）：
-1. 目标机读不到上次触发戳（`systemctl show <timer> -p LastTriggerUSec`）→ 按会补跑处理（保守）；
-2. 日历时点有变更（目标闭包的 OnCalendar ≠ 当前系统的 OnCalendar）→ 上次触发必早于时点变更 → 按会补跑；
-3. 周期粗推（每日 1440 分钟 / 每周 10080 分钟，从 OnCalendar 前缀推断；推不出的形态按保守处理）下
-   「上次触发 + 一个周期 < 现在」→ 按会补跑。
-
+**检查做什么（本轮 版重写，不依赖 nix 求值与任何外部解释器）**：`release` / `switch` 在正式动作前，
+对目标闭包里 wantedBy 含 `timers.target` 且 `Persistent=true` 的定时器逐个判断：
+1. 定时器清单：直接读目标闭包的 `etc/systemd/system/*.timer` 单元文件（Persistent=、
+   OnCalendar=、WantedBy=timers.target 三个字段纯 bash 解析）。
+2. 上次触发：读目标机 stamp 文件（`/var/lib/systemd/timers/stamp-<单元>.timer` 的 mtime；
+   自测可用 `GATE_STAMP_DIR` 注入替身目录）。
+3. 最近应触发时刻：纯 `date` 推算（支持「每日 HH:MM」与「每周某日 HH:MM」两类形态）；
+   上次触发早于最近应触发（5 分钟容差）→ 会补跑。
+4. 推算不了的 OnCalendar 形态（如 `*:0/5`、按月、多条件复合）→ 如实打印「无法推算」并按
+   会补跑保守处理——宁可多拦一次，不可漏拦一次。
+5. 目标闭包里没有单元文件时，回退读当前运行系统 `/run/current-system` 的定时器并打印口径
+   说明；两处都取不到才按「无法判断」拒绝。
+6. `Persistent=false`（2026-12-12 起每周自动切换即为此配置）不参与判定，直接列为无风险。
+运行条件：只用 coreutils（grep/sed/stat/date），无 python3、无 nix 求值。
 **检出后**：醒目列出定时器名与原因；无显式确认参数时拒绝进入 release/switch（退出码 2），
 不产生任何副作用。确认接受（例如已先 stop 对应 timer 或人工处理过触发戳）时，加
 `--accept-timer-catchup` 重试——**该参数只在读过告警内容之后使用**，确认会记入审计日志
 （`action=timer_catchup result=accepted`）。
 
-**近似口径的边界**：周期粗推只覆盖「每日/每周/带星期前缀」三类形态；其余形态（如
-`*-*-02` 按月、多条件复合）一律按「会补跑」保守处理——宁可多拦一次，不可漏拦一次。

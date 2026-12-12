@@ -244,55 +244,121 @@ run_cmd() {  # 真正执行被包装的命令；返回它的退出码
 #   ③ 上次触发戳 + 一个周期（从日历粗推：每日 1440/每周 10080 分钟）< 现在；
 #   读不到戳或日历形态未知 → 按会补跑处理（保守）。
 # 无 --accept-timer-catchup 时检出即拒绝（退出 2）；带参数则继续并把确认记入审计。
+# 定时器补跑检查（2026-12-12 重写）：切换会激活/重激活目标闭包的定时器；
+# Persistent=true 的定时器若「上次触发早于最近一个应触发时刻」，systemd 激活时会立刻补跑，
+# 可能覆盖刚做的切换（实例：2026-12-12 17:50，update.timer 随切换激活时立刻补跑，覆盖了手工切换）。
+# 实现（不依赖 nix 求值与任何外部解释器）：
+#   定时器清单 = 目标闭包 etc/systemd/system/*.timer 单元文件（Persistent= / OnCalendar= / WantedBy=timers.target）；
+#   上次触发   = 目标机 stamp 文件（GATE_STAMP_DIR，默认 /var/lib/systemd/timers）的 mtime；
+#   最近应触发 = 纯 date 推算（支持每日 HH:MM 与每周某日 HH:MM；推算不了的形态如实报「无法推算」并按保守处理）。
+#   闭包里没有单元文件时回退读当前运行系统 /run/current-system 的定时器并说明口径（不把每台机器都判成无法判断）。
+# 三种语义：无风险 → 放行并打印清单；有会补跑的 → 醒目告警，无 --accept-timer-catchup 则拒绝（exit 2）；
+#           真无法判断 → 打印原因并拒绝。
+nearest_trigger() { # <OnCalendar> <now_epoch> → 输出「最近一个应触发时刻」的 epoch；推算不了输出空、退出非零
+  local cal="$1" now_s="$2" hhmm dow d ts wd i
+  case "$cal" in
+    # 带星期前缀的形态（如「Sun *-*-* 05:00:00」）必须先于 daily 的宽 glob，否则被误吞丢掉星期
+    Sun\ *|Mon\ *|Tue\ *|Wed\ *|Thu\ *|Fri\ *|Sat\ *)
+      dow=$(printf '%s' "$cal" | grep -oE '^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)' | head -1)
+      hhmm=$(printf '%s' "$cal" | grep -oE '[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?' | head -1)
+      [ -n "$dow" ] && [ -n "$hhmm" ] || return 1
+      # %u 给出数字星期（Mon=1..Sun=7），locale 无关（%a 在中文 locale 下是「一」「日」等）
+      case "$dow" in Sun) wnum=7;; Mon) wnum=1;; Tue) wnum=2;; Wed) wnum=3;; Thu) wnum=4;; Fri) wnum=5;; Sat) wnum=6;; esac
+      for i in 0 1 2 3 4 5 6 7; do
+        d=$(date -d "$i day ago" '+%Y-%m-%d' 2>/dev/null) || return 1
+        wd=$(date -d "$d" '+%u')
+        [ "$wd" = "$wnum" ] || continue
+        ts=$(LC_ALL=C date -d "$d $hhmm" +%s 2>/dev/null) || return 1
+        if [ "$ts" -le "$now_s" ]; then echo "$ts"; return 0; fi
+      done
+      return 1 ;;
+    weekly)
+      # systemd 的 weekly ≡ 每周日 00:00；先求「本周已过的周日 00:00」（now - %u 天）
+      local now_d wnum_d
+      now_d=$(date -d "@$now_s" '+%Y-%m-%d' 2>/dev/null) || return 1
+      wnum_d=$(date -d "@$now_s" '+%u' 2>/dev/null) || return 1
+      d=$(date -d "$now_d - $wnum_d days" '+%Y-%m-%d' 2>/dev/null) || return 1
+      ts=$(date -d "$d 00:00" +%s 2>/dev/null) || return 1
+      if [ "$ts" -le "$now_s" ]; then echo "$ts"; else
+        ts=$(date -d "$d 00:00 -7 days" +%s 2>/dev/null) || return 1; echo "$ts"
+      fi
+      return 0 ;;
+    daily)
+      # systemd 的 daily ≡ 每日 00:00
+      ts=$(date -d "today 00:00" +%s 2>/dev/null) || return 1
+      if [ "$ts" -le "$now_s" ]; then echo "$ts"; else
+        ts=$(date -d "yesterday 00:00" +%s 2>/dev/null) || return 1; echo "$ts"
+      fi
+      return 0 ;;
+    *-*-*\ *:*)
+      hhmm=$(printf '%s' "$cal" | grep -oE '[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?' | head -1)
+      [ -n "$hhmm" ] || return 1
+      ts=$(LC_ALL=C date -d "today $hhmm" +%s 2>/dev/null) || return 1
+      if [ "$ts" -le "$now_s" ]; then echo "$ts"; return 0; fi
+      ts=$(LC_ALL=C date -d "yesterday $hhmm" +%s 2>/dev/null) || return 1
+      echo "$ts"; return 0 ;;
+    *) return 1 ;;
+  esac
+}
 check_timer_catchup() {
-  local tjson catchup="" name cal pers wanted now_s rc_log
-  local cur_cal verdict is_c stamp_raw stamp_s period
-  tjson=$(nix eval --json "$DEPLOY_FLAKE#nixosConfigurations.$DEPLOY_ATTR.config.systemd.timers" --apply \
-    "t: builtins.mapAttrs (_: v: { cal = v.timerConfig.OnCalendar or \"\"; pers = v.timerConfig.Persistent or false; wanted = builtins.elem \"timers.target\" (v.wantedBy or []); }) t" 2>/dev/null)
-  rc_log=$?
-  if [ "$rc_log" != 0 ] || [ -z "$tjson" ]; then
-    echo "⚠ 无法判断定时器补跑风险：定时器清单求值失败（exit $rc_log${tjson:+，末行：$(printf '%s' "$tjson" | tail -1)}）" >&2
-    if [ "${ACCEPT_TIMER_CATCHUP:-0}" != "1" ]; then
-      echo "✗ 拒绝继续：无法确认是否会立刻补跑（清单求不出恰是最该拦的时刻）。确认接受后加 --accept-timer-catchup 重试" >&2
-      return 1
+  local tdir sdir stamp_f f name cal pers nearest stamp_s verdict catchup="" listed="" now_s
+  tdir="$CLOSURE/etc/systemd/system"
+  if [ ! -d "$tdir" ] || ! ls "$tdir"/*.timer >/dev/null 2>&1; then
+    tdir="/run/current-system/etc/systemd/system"
+    if [ -d "$tdir" ] && ls "$tdir"/*.timer >/dev/null 2>&1; then
+      echo "ℹ 目标闭包里没有定时器单元文件，改按当前运行系统（$tdir）的定时器检查（口径：以运行系统为准）"
+    else
+      echo "⚠ 无法判断定时器补跑风险：目标闭包与当前运行系统都没有定时器单元文件（$CLOSURE/etc/systemd/system）"
+      if [ "${ACCEPT_TIMER_CATCHUP:-0}" != "1" ]; then
+        echo "✗ 拒绝继续：无法确认是否会立刻补跑。确认接受后加 --accept-timer-catchup 重跑"
+        return 1
+      fi
+      logf timer_catchup accepted - "定时器清单不可得，已确认接受未知风险"
+      return 0
     fi
-    logf timer_catchup accepted - "定时器清单求值失败，已确认接受未知风险"
-    return 0
   fi
+  sdir="${GATE_STAMP_DIR:-/var/lib/systemd/timers}"
   now_s=$(date +%s)
-  while IFS=$'\t' read -r name cal pers wanted; do
-    [ "$pers" = "True" ] || continue
-    [ "$wanted" = "1" ] || continue
-    cur_cal=$(systemctl show "$name.timer" -p OnCalendar 2>/dev/null | sed 's/^[A-Za-z]*=//')
-    stamp_s=""
-    stamp_raw=$(systemctl show "$name.timer" -p LastTriggerUSec 2>/dev/null || true)
-    case "$stamp_raw" in *" "*) stamp_s=$(date -d "$stamp_raw" +%s 2>/dev/null || true);; esac
-    period=unknown
-    case "$cal" in
-      daily|daily\ *) period=1440 ;;
-      weekly|weekly\ *) period=10080 ;;
-      Sun\ *|Mon\ *|Tue\ *|Wed\ *|Thu\ *|Fri\ *|Sat\ *) period=10080 ;;
-      *-*-*\ *:*:*) period=1440 ;;
-      *) period=unknown ;;
-    esac
-    verdict=""; is_c=0
-    if [ -z "$stamp_s" ]; then verdict="目标机读不到上次触发戳，按会补跑处理（保守）"; is_c=1
-    elif [ -z "$cur_cal" ] || [ "$cur_cal" != "$cal" ]; then verdict="日历时点有变更（当前系统：${cur_cal:-无} → 目标：$cal），上次触发早于时点变更"; is_c=1
-    elif [ "$period" = "unknown" ]; then verdict="日历形态未知，按会补跑处理（保守）"; is_c=1
-    elif [ "$((stamp_s + period * 60))" -lt "$now_s" ]; then verdict="上次触发 $(date -d "@$stamp_s" 2>/dev/null) 早于最近应触发时刻（周期约 $period 分钟）"; is_c=1
+  for f in "$tdir"/*.timer; do
+    name=$(basename "$f" .timer)
+    pers=$(grep -E '^[[:space:]]*Persistent=' "$f" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d ' ')
+    cal=$(grep -E '^[[:space:]]*OnCalendar=' "$f" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"')
+    if [ "${pers:-false}" != "true" ]; then
+      listed="$listed
+  - $name：Persistent=${pers:-false}（或未设置），systemd 不会补跑，无风险"
+      continue
     fi
-    [ "$is_c" = 1 ] && catchup="$catchup
+    if ! grep -q 'WantedBy=.*timers.target' "$f" 2>/dev/null; then
+      listed="$listed
+  - $name：Persistent=true 但未挂到 timers.target，切换不会激活它，无风险"
+      continue
+    fi
+    nearest=$(nearest_trigger "${cal:-}" "$now_s")
+    stamp_f="$sdir/stamp-$name.timer"
+    if [ -f "$stamp_f" ]; then stamp_s=$(stat -c %Y "$stamp_f" 2>/dev/null || true); else stamp_s=""; fi
+    if [ -z "$cal" ]; then
+      verdict="Persistent=true 但 OnCalendar 未设置，无法推算应触发时刻，按会补跑处理（保守）"
+    elif [ -z "$nearest" ]; then
+      verdict="OnCalendar 形态（$cal）无法推算，按会补跑处理（保守）"
+    elif [ -z "$stamp_s" ]; then
+      verdict="目标机没有该定时器的触发戳（新启用或从未触发），激活时会立刻补跑"
+    elif [ "$((stamp_s + 300))" -lt "$nearest" ]; then
+      verdict="上次触发 $(date -d "@$stamp_s" '+%F %T' 2>/dev/null) 早于最近应触发时刻 $(date -d "@$nearest" '+%F %T' 2>/dev/null)，激活时会补跑"
+    else
+      listed="$listed
+  - $name：Persistent=true，上次触发 $(date -d "@$stamp_s" '+%F %T' 2>/dev/null) 不早于最近应触发时刻，无补跑风险"
+      continue
+    fi
+    listed="$listed
+  - $name：Persistent=true，OnCalendar=$cal —— 会补跑"
+    catchup="$catchup
   - $name：$verdict"
-  done < <(printf '%s' "$tjson" | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-for n, v in sorted(d.items()):
-    print(f\"{n}\t{v.get('cal','')}\t{v.get('pers', False)}\t{1 if 'timers.target' in v.get('wantedBy', []) else 0}\")
-")
-  [ -z "$catchup" ] && return 0
+  done
+  echo "定时器补跑检查清单：$listed"
+  [ -z "$catchup" ] && { echo "✓ 无会立刻补跑的定时器"; return 0; }
   echo "⚠ 检出会立刻补跑的 Persistent 定时器（激活时可能覆盖刚做的切换）：$catchup" >&2
   if [ "${ACCEPT_TIMER_CATCHUP:-0}" != "1" ]; then
-    echo "✗ 拒绝继续：先处理上述定时器（stop 对应 timer/处理触发戳），或确认接受后加 --accept-timer-catchup 重试" >&2
+    echo "✗ 拒绝继续：先处理上述定时器（stop 对应 timer/处理触发戳），或确认接受后加 --accept-timer-catchup 重跑"
     return 1
   fi
   logf timer_catchup accepted - "已确认接受会补跑的定时器"
@@ -303,7 +369,7 @@ for n, v in sorted(d.items()):
 cmd_release() {
   need_operator
   [ -n "$CLOSURE" ] || die "release 需要 --closure <系统闭包路径>"
-  case "$CLOSURE" in /nix/store/*-nixos-system-*) ;; *) die "--closure 要填系统闭包路径，收到：$CLOSURE";; esac
+  case "$CLOSURE" in "${GATE_STORE_ROOT:-/nix/store}"/*-nixos-system-*) ;; *) die "--closure 要填系统闭包路径，收到：$CLOSURE";; esac
   mkdir -p "$DEPLOY_DIR"
   # 试启动证据核验（2026-12-11 的实例：证据路径写错、应用没有从新闭包启动，备注却写了「通过」，脚本照常放行）。
   # 给了 --evidence 就必须真实存在且非空；核验结论由脚本生成并写进放行记录，不依赖手写备注。

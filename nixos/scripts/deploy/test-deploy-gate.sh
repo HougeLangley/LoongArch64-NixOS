@@ -40,12 +40,7 @@ SYSCTL
 sed -i "s|__T__|$T|g" "$T/bin/nix" "$T/bin/nixos-rebuild" "$T/bin/systemctl"
 chmod +x "$T/bin/nix" "$T/bin/nixos-rebuild" "$T/bin/systemctl"
 echo "SHIM 尺寸: $(wc -c < "$T/bin/nix" 2>&1)" >> /tmp/nx221-sizes.txt
-export STAMPS="$T/stamps.tsv" TIMERS_JSON="$T/timers.json"
-export CURCAL="$T/curcal.txt"
-printf 'Sun *-*-* 18:00:00\n' > "$CURCAL"
-printf '%s\n' '{"loongarch64nix-update":{"cal":"Sun *-*-* 18:00:00","pers":true,"wantedBy":["timers.target"]}}' > "$TIMERS_JSON"
-# 默认戳：一小时前（周期内、无补跑）——个别用例按场景覆盖
-printf 'loongarch64nix-update\t%s\n' "$(date -d '1 hour ago' +%s)" > "$STAMPS"
+# 定时器补跑检查（本轮 前的实现依赖 nix/systemctl 替身；起）不再用 nix/systemctl 替身：用例自建闭包单元文件与 stamp 目录，见 TA 段。
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH"
 # 部署树：一个真正的临时 git 仓库（带裸 origin），供部署树本地状态检查用
@@ -77,7 +72,7 @@ state_of() { awk -F'\t' -v c="$1" '$2==c{st=$4} END{print st}' "$DEPLOY_DIR/smok
 
 echo "== T1 没有放行记录时发起切换：被拒绝，命令不执行"
 rm -f "$T/marker" "$T/nixos-rebuild-called"
-out="$("$GATE" switch --operator 甲 --closure "$A" -- sh -c "touch $T/marker; echo 不该出现" 2>&1)"; rc=$?
+out="$("$GATE" switch --operator 甲 --accept-timer-catchup --closure "$A" -- sh -c "touch $T/marker; echo 不该出现" 2>&1)"; rc=$?
 check "拒绝切换" 4 "$rc"
 has "$out" "拒绝切换" "有拒绝输出"
 has "$out" "smoke-ok.txt（0 条可用）" "正确显示可用记录条数"
@@ -85,26 +80,26 @@ has "$out" "smoke-ok.txt（0 条可用）" "正确显示可用记录条数"
 aud "action=switch.*result=refused_no_release"
 
 echo "== T2 登记放行：演练不写记录，正式写"
-out="$("$GATE" release --closure "$A" --operator 甲 --note 演练 --dry-run 2>&1)"; rc=$?
+out="$("$GATE" release --closure "$A" --operator 甲 --note 演练 --accept-timer-catchup --dry-run 2>&1)"; rc=$?
 check "演练登记" 0 "$rc"; [ -e "$DEPLOY_DIR/smoke-ok.txt" ] && bad "演练却写了记录" || ok "演练没有写记录"
 printf '试启动日志（%s）：进程 deepseek-harness-desktop 正常运行 40 秒\n' "$A" > "$T/trial-a.log"
-"$GATE" release --closure "$A" --operator 甲 --note "试启动通过" --evidence "$T/trial-a.log" >/dev/null 2>&1; check "正式登记" 0 "$?"
+"$GATE" release --closure "$A" --operator 甲 --accept-timer-catchup --note "试启动通过" --evidence "$T/trial-a.log" >/dev/null 2>&1; check "正式登记" 0 "$?"
 out="$("$GATE" status 2>/dev/null)"; echo "$out" | grep -q "ACTIVE" && ok "状态里能看到可用记录" || bad "状态里看不到记录"
-"$GATE" release --closure "/etc/hostname" --operator 甲 >/dev/null 2>&1; check "不是系统闭包路径会被拒" 2 "$?"
+"$GATE" release --closure "/etc/hostname" --operator 甲 --accept-timer-catchup >/dev/null 2>&1; check "不是系统闭包路径会被拒" 2 "$?"
 echo "== T2.5 试启动证据核验（2026-12-11 加）"
-out="$("$GATE" release --closure "$B" --operator 甲 --evidence "$T/no-such-trial.log" --note x 2>&1)"; rc=$?
+out="$("$GATE" release --closure "$B" --operator 甲 --accept-timer-catchup --evidence "$T/no-such-trial.log" --note x 2>&1)"; rc=$?
 check "证据文件不存在被拒" 2 "$rc"; has "$out" "试启动证据文件不存在——$T/no-such-trial.log" "拒绝原因写明缺失的文件"
 : > "$T/empty-trial.log"
-out="$("$GATE" release --closure "$B" --operator 甲 --evidence "$T/empty-trial.log" --note x 2>&1)"; rc=$?
+out="$("$GATE" release --closure "$B" --operator 甲 --accept-timer-catchup --evidence "$T/empty-trial.log" --note x 2>&1)"; rc=$?
 check "证据文件为空被拒" 2 "$rc"; has "$out" "试启动证据文件为空" "拒绝原因写明空文件"
 printf '试启动日志（不含闭包路径）：应用运行正常\n' > "$T/trial-nohash.log"
-"$GATE" release --closure "$B" --operator 甲 --note 试启动通过 --evidence "$T/trial-nohash.log" >/dev/null 2>&1; check "存在且非空的证据照常放行" 0 "$?"
+"$GATE" release --closure "$B" --operator 甲 --accept-timer-catchup --note 试启动通过 --evidence "$T/trial-nohash.log" >/dev/null 2>&1; check "存在且非空的证据照常放行" 0 "$?"
 grep -q "证据中未发现目标闭包路径" "$DEPLOY_DIR/smoke-ok.txt" && ok "无哈希证据如实标注「未发现目标闭包路径」" || bad "记录缺「未发现目标闭包路径」标注"
 grep -q "证据中含目标闭包路径" "$DEPLOY_DIR/smoke-ok.txt" && ok "含哈希证据标注「含目标闭包路径」" || bad "记录缺「含目标闭包路径」标注"
 
 echo "== T3 有放行记录：演练模式走通，不执行、不作废"
 rm -f "$T/marker" "$T/nixos-rebuild-called"
-out="$("$GATE" switch --operator 甲 --closure "$A" --dry-run -- sh -c "touch $T/marker" 2>&1)"; rc=$?
+out="$("$GATE" switch --operator 甲 --accept-timer-catchup --closure "$A" --dry-run -- sh -c "touch $T/marker" 2>&1)"; rc=$?
 check "演练走通" 0 "$rc"
 has "$out" "演练" "标明是演练"
 [ -e "$T/marker" ] || [ -e "$T/nixos-rebuild-called" ] && bad "演练却执行了命令" || ok "演练没有执行命令"
@@ -135,37 +130,37 @@ st="$("$GATE" status 2>/dev/null)"; echo "$st" | grep -q "没有被占" && ok "�
 
 echo "== T5 真实切换（用替身命令）：执行、作废放行记录、再切被拒"
 rm -f "$T/marker"
-out="$("$GATE" switch --operator 甲 --closure "$A" -- sh -c "touch $T/marker" 2>&1)"; rc=$?
+out="$("$GATE" switch --operator 甲 --accept-timer-catchup --closure "$A" -- sh -c "touch $T/marker" 2>&1)"; rc=$?
 check "切换成功" 0 "$rc"; has "$out" "无法知道这条命令会切到哪里" "带自定义命令时有醒目提示"
 [ -e "$T/marker" ] && ok "命令被执行" || bad "命令没有执行"
 [ "$(state_of "$A")" = CONSUMED ] && ok "放行记录已作废（CONSUMED）" || bad "放行记录没有作废（$(state_of "$A")）"
-"$GATE" switch --operator 甲 --closure "$A" -- true >/dev/null 2>&1; check "同一闭包再切被拒（记录已作废）" 4 "$?"
+"$GATE" switch --operator 甲 --accept-timer-catchup --closure "$A" -- true >/dev/null 2>&1; check "同一闭包再切被拒（记录已作废）" 4 "$?"
 out="$("$GATE" switch --operator 甲 -- sh -c "touch $T/marker" 2>&1)"; rc=$?
 check "自定义命令但不给 --closure：拒绝" 2 "$rc"; has "$out" "必须用 --closure" "说明了要指明核对哪个闭包"
 
 echo "== T5b 不带 -- 命令：选用原有切换命令（演练，不执行）"
-"$GATE" release --closure "$D" --operator 甲 >/dev/null 2>&1
+"$GATE" release --closure "$D" --operator 甲 --accept-timer-catchup >/dev/null 2>&1
 eval_is "$D"; rm -f "$T/nixos-rebuild-called"
-out="$("$GATE" switch --operator 甲 --closure "$D" --dry-run 2>&1)"; rc=$?
+out="$("$GATE" switch --operator 甲 --accept-timer-catchup --closure "$D" --dry-run 2>&1)"; rc=$?
 check "--closure 与求值结果一致：演练走通" 0 "$rc"
 has "$out" "nixos-rebuild switch --flake" "默认命令就是原有的切换命令"
 [ -e "$T/nixos-rebuild-called" ] && bad "演练却执行了命令" || ok "演练没有执行命令"
 [ "$(state_of "$D")" = ACTIVE ] && ok "演练后放行记录仍可用" || bad "演练后记录被作废了"
-out="$("$GATE" switch --operator 甲 --dry-run 2>&1)"; check "不带 --closure：直接用求值结果核对，演练走通" 0 "$rc"
+out="$("$GATE" switch --operator 甲 --accept-timer-catchup --dry-run 2>&1)"; check "不带 --closure：直接用求值结果核对，演练走通" 0 "$rc"
 eval_is "$A"
 
 echo "== T6 对抗用例：登记了 A，部署树求值出来的是没放行的 B，带 --closure A 切换 → 必须拒绝、什么都不执行"
 eval_is "$B"; rm -f "$T/marker" "$T/nixos-rebuild-called"
-out="$("$GATE" switch --operator 甲 --closure "$A" 2>&1)"; rc=$?
+out="$("$GATE" switch --operator 甲 --accept-timer-catchup --closure "$A" 2>&1)"; rc=$?
 check "拒绝切换" 2 "$rc"
 has "$out" "不一致" "说明了 --closure 与求值结果不一致"
 has "$out" "实际会切到的）：$B" "指出了实际会切到的闭包"
 [ -e "$T/nixos-rebuild-called" ] || [ -e "$T/marker" ] && bad "却执行了切换命令" || ok "没有执行任何命令"
 aud "action=switch.*result=refused_crosscheck.*evaluated=$B"
 eval_is "$A"
-"$GATE" release --closure "$C" --operator 甲 >/dev/null 2>&1
+"$GATE" release --closure "$C" --operator 甲 --accept-timer-catchup >/dev/null 2>&1
 rm -f "$T/marker"
-out="$("$GATE" switch --operator 甲 --closure "$C" -- sh -c "touch $T/marker" 2>&1)"; rc=$?
+out="$("$GATE" switch --operator 甲 --accept-timer-catchup --closure "$C" -- sh -c "touch $T/marker" 2>&1)"; rc=$?
 check "带自定义命令又带 --closure：不交叉核对（命令可能针对别的部署树），照常执行" 0 "$rc"
 has "$out" "无法知道这条命令会切到哪里" "带自定义命令时有醒目提示"
 [ -e "$T/marker" ] && ok "自定义命令被执行（这是操作人自己的责任，脚本已提示）" || bad "自定义命令没有执行"
@@ -173,16 +168,16 @@ eval_is "$A"
 "$GATE" revoke --closure "$C" --operator 甲 >/dev/null 2>&1
 
 echo "== T7 命令成功但当前系统不是放行的闭包：标成 MISMATCH，status 醒目显示"
-"$GATE" release --closure "$B" --operator 甲 >/dev/null 2>&1
+"$GATE" release --closure "$B" --operator 甲 --accept-timer-catchup >/dev/null 2>&1
 ln -sfn "$A" "$T/cur"
-out="$("$GATE" switch --operator 甲 --closure "$B" -- sh -c "exit 0" 2>&1)"; rc=$?
+out="$("$GATE" switch --operator 甲 --accept-timer-catchup --closure "$B" -- sh -c "exit 0" 2>&1)"; rc=$?
 check "命令本身成功" 0 "$rc"
 has "$out" "不是放行的闭包" "有告警"
 has "$out" "没试启动过的系统" "说明现在跑的是没试启动过的系统"
 [ "$(state_of "$B")" = MISMATCH ] && ok "放行记录标成 MISMATCH" || bad "放行记录状态不对（$(state_of "$B")）"
 out="$("$GATE" status 2>/dev/null)"; has "$out" "!! MISMATCH" "status 里醒目显示"
 aud "result=closure_mismatch"
-"$GATE" switch --operator 甲 --closure "$B" -- true >/dev/null 2>&1; check "MISMATCH 的记录不能再用（切换被拒）" 4 "$?"
+"$GATE" switch --operator 甲 --accept-timer-catchup --closure "$B" -- true >/dev/null 2>&1; check "MISMATCH 的记录不能再用（切换被拒）" 4 "$?"
 
 echo "== T8 绕过：不写原因被拒；写原因可执行并留痕"
 "$GATE" bypass --operator 甲 -- true >/dev/null 2>&1; check "不写原因被拒" 5 "$?"
@@ -203,9 +198,9 @@ check "等到了锁并执行" 0 "$rc"
 wait $bg 2>/dev/null
 
 echo "== T9 撤销放行"
-"$GATE" release --closure "$C" --operator 甲 >/dev/null 2>&1
+"$GATE" release --closure "$C" --operator 甲 --accept-timer-catchup >/dev/null 2>&1
 "$GATE" revoke --closure "$C" --operator 甲 --note "登记错了" >/dev/null 2>&1; check "撤销" 0 "$?"
-"$GATE" switch --operator 甲 --closure "$C" -- true >/dev/null 2>&1; check "撤销后切换被拒" 4 "$?"
+"$GATE" switch --operator 甲 --accept-timer-catchup --closure "$C" -- true >/dev/null 2>&1; check "撤销后切换被拒" 4 "$?"
 
 echo "== T10 不写执行人：拒绝"
 "$GATE" switch --closure "$A" -- true >/dev/null 2>&1; check "缺执行人被拒" 2 "$?"
@@ -293,41 +288,82 @@ has "$out" "不是 git 仓库" "有明确拒绝输出"
 has "$out" "README.md" "提示里指向 README"
 unset DEPLOY_GATE_ENV
 
-# 定时器补跑检查（2026-12-12 加）：三种情况 + 显式确认 + 求值失败保守拒绝
-# 机制：timers.json 的 cal = 目标闭包的日历；systemctl 的 OnCalendar = 当前系统的日历；
-#       两者不同 → 时点变更 → 上次触发戳必早于变更 → 按补跑告警
-mk_cal() { printf '%s\n' "$1" > "$CURCAL"; }           # 当前系统的日历（systemctl 替身读取）
-mk_stamp() { printf 'loongarch64nix-update\t%s\n' "$(date -d "$1" +%s)" > "$STAMPS"; }
+# 定时器补跑检查（本轮重写）：夹具与环境无关——用例自建闭包单元文件与 stamp 目录
+# （GATE_STAMP_DIR 注入），不读机器真实状态、不依赖 python3/nix；含反例。
+mk_timer_unit() { # $1=closure $2=单元名(不含.timer) $3=Persistent $4=OnCalendar $5=是否挂timers.target(0/1)
+  mkdir -p "$1/etc/systemd/system"
+  { echo "[Timer]"; echo "OnCalendar=$4"; echo "Persistent=$3"; echo "[Install]";     [ "$5" = "1" ] && echo "WantedBy=timers.target"; } > "$1/etc/systemd/system/$2.timer"
+}
+mk_stamp() { mkdir -p "$STAMPDIR"; touch -d "$1" "$STAMPDIR/stamp-loongarch64nix-update.timer"; }
+STAMPDIR="$T/stampdir"; export GATE_STAMP_DIR="$STAMPDIR"; export GATE_STORE_ROOT="$T/store"
+A_TA="$T/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nixos-system-test-A"   # TA/TC/TD/TF 共用的闭包路径，各用例重建其单元文件
 
-echo "== TA 日历时点变更（04:00→18:00）：告警且无确认参数时拒绝 =="
-mk_cal "Sun *-*-* 04:00:00"
-mk_stamp "6 days ago"
+echo "== TA 周日 18:00、戳在 6 天前（上次触发早于最近应触发）→ 拦；带确认参数放行并记审计 =="
+mk_timer_unit "$A_TA" loongarch64nix-update true "Sun *-*-* 18:00:00" 1
+mk_stamp "7 days ago"
 unset ACCEPT_TIMER_CATCHUP
-out="$("$GATE" release --closure "$A" --operator 甲 --note n1 2>&1)"; rc=$?
+out="$("$GATE" release --closure "$A_TA" --operator 甲 --note n1 2>&1)"; rc=$?
 check "TA 检出补跑时拒绝登记" 2 "$rc"
 has "$out" "会立刻补跑" "有醒目告警"
 has "$out" "--accept-timer-catchup" "提示确认参数"
+has "$out" "定时器补跑检查清单" "有清单输出"
 [ -f "$DEPLOY_DIR/smoke-ok.txt" ] && ok "拒绝未写放行记录" || bad "拒绝却写了放行记录"
-out="$("$GATE" release --closure "$A" --operator 甲 --note n2 --accept-timer-catchup 2>&1)"; rc=$?
+out="$("$GATE" release --closure "$A_TA" --operator 甲 --note n2 --accept-timer-catchup 2>&1)"; rc=$?
 check "TA 带确认参数后放行" 0 "$rc"
 aud "timer_catchup.*accepted"
 
-echo "== TB 日历无变更（戳较新）：不告警不拦 =="
-mk_cal "Sun *-*-* 18:00:00"
+echo "== TA2/TA3/TA4 别名与星期前缀形态（daily/weekly/Fri 前缀）=="
+mk_timer_unit "$A_TA" loongarch64nix-update true "daily" 1
+mk_stamp "30 minutes ago"
+out="$("$GATE" release --closure "$A_TA" --operator 甲 --note n2b --accept-timer-catchup 2>&1)"; rc=$?
+check "TA2 daily 别名（戳在今日 00:00 后）放行" 0 "$rc"
+mk_timer_unit "$A_TA" loongarch64nix-update true "weekly" 1
+mk_stamp "3 days ago"
+out="$("$GATE" release --closure "$A_TA" --operator 甲 --note n2c --accept-timer-catchup 2>&1)"; rc=$?
+check "TA3 weekly 别名（戳在上周日 00:00 后）放行" 0 "$rc"
+mk_timer_unit "$A_TA" loongarch64nix-update true "Fri *-*-* 05:00:00" 1
+mk_stamp "7 days ago"
+unset ACCEPT_TIMER_CATCHUP
+out="$("$GATE" release --closure "$A_TA" --operator 甲 --note n2d 2>&1)"; rc=$?
+check "TA4 Fri 前缀、戳早于最近周五 05:00 → 拦" 2 "$rc"
+has "$out" "早于最近应触发时刻" "Fri 前缀按星期推算"
+
+echo "== TB 周日 18:00、戳在 1 小时前（不早于最近应触发）→ 放行且无告警 =="
 mk_stamp "1 hour ago"
 unset ACCEPT_TIMER_CATCHUP
-out="$("$GATE" release --closure "$A" --operator 甲 --note n3 2>&1)"; rc=$?
-check "TB 日历一致且戳较新时不拦" 0 "$rc"
-echo "$out" | grep -q "会立刻补跑" && bad "TB 误告警" || ok "TB 无补跑告警"
+out="$("$GATE" release --closure "$A_TA" --operator 甲 --note n3 2>&1)"; rc=$?
+check "TB 戳较新时不拦" 0 "$rc"
+echo "$out" | grep -q "检出会立刻补跑" && bad "TB 误告警" || ok "TB 无补跑告警"
+has "$out" "无会立刻补跑的定时器" "有无风险结论"
 
-echo "== TC 目标机读不到戳：保守按会补跑处理 =="
-mk_cal "Sun *-*-* 18:00:00"
-printf 'loongarch64nix-update	
-' > "$STAMPS"
-out="$("$GATE" release --closure "$A" --operator 甲 --note n4 2>&1)"; rc=$?
-check "TC 读不到戳按保守拒绝" 2 "$rc"
-has "$out" "按会补跑处理（保守）" "有保守口径提示"
-unset STAMPS TIMERS_JSON CURCAL
+echo "== TC 新启用（目标机无触发戳）→ 按会补跑拦 =="
+rm -rf "$STAMPDIR"
+out="$("$GATE" release --closure "$A_TA" --operator 甲 --note n4 2>&1)"; rc=$?
+check "TC 无戳按保守拒绝" 2 "$rc"
+has "$out" "没有该定时器的触发戳" "说明新启用即会补跑"
+
+echo "== TD 无法推算的 OnCalendar 形态 → 如实报无法推算并按保守拦 =="
+mk_timer_unit "$A_TA" loongarch64nix-update true "*:0/5" 1
+out="$("$GATE" release --closure "$A_TA" --operator 甲 --note n5 2>&1)"; rc=$?
+check "TD 无法推算按保守拒绝" 2 "$rc"
+has "$out" "无法推算" "如实说明推算不了"
+
+echo "== TF Persistent=false → 无风险放行，清单列出 =="
+mk_timer_unit "$A_TA" loongarch64nix-update false "Sun *-*-* 18:00:00" 1
+out="$("$GATE" release --closure "$A_TA" --operator 甲 --note n6 2>&1)"; rc=$?
+check "TF Persistent=false 放行" 0 "$rc"
+has "$out" "不会补跑，无风险" "清单说明 Persistent=false 无风险"
+
+echo "== TE 闭包里没有单元文件 → 回退读运行系统并说明口径（宿主机实况）=="
+out="$("$GATE" release --closure "$T/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-nixos-system-test-empty" --operator 甲 --note n7 2>&1)"; rc=$?
+echo "[TE-debug] out=$out"
+if [ -d /run/current-system/etc/systemd/system ] && ls /run/current-system/etc/systemd/system/*.timer >/dev/null 2>&1; then
+  has "$out" "改按当前运行系统" "有回退口径说明"
+  case "$rc" in 0|2) ok "TE 回退到运行系统后按其定时器实况给出结论（rc=$rc）";; *) bad "TE 异常退出码 $rc";; esac
+else
+  has "$out" "都没有定时器单元文件" "如实说明两处都取不到"
+  check "TE 两处都取不到时按保守拒绝" 2 "$rc"
+fi
 
 # 同步命令在部署树内执行（2026-12-12 加）：不依赖调用者的当前目录
 echo "== T224 同步命令 cd 到部署树：不依赖调用者当前目录 =="
@@ -343,20 +379,6 @@ out="$(cd /tmp && DEPLOY_FLAKE="$T/tree/nixos" "$GATE" sync --operator 甲 --dis
 check "T224c 含双引号参数 sync 走通" 0 "$rc"
 printf '%s\n' "$out" | grep -qF 'say "hi"' && ok "含双引号参数不被拆（say "hi" 原样）" || bad "含双引号参数被拆"
 
-# 求值失败（清单求不出）→ 无法判断补跑风险 → 保守拒绝；带确认参数 → 放行并记审计
-echo "== TD 定时器清单求值失败：保守拒绝，带确认参数放行 =="
-export STAMPS="$T/stamps.tsv" TIMERS_JSON="$T/timers.json" CURCAL="$T/curcal.txt"
-mv "$TIMERS_JSON" "$TIMERS_JSON.bak"
-unset ACCEPT_TIMER_CATCHUP
-out="$("$GATE" release --closure "$A" --operator 甲 --note n5 2>&1)"; rc=$?
-check "TD 求值失败按保守拒绝" 2 "$rc"
-has "$out" "无法判断定时器补跑风险" "说明无法判断的原因"
-has "$out" "--accept-timer-catchup" "提示确认参数"
-out="$("$GATE" release --closure "$A" --operator 甲 --note n6 --accept-timer-catchup 2>&1)"; rc=$?
-check "TD 带确认参数后放行" 0 "$rc"
-aud "定时器清单求值失败，已确认接受未知风险"
-mv "$TIMERS_JSON.bak" "$TIMERS_JSON"
-unset STAMPS TIMERS_JSON CURCAL
 
 echo
 echo "通过 $pass 项，失败 $fail 项"
