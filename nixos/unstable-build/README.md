@@ -175,8 +175,9 @@ systemctl list-timers --all --no-pager
 | loongarch64nix-unstable-rev-check | 00:30 | 新管线：版本检查 |
 | loongarch64nix-unstable-build | 01:00 | 新管线：段 1 |
 | loongarch64nix-check-updates | 02:30 | 并行：上游版本巡检（每日） |
-| loongarch64nix-update | 04:00 | **已停用**（2026-12-12，周日 04:00 与夜间构建相撞；原因与恢复办法见 cache-node.nix 配置注释） |
-| loongarch64nix-gc | 05:00 | 并行：管线 GC（上次 2026-12-06 触发，非每日） |
+| loongarch64nix-update | 每周日 18:00 | **已启用**（2026-12-12 由周日 04:00 改到 18:00，避开夜间构建窗口；原因与停用办法见 cache-node.nix 配置注释） |
+| loongarch64nix-gc | 每周日 05:00 | 并行：管线 GC |
+| loongarch64nix-check-lag | 08:30（每日） | 新增（2026-12-12）：构建机落后主线超 7 天告警 |
 | loongarch64nix-unstable-build-cont1 | 07:30 | 新管线：段 2 |
 | logrotate | 09:00 | 系统日志轮转 |
 | loongarch64nix-unstable-build-cont2 | 13:02 | 新管线：段 3 |
@@ -199,7 +200,7 @@ flock -n /srv/unstable-build/lock -c 'echo 空闲' || echo 被占用   # 直接�
 
 ## 首次真实运行（2026-12-12）
 
-三段接续结构的首次夜间运行（观澜晨报，主理人现场核对一致，无异常）：
+三段接续结构的首次夜间运行（巡检晨报与主理人现场核对一致，无异常）：
 
 - 版本检查：00:30:37 触发、00:30:40 结束，success；版本前移 68877f09 → b9180f0f。
 - 第 1 段：01:07:39–05:47:51，success；尝试 20、成功 20、失败 0、剩余 58。
