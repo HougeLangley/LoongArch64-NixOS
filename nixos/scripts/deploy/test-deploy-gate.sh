@@ -9,11 +9,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$HERE/deploy-gate.sh"
 # 仓库根：按仓库布局（本文件在 nixos/scripts/deploy/ 下）向上三层；三个文件平铺落地在 /root/deploy
 # 时没有这个层级——这时按 DEPLOY_GATE_REPO_ROOT，或按 gate.env 里的 DEPLOY_FLAKE 推导（部署树是一份完整检出）。
-REPO_ROOT="${DEPLOY_GATE_REPO_ROOT:-$(cd "$HERE/../../.." 2>/dev/null && pwd)}"
-if [ ! -f "$REPO_ROOT/nixos/scripts/apply-local-identity.sh" ]; then
-  flake_dir="$(sed -nE 's/^DEPLOY_FLAKE="?([^"]+)"?/\1/p' "${DEPLOY_GATE_ENV:-/root/deploy/gate.env}" 2>/dev/null | head -n1)"
-  [ -n "$flake_dir" ] && REPO_ROOT="$(dirname "$flake_dir")"
-fi
+has_identity_script() { [ -n "${1:-}" ] && [ -f "$1/nixos/scripts/apply-local-identity.sh" ]; }
+REPO_ROOT=""
+for cand in "${DEPLOY_GATE_REPO_ROOT:-}" \
+            "$(cd "$HERE/../../.." 2>/dev/null && pwd)" \
+            "$(dirname "${DEPLOY_FLAKE:-}")" \
+            "$(dirname "$(sed -nE 's/^DEPLOY_FLAKE="?([^"]+)"?/\1/p' "${DEPLOY_GATE_ENV:-/root/deploy/gate.env}" 2>/dev/null | head -n1)")" \
+            /root/nixos-git; do   # 最后一项与 deploy-gate.sh 的内置默认部署树一致（台式机不建 gate.env）
+  if has_identity_script "$cand"; then REPO_ROOT="$cand"; break; fi
+done
+[ -n "$REPO_ROOT" ] || REPO_ROOT="${DEPLOY_GATE_REPO_ROOT:-$(cd "$HERE/../../.." 2>/dev/null && pwd)}"
 APPLY_IDENTITY="$REPO_ROOT/nixos/scripts/apply-local-identity.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
