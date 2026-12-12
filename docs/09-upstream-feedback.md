@@ -230,3 +230,12 @@ deepseek-ai/deepseek-harness 的 Discussion #14682 提出（截至 2026-12-12 01
 
 教训：规划对外提交前必须先通读本文档（本仓库自己的上游反馈总账）——本轮的调研与提交计划没有查它，
 把 2026-12-01 已经做过的事（node-addon 渠道）又规划了一遍。
+
+## 14. 2026-12-12 Human 的决定
+
+上游 dsh-desktop 运行时：接受「请求把 WebView 运行时做成 Cargo 构建期 feature（默认 Electron，
+可选 wry），让没有 Electron 发行版的平台（龙芯 LoongArch64）能自行用 wry 构建」这一方向；
+但龙芯社区不会维护它，由本团队自行维护——与此前「fork 后自行维护、自行发布，不依赖上游
+release」的结论一致。对外未发新帖（issue #1653 已关闭），是否追加跟进由 Human 另行决定。
+相关条目：issue #1653（https://github.com/dsh-tauri/deepseek-harness-desktop/issues/1653）、
+经验帖 Discussions #1745（https://github.com/dsh-tauri/deepseek-harness-desktop/discussions/1745）。
