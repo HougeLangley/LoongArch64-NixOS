@@ -200,7 +200,14 @@
 
       # 默认桌面 = GNOME 51（Human 2026-12-04 决定「GNOME 为以后默认桌面」），保留国产/重型应用。
       # Caelestia/Hyprland 作为并存备选（loongarch64-heavy）；切换只需 nixos-rebuild switch --flake .#loongarch64-heavy
-      nixosSystem = mkSystem [ ./modules/desktop/gnome.nix ./modules/desktop/heavy-apps.nix ];
+      # 每周日自动更新单元只在默认配置里（heavy/gnome 备选不进周更）；
+      # 模块显式配 path/依赖商店路径/身份步骤/--max-jobs 0 硬闸/健康检查回滚，见 modules/desktop-weekly-update.nix
+      nixosSystem = mkSystem [
+        ./modules/desktop/gnome.nix
+        ./modules/desktop/heavy-apps.nix
+        ./modules/desktop-weekly-update.nix
+        { services.desktop-weekly-update.enable = true; }
+      ];
     in
     {
       # 整机配置（默认，不含重型应用）

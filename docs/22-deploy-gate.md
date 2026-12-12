@@ -246,3 +246,13 @@ $G bypass --reason "系统启动后桌面起不来，切回第 41 代（7.3.7 �
 | 台式机 `/root/deploy/deploy.lock`、`deploy.lock.holder` | 锁文件、谁占着锁 |
 | 台式机 `/root/deploy/smoke-ok.txt` | 放行记录 |
 | 台式机 `/root/deploy/deploy.log` | 审计日志 |
+
+## 22.x 例外：每周日自动更新单元（2026-12-13 定）
+
+「每周日更新」单元（docs/27 §27.5）是放行门槛的唯一例外：它是无人值守的自动切换，不走
+release → 人工三查 → switch 链（那条链为有人盯着的切换设计，试启动一步无法无人值守完成）。
+替代的兜底：切换命令仍带禁止本地构建的硬设置（`--max-jobs 0`）；切换后在放行审计日志
+（`/root/deploy/deploy.log`）留一行 `action=weekly-switch`（时间、目标闭包、主线提交、结果
+OK/FAIL/ROLLBACK，与手工放行的行可区分）；切换后做健康检查（系统 running、显示管理器在运行、
+失败单元数不高于切换前，带宽限 120 秒），不过就 `nixos-rebuild switch --rollback` 回到上一代
+（回滚不触发构建）并把状态记为 failed。**手工切换本条不适用，仍必须走放行脚本。**

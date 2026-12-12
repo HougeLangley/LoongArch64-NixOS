@@ -36,3 +36,51 @@
 做它的时候这个覆盖层可以整个撤掉（那时所有应用本来就是新的）。注意 Firefox 的 zh-CN 语言包哈希在
 `packages/firefox-zh-cn/default.nix` 里跟着 firefox-unwrapped 的版本走——升 Firefox 时那一行要同步
 （语言包 URL 含版本号，哈希失配会在构建期报出来，不会装错）。
+
+## 27.5 每周日自动更新单元（2026-12-12 加，2026-12-13 按验收返工，落实「台式机不本地编译、周日窗口更新」新规定）
+
+- 单元：`desktop-weekly-update.service/.timer`（模块 `nixos/modules/desktop-weekly-update.nix`，
+  脚本 `nixos/desktop-update/weekly-update.sh`）。定时器每周日 00:00 触发（`OnCalendar=Sun *-*-* 00:00:00`）、
+  `Persistent=false`（不补跑，错过等下周）；`TimeoutStartSec=9h`（容纳窗口内等待）。
+- 单元环境：模块 `path` 显式提供脚本与依赖脚本用到的全部工具（nixos-rebuild/git/curl/coreutils/
+  util-linux/gnugrep/gnused/gawk/openssh/bash——台式机 systemd 默认环境里这些都没有，实测见下）；
+  依赖脚本（对齐库、身份回填、身份检查）随模块打包进商店，脚本引用商店路径，不指望 `/root/deploy` 碰巧有副本。
+- 流程（脚本内顺序执行，跳过类条件命中即退出 0，不当失败）：
+  1. 窗口检查：`date +%u` =7 且小时 ∈ [0,8)（与语言环境无关）；窗口外 → 「窗口外，不更新」；
+  2. 有人在用检查：本机活跃、非远程的图形会话（loginctl Type=x11/wayland + Active=yes + Remote=no），
+     且「不空闲」——IdleHint=no，或 IdleHint=yes 但空闲不足 15 分钟（宽限=人短暂离开不算走）→
+     「本周因 Human 在用，跳过，下周日再做」；
+  3. 对齐主线：复用对齐库 `align_src`（对齐库缺失或对齐失败 → 跳过并如实说明）；
+  4. **身份回填 + 身份检查（对齐之后、切换之前，必做）**：对齐用 reset --hard 会冲掉本地身份，
+     先 `apply-local-identity.sh` 回填（identity.json 存在才跑），再 `check-identity-before-switch.sh`
+     通过才继续；未过 → 中止不切换（这正是会弄丢 Human 账户的缺陷，反例有测试覆盖）；
+  5. 缺产物判定（台式机侧本机只读探测）：对齐后的部署树上 `nixos-rebuild dry-build`，
+     「will be built」清单即缺失清单；不空则每 15 分钟重试（等笔记本当夜发布作业完成），到 08:00
+     仍缺 → 「本周因缺产物未更新」等下周；求值失败按无法判断跳过，不编译；
+  6. 切换硬闸：`nixos-rebuild switch --max-jobs 0`——任何需要本地构建的路径都会让命令失败而不是
+     编译；已过 08:00 不再开始切换；
+  7. 切换后健康检查（带宽限，宁可多等不误回滚）：等至多 120 秒让系统进入 running；「系统仍非
+     running、或显示管理器不在运行、或失败单元数比切换前变多」任一命中 → `nixos-rebuild switch
+     --rollback` 回到上一代（回滚只切代次，不触发构建），状态记 failed、detail 写「已回滚」。
+- 放行审计留痕：自动切换在放行脚本同一份审计日志（`/root/deploy/deploy.log`）追加一行
+  `action=weekly-switch`（含时间、目标闭包、主线提交、operator=desktop-weekly-update.service、
+  结果 OK/FAIL/ROLLBACK），与手工放行的行可区分。
+- 边界（与放行脚本的关系）：**手工切换仍一律走放行脚本**（release → 人工三查 → switch）；周更单元
+  是唯一例外——无人值守场景不做试启动，以「审计行 + 健康检查 + 自动回滚」兜底（见 docs/22）。
+- 状态记录（供预检读「上次结果」）：每次运行开始写 `state=running`，结束时按结局写
+  `updated / skipped_in_use / skipped_missing / skipped_window / failed`，附 `at`（本地 ISO8601）、
+  `commit`、`missing_count`（仅缺产物）、`generation`（仅更新成功）。文件
+  `/var/lib/loongarch64nix-weekly-update/status`（目录由模块 tmpfiles 创建）。
+- 说明性通知：webhook 文件存在才发（内容不回显），不存在只写日志；跳过类不发失败告警。
+- 日志：`/var/log/desktop-weekly-update.log`（双写 stdout 与文件）。
+- 台式机 systemd 默认单元环境实测（2026-12-13，只读一次性单元）：PATH 里仅 systemd/util-linux/
+  openssh 等，nixos-rebuild、nix、git、curl、date、readlink、sleep、grep、sed、awk、bash、python3
+  全部 MISSING——模块 `path` 是必需的，不是锦上添花。
+
+## 27.6 首次启用（不破坏「台式机不本地编译」的引导路径）
+
+该单元本身要随一次台式机系统切换才存在，而按新规定台式机不能本地构建。引导路径：
+1. 主线合入本单元后，在笔记本上跑一次每日发布作业，把「含该单元的台式机闭包」发布到分发服务器；
+2. 在最近的周日窗口内，用一次性临时定时器（`systemd-run --on-calendar`，不进系统配置）从
+   `/root/deploy` 下的脚本副本执行同一流程，完成那一次「只取二进制」的切换；
+3. 之后由正式单元接管（每次周日 00:00 自动触发）。
