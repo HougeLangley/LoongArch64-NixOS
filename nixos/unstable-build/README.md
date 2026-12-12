@@ -8,10 +8,11 @@
 | 文件 | 作用 |
 |---|---|
 | `queue.jsonl` | 待构建队列，一行一个 JSON：`{"pkg":"hello","wave":"W0","order":1}`（W0 八包 + W1 六包） |
+| `queue-heavy.jsonl` | 重包队列（同格式）：4 小时级大包单独排段（当前仅 telegram-desktop；新增 4 小时级包由主理人在此文件加入），由重包实例每周日 19:00 用独立状态目录构建（跳过发布、保留用自己的台账） |
 | `run.py` | 构建驱动：断点续跑（同 pkg+rev 已有 ok 且输出仍在 store 就跳过）、**每包构建成功后立刻签名写入独立缓存（增量化）**、state.jsonl 台账、progress.md/status.json、flock 单实例、失败计数与 `--retry` |
 | `publish.sh` | **只做 rsync 增量 + 状态页**（签名由 run.py 负责）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` |
 | `retention.py` | 7 天保留清理：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛）。`--report` 演练报告：列出全部顶层产物（夜间波次 + manual.jsonl 手工发布）的来源/占用/判定，**只列不删**；手工产物默认长期保留（`keep_until` 到期才标「可议回收」，删除需主理人另派） |
-| `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」 |
+| `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」；另有重包段 `loongarch64nix-unstable-build-heavy.timer` 每周日 19:00（独立状态目录 /srv/unstable-build-heavy，跳过发布、保留用自己的台账） |
 | `classify_eval.py` | 全量评估分类：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |
 | `notify-failure.sh` | 失败告警：写 `failures.jsonl/md` + journal + 可选 webhook；构建/发布/保留失败统一入口 |
 | `RUNBOOK.md` | 失败处理标准流程：发现→诊断→修复→switch→定向重跑→验证→发布 + 常见错误速查 |
@@ -181,6 +182,7 @@ systemctl list-timers --all --no-pager
 | loongarch64nix-unstable-build-cont1 | 07:30 | 新管线：段 2 |
 | logrotate | 09:00 | 系统日志轮转 |
 | loongarch64nix-unstable-build-cont2 | 13:02 | 新管线：段 3 |
+| loongarch64nix-unstable-build-heavy | 周日 19:00 | 新管线：重包段（2026-12-12 加，待随切换部署；队列 queue-heavy.jsonl，独立状态目录） |
 | fstrim / systemd-tmpfiles-clean | 每周一 / 每日 | 系统级，与构建无冲突 |
 
 **2. 核对项**（可直接复制；前两条看锁是否空闲——构建锁由段单元里的 run.py 进程以 flock 独占持有，

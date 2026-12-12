@@ -16,6 +16,10 @@ let
     (builtins.readFile ../unstable-build/retention.py);
   queue = pkgs.writeText "loongarch64nix-unstable-queue.jsonl"
     (builtins.readFile ../unstable-build/queue.jsonl);
+  # 重包队列（2026-12-12 加，重包单独排段的设计与落地）：4 小时级大包（当前仅 telegram-desktop）单独排段，
+  # 由重包实例（build-heavy，周日 19:00）用独立状态目录构建；新增 4 小时级包由主理人在此文件加入。
+  queueHeavy = pkgs.writeText "loongarch64nix-unstable-queue-heavy.jsonl"
+    (builtins.readFile ../unstable-build/queue-heavy.jsonl);
   publish = pkgs.writeShellScript "loongarch64nix-unstable-publish" ''
     export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
     export UNSTABLE_BASE=${cfg.base}
@@ -37,9 +41,10 @@ let
     set -uo pipefail
     ${builtins.readFile ../unstable-build/rev-check.sh}
   '';
-  notify = pkgs.writeShellScript "loongarch64nix-unstable-notify" ''
+  # 告警脚本按 base 参数化（2026-12-12 加）：重包实例的失败台账写在它自己的 base 下。
+  mkNotify = { base ? cfg.base }: pkgs.writeShellScript "loongarch64nix-unstable-notify" ''
     export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
-    export UNSTABLE_BASE=${cfg.base}
+    export UNSTABLE_BASE=${base}
     export UNSTABLE_ALERT_WEBHOOK=${cfg.alertWebhook}
     export UNSTABLE_ALERT_WEBHOOK_FILE=${cfg.alertWebhookFile}
     set -uo pipefail
@@ -48,9 +53,10 @@ let
   # 构建服务被超时/信号杀掉时，trap ERR 覆盖不到，经服务收尾步骤读取服务结果记账。
   # success=正常结束不记；exit-code=trap ERR 已记账告警，跳过避免重复；
   # 其余（timeout/signal/watchdog 等）记台账并调告警脚本。
-  stopPost = pkgs.writeShellScript "loongarch64nix-unstable-build-stoppost" ''
+  # 收尾记账脚本按 base 参数化（2026-12-12 加）：重包实例超时/信号被杀时记它自己的台账。
+  mkStopPost = { base ? cfg.base }: pkgs.writeShellScript "loongarch64nix-unstable-build-stoppost" ''
     export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
-    export UNSTABLE_BASE=${cfg.base}
+    export UNSTABLE_BASE=${base}
     export UNSTABLE_ALERT_WEBHOOK=${cfg.alertWebhook}
     export UNSTABLE_ALERT_WEBHOOK_FILE=${cfg.alertWebhookFile}
     set -uo pipefail
@@ -58,12 +64,16 @@ let
     case "$RESULT" in
       success|exit-code) exit 0 ;;
     esac
-    ${notify} --stage service --pkg loongarch64nix-unstable-build \
+    ${mkNotify { inherit base; }} --stage service --pkg loongarch64nix-unstable-build \
       --error "构建服务以 $RESULT 结束（trap ERR 覆盖不到，经 ExecStopPost 记账；结果来自 systemd 服务状态）" \
       --exit "''${EXIT_CODE:-}" || true
     exit 0
   '';
   # 三段共用的服务脚本生成器（体面收尾 → 完结判定 → 完结才发布）。
+  # 2026-12-12 加三个可选参数（重包实例用，常规三段不传即保持原行为）：
+  #   base = 状态目录（重包实例 /srv/unstable-build-heavy）；queueFile = 队列文件（重包用
+  #   自己的 queue-heavy.jsonl）；noPublish = true 时跳过发布与同步（重包产物留共享缓存，
+  #   常规段下次发布同步出去），保留清理仍用自己的台账照跑。
   mkSegService =
     {
       name ? null, # 段名（只用于单元命名，生成器内不用）
@@ -72,6 +82,9 @@ let
       final ? false,
       nextNote,
       description,
+      base ? cfg.base,
+      queueFile ? queue,
+      noPublish ? false,
     }:
     {
       inherit description;
@@ -85,18 +98,18 @@ let
         # 每段硬上限 5h 兜底（正常段在预算内自己体面收尾，到不了这里）
         TimeoutStartSec = "5h";
         # 超时/信号被杀也进台账并告警（trap ERR 覆盖不到 SIGTERM）
-        ExecStopPost = stopPost;
+        ExecStopPost = mkStopPost { inherit base; };
       };
       script = ''
         set -Eeuo pipefail
-        export UNSTABLE_NOTIFY=${notify}
+        export UNSTABLE_NOTIFY=${mkNotify { inherit base; }}
         export UNSTABLE_ALERT_WEBHOOK=${cfg.alertWebhook}
         export UNSTABLE_ALERT_WEBHOOK_FILE=${cfg.alertWebhookFile}
         export UNSTABLE_NEXT_SEGMENT=${lib.escapeShellArg nextNote}
         STEP=build
-        trap 'rc=$?; ${notify} --stage "''${STEP:-service}" --error "service step failed (exit $rc)" --exit "$rc" || true; exit $rc' ERR
-        install -d -m755 ${cfg.base} ${cfg.base}/logs ${cfg.cacheDir}
-        install -m644 ${queue} ${cfg.base}/queue.jsonl
+        trap 'rc=$?; ${mkNotify { inherit base; }} --stage "''${STEP:-service}" --error "service step failed (exit $rc)" --exit "$rc" || true; exit $rc' ERR
+        install -d -m755 ${base} ${base}/logs ${cfg.cacheDir}
+        install -m644 ${queueFile} ${base}/queue.jsonl
         REV="$(${revResolve})"
         if ! printf '%s' "$REV" | grep -qE '^[0-9a-f]{40}$'; then
           echo "WARN：解析出的 rev 非法（'$REV'），跳过本轮构建" >&2
@@ -109,29 +122,41 @@ let
         echo "使用 rev：$REV（rev 文件：${cfg.revFile}，钉死回退：${cfg.rev}）"
         # 本段开始前先记一次「队列是否已完结」（只读）——后面据此判断要不要重复发布
         ALREADY_COMPLETE=0
-        if UNSTABLE_BASE=${cfg.base} python3 ${runPy} --rev "$REV" --queue-complete >/dev/null 2>&1; then
+        if UNSTABLE_BASE=${base} python3 ${runPy} --rev "$REV" --queue-complete >/dev/null 2>&1; then
           ALREADY_COMPLETE=1
         fi
-        UNSTABLE_BASE=${cfg.base} \
+        UNSTABLE_BASE=${base} \
         UNSTABLE_CACHE=${cfg.cacheDir} \
         UNSTABLE_KEY=${cfg.keyFile} \
           python3 ${runPy} --rev "$REV" --budget-minutes ${toString budget} --segment ${toString segment} ${lib.optionalString final "--final-segment"}
         # 队列完结才发布（不发残缺批次）；未完结则安静收尾，留待下一段
-        if UNSTABLE_BASE=${cfg.base} python3 ${runPy} --rev "$REV" --queue-complete; then
-          # 本段无新编、且本段开始前队列就已完结 → 跳过发布与同步（不多跑一次 VPS 同步）
-          OKSEG=$(python3 -c "import json; print(json.loads(open('${cfg.base}/segments.jsonl').readlines()[-1]).get('ok', 0))" 2>/dev/null || echo 1)
-          if [ "$OKSEG" -gt 0 ] || [ "$ALREADY_COMPLETE" = "0" ]; then
-            STEP=publish
-            ${publish}
+        if UNSTABLE_BASE=${base} python3 ${runPy} --rev "$REV" --queue-complete; then
+          ${lib.optionalString noPublish ''
+            # 重包实例：跳过发布与 VPS 同步（产物已签名进共享缓存，常规段下次发布自然同步出去）；
+            # 保留清理用自己的台账、只做本地清理（不 --rsync --vps：不给周日晚单元增加 VPS 依赖，
+            # 新产物由周一 00:05 的常规发布同步出去）
             STEP=retention
             python3 ${retentionPy} \
-              --state ${cfg.base}/state.jsonl \
+              --state ${base}/state.jsonl \
               --cache ${cfg.cacheDir} \
-              --days ${toString cfg.retentionDays} \
-              --rsync --vps ${cfg.vps}
-          else
-            echo "本段无新编的包且队列早已完结，跳过发布与同步"
-          fi
+              --days ${toString cfg.retentionDays}
+          ''}
+          ${lib.optionalString (!noPublish) ''
+            # 本段无新编、且本段开始前队列就已完结 → 跳过发布与同步（不多跑一次 VPS 同步）
+            OKSEG=$(python3 -c "import json; print(json.loads(open('${base}/segments.jsonl').readlines()[-1]).get('ok', 0))" 2>/dev/null || echo 1)
+            if [ "$OKSEG" -gt 0 ] || [ "$ALREADY_COMPLETE" = "0" ]; then
+              STEP=publish
+              ${publish}
+              STEP=retention
+              python3 ${retentionPy} \
+                --state ${base}/state.jsonl \
+                --cache ${cfg.cacheDir} \
+                --days ${toString cfg.retentionDays} \
+                --rsync --vps ${cfg.vps}
+            else
+              echo "本段无新编的包且队列早已完结，跳过发布与同步"
+            fi
+          ''}
         else
           echo "本段收尾：队列未完结，剩余包留待下一段（见 segments.jsonl 与状态页）"
         fi
@@ -243,6 +268,21 @@ in
     # 主段 + 两个接续段由同一生成器产生；主段名字与定时器保持不变
     systemd.services = {
       loongarch64nix-unstable-build = mkSegService (builtins.head segments);
+      # 重包实例（2026-12-12 加，重包单独排段的设计与落地）：4 小时级大包每周单独构建；独立状态目录、
+      # 自己的重包队列；跳过发布与同步（产物已签名进共享缓存，常规段下次发布同步出去）；
+      # 保留清理用自己的台账。预算 280 = telegram 历史最慢 259.8 + 20 余量；硬超时 300 分钟
+      # 与 mkSegService 的 TimeoutStartSec "5h" 一致。run.py 零改动复用。
+      loongarch64nix-unstable-build-heavy = mkSegService {
+        name = "build-heavy";
+        segment = 4;
+        budget = 280;
+        final = true;
+        base = "/srv/unstable-build-heavy";
+        queueFile = queueHeavy;
+        noPublish = true;
+        nextNote = "下周一 00:05";
+        description = "NixOS-Unstable 批构（重包段，每周日）：4 小时级大包单独构建，跳过发布、保留用自己的台账";
+      };
       loongarch64nix-unstable-rev-check = lib.mkIf cfg.revFollow {
         description = "查 loong-master head 并更新 unstable rev 文件（失败保持旧值）";
         after = [ "network-online.target" ];
@@ -279,6 +319,17 @@ in
           OnCalendar = "${cfg.revCheckCalendar}";
           Persistent = true;
           RandomizedDelaySec = "5m";
+        };
+      };
+      # 重包定时器（2026-12-12 加）：周日 19:00——在 18:00 的每周自动切换完成后、
+      # 周一 00:00 的回收/发布作业之前；预算 280 分钟收在约 23:30，硬超时 5 小时兜底。
+      # Persistent=false：错过的触发不补跑（避免落进夜间窗口，与接续段同一约定）。
+      loongarch64nix-unstable-build-heavy = {
+        description = "每周日 19:00 构建重包（telegram-desktop；预算 280 分钟、硬超时 5 小时）";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "Sun *-*-* 19:00:00";
+          Persistent = false;
         };
       };
     } // lib.listToAttrs (lib.imap0

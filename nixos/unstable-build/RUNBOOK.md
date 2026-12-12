@@ -49,6 +49,9 @@ chmod 600 /etc/nix/loongarch64nix-unstable-webhook
 运行前先过一遍**运行前预检清单**（列全机器定时器、并行作业、锁/磁盘/内存/告警接线，每项带只读命令）：
 见 `nixos/unstable-build/README.md` 的「运行前预检清单」一节。
 
+> 重包（telegram-desktop）走每周日 19:00 的重包实例：独立状态目录 `/srv/unstable-build-heavy`、
+> 队列 `queue-heavy.jsonl`，失败排查同本流程（台账在重包目录下）。
+
 1. **发现**：收到告警（journal/状态页/webhook）→ 打开失败台账确认阶段与包名。
 2. **诊断**：
    ```bash
