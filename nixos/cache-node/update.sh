@@ -22,6 +22,19 @@ if ! update_precheck "$SRC" "$DEPLOY_TREE"; then
   log "每周自动切换：前置检查未通过，本周已跳过（具体原因见上方告警）"
   exit 1
 fi
+# 对齐（reset --hard）会抹掉发布作业套在树上的本地身份回填——切换前必须重新套用
+# （与每日发布作业同一做法）；套用失败 → 不切换、发告警、非零退出（身份检查会兜底拦截）。
+IDENTITY="${LOONGARCH64_UPDATE_IDENTITY:-/root/identity/identity.json}"
+if [ ! -f "$IDENTITY" ]; then
+  log "每周自动切换：本地身份套用失败，已跳过（身份文件不存在：$IDENTITY）"
+  [ -n "${UNSTABLE_NOTIFY:-}" ] && "$UNSTABLE_NOTIFY" --stage service --pkg loongarch64nix-update --error "每周自动切换：本地身份套用失败，已跳过（身份文件不存在：$IDENTITY）" || true
+  exit 1
+fi
+if ! bash "$SRC/nixos/scripts/apply-local-identity.sh" "$SRC/nixos" "$IDENTITY"; then
+  log "每周自动切换：本地身份套用失败，已跳过"
+  [ -n "${UNSTABLE_NOTIFY:-}" ] && "$UNSTABLE_NOTIFY" --stage service --pkg loongarch64nix-update --error "每周自动切换：本地身份套用失败，已跳过" || true
+  exit 1
+fi
 bash "$SRC/nixos/scripts/check-identity-before-switch.sh" "$SRC/nixos"
 # 构建在跑检查已并入 update_precheck（含三段单元、重包实例与告警）。
 if [ "$DRYRUN" = "1" ]; then
