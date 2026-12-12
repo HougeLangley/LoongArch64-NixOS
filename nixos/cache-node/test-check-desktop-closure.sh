@@ -200,6 +200,54 @@ echo "$OUT" | grep -q "找不到台式机部署属性唯一出处" && ok "C12 �
 grep -q "^NIX eval" "$T/idcalls.log" && bad "C12 缺属性出处却仍求值" || ok "C12 缺属性出处时没有求值"
 mv "$T/deploy-attr.bak" "$T/src/nixos/deploy-attr.txt"
 
+echo "== C13 --tmp-tree 只读模式：临时副本求值、生产树零写入（2026-12-13 加） =="
+mkdir -p "$T/msrc/nixos/modules" "$T/msrc/nixos/scripts" "$T/gitbin" "$T/toplevel"
+printf 'DIRTY_MARKER_BEFORE\n' > "$T/msrc/nixos/modules/users.nix"
+printf 'loongarch64\n' > "$T/msrc/nixos/deploy-attr.txt"
+printf '#!/usr/bin/env bash\necho "APPLY_TMP $1 $2" >> "$TMP_CALLS"\nexit 0\n' > "$T/msrc/nixos/scripts/apply-local-identity.sh"
+chmod +x "$T/msrc/nixos/scripts/apply-local-identity.sh"
+cat > "$T/gitbin/git" <<'GITSH'
+#!/usr/bin/env bash
+echo "GIT_TMP $*" >> "$TMP_CALLS"
+args=("$@"); i=0
+while [ "$i" -lt "${#args[@]}" ]; do case "${args[$i]}" in -C) i=$((i+2));; *) break;; esac; done
+cmd="${args[$i]:-}"; sub="${args[$((i+1))]:-}"
+case "$cmd" in
+  rev-parse) echo "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"; exit 0 ;;
+  log) echo "deadbeef mainline"; exit 0 ;;
+  diff) echo "nixos/modules/users.nix"; exit 0 ;;
+  show) case "$sub" in *users.nix) printf 'MAINLINE_USERS\n'; exit 0 ;; *deploy-attr*) echo loongarch64; exit 0 ;; esac; exit 0 ;;
+esac
+exit 0
+GITSH
+cat > "$T/gitbin/nix" <<'NIXSH'
+#!/usr/bin/env bash
+echo "NIX_TMP pwd=$PWD args=$*" >> "$TMP_CALLS"
+printf '%s\n' "$FAKE_TOPLEVEL"
+NIXSH
+cat > "$T/gitbin/nix-store" <<'NIXSTORESH'
+#!/usr/bin/env bash
+echo "NIXSTORE_TMP $*" >> "$TMP_CALLS"
+cat "$FAKE_PATHS_FILE"
+NIXSTORESH
+chmod +x "$T/gitbin/"*
+: > "$T/TMP_CALLS"
+printf '%s\n' "$P1" "$P2" "$P3" > "$T/paths.txt"
+OUT="$(env PATH="$T/gitbin:$T/bin:/usr/bin:/bin" TMP_CALLS="$T/TMP_CALLS" FAKE_TOPLEVEL="$T/toplevel" FAKE_PATHS_FILE="$T/paths.txt" \
+      DESKTOP_CHECK_IDENTITY="$T/desk-id.json" DESKTOP_CHECK_RESTORE_IDENTITY="$T/lap-id.json" \
+      bash "$UNDER_TEST" --src "$T/msrc" --tmp-tree 2>&1)"; RC=$?
+[ "$RC" = 0 ] && ok "C13 --tmp-tree 求值成功（rc=0）" || bad "C13 rc=$RC（$(printf '%s' "$OUT" | tail -2 | tr '\n' '|')）"
+echo "$OUT" | grep -q "只读模式：求值在临时副本上做" && ok "C13 输出说明只读模式" || bad "C13 缺只读模式说明"
+grep -q "DIRTY_MARKER_BEFORE" "$T/msrc/nixos/modules/users.nix" && ok "C13 生产树的 users.nix 未被改写（零写入）" || bad "C13 生产树 users.nix 被改写了"
+grep -q "APPLY_TMP /tmp/check-desktop-closure." "$T/TMP_CALLS" && ok "C13 身份套用在临时副本上" || bad "C13 身份没套在临时副本上（日志：$(grep APPLY_TMP "$T/TMP_CALLS" | head -1)）"
+grep -q "NIX_TMP pwd=/tmp/check-desktop-closure.*/tree/nixos" "$T/TMP_CALLS" && ok "C13 求值在临时副本目录里跑" || bad "C13 求值目录不是临时副本（$(grep NIX_TMP "$T/TMP_CALLS" | head -1)）"
+mkdir -p "$T/nogitbin"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/nogitbin/git"; chmod +x "$T/nogitbin/git"
+OUT="$(env PATH="$T/nogitbin:$T/bin:/usr/bin:/bin" TMP_CALLS="$T/TMP_CALLS" FAKE_TOPLEVEL="$T/toplevel" FAKE_PATHS_FILE="$T/paths.txt" \
+      DESKTOP_CHECK_IDENTITY="$T/desk-id.json" bash "$UNDER_TEST" --src "$T/msrc" --tmp-tree 2>&1)"; RC=$?
+[ "$RC" = 3 ] && ok "C13b 源码树不是 git 仓库 → rc=3" || bad "C13b rc=$RC"
+echo "$OUT" | grep -q "只读模式需要源码树是 git 仓库" && ok "C13b 文案明确说明需要 git 仓库" || bad "C13b 文案不对"
+
 echo "===== 自测结果：$PASS 过 / $FAIL 失败 ====="
 [ "$FAIL" = "0" ] && echo "SELFTEST_ALL_OK" || echo "SELFTEST_HAS_FAILURE"
 exit "$FAIL"

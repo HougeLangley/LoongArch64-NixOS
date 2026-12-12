@@ -36,6 +36,8 @@ ok()    { printf '  [正常] %s\n' "$*"; }
 hr()    { printf '\n== %s ==\n' "$*"; }
 
 rsh() { ssh $SSH_OPTS "$LAPTOP" "$@"; }
+# 指定主机的只读 ssh（用于台式机状态记录；rsh 固定 LAPTOP）
+rsh_to() { local host="$1"; shift; ssh $SSH_OPTS "$host" "$@"; }
 
 # 端点探测：超时 10 秒、最多试 2 次；输出「可达（耗时 Xs）」或「不可达」
 probe() {  # $1 = 完整 URL
@@ -146,12 +148,14 @@ lock_state=$(rsh "if ! command -v lslocks >/dev/null 2>&1 && ! command -v fuser 
 if command -v lslocks >/dev/null 2>&1; then
   if lslocks -o PATH 2>/dev/null | grep -qxF '/srv/unstable-build/lock'; then echo held; else echo free; fi
 else
-  if fuser -s /srv/unstable-build/lock 2>/dev/null; then echo held; else echo free; fi
+  if fuser -s /srv/unstable-build/lock >/dev/null 2>&1; then echo held
+  elif [ $? -eq 127 ]; then echo unknown
+  else echo free; fi
 fi" 2>/dev/null)
 case "$lock_state" in
   held) anom "锁被运行器持有（/srv/unstable-build/lock 有内核锁记录）" ;;
   free) ok "锁空闲（/srv/unstable-build/lock 无持有者；lslocks/fuser 纯只读判断，不取锁）" ;;
-  *) note "锁状态无法判断（lslocks/fuser 均不可用）" ;;
+  unknown) note "锁状态无法判断（lslocks/fuser 都不可用或执行出错）" ;;
 esac
 
 hr "C. 资源"
@@ -268,6 +272,105 @@ else
     *不可达*) note "发布作业将在分发步骤失败：已构建已签名的系统闭包留在本机，不会同步到分发服务器（夜间各段不受影响）" ;;
   esac
 fi
+
+hr "G. 台式机周更准备情况（只读）"
+# 只读：窗口与提醒在本地算；上次结果经 ssh 只读台式机的状态记录；完整性用主线的检查脚本在台式机上
+# 按台式机身份 + 部署属性求值并查分发服务器（该脚本会自己从 nixos/deploy-attr.txt 取属性）。
+DESKTOP="${DESKTOP:-root@192.168.50.14}"    # 只用来读状态记录（只读）
+DESKTOP_STATUS="${DESKTOP_STATUS:-/var/lib/loongarch64nix-weekly-update/status}"
+# 完整性检查在笔记本（构建机）上跑：需要 nix 与已对齐的源码树；身份用笔记本上的台式机身份文件
+# （QA 口径：--identity /root/identity/desktop-identity.json，属性由脚本自己从 nixos/deploy-attr.txt 取）。
+LAPTOP_CHECK_SRC="${LAPTOP_CHECK_SRC:-/srv/loongarch64nix-src}"
+LAPTOP_DESKTOP_IDENTITY="${LAPTOP_DESKTOP_IDENTITY:-/root/identity/desktop-identity.json}"
+LAPTOP_CHECK="${LAPTOP_CHECK:-$LAPTOP_CHECK_SRC/nixos/cache-node/check-desktop-closure.sh}"
+
+# G1 下次窗口：下一个周日 00:00（若现在正处在周日 00:00–08:00 窗口内，则显示窗口进行中）
+now_wday=$(date -d "@$NOW_EPOCH" +%u)   # 1=Mon … 7=Sun（与 locale 无关）
+now_h=$(date -d "@$NOW_EPOCH" +%H)
+if [ "$now_wday" = "7" ] && [ "$now_h" -lt 8 ]; then
+  win_start="$TODAY 00:00"; win_end="$TODAY 08:00"; open_now=1
+else
+  if [ "$now_wday" = "7" ]; then days_ahead=7; else days_ahead=$((7 - now_wday)); fi
+  target_day=$(date -d "$TODAY +$days_ahead days" +%F)
+  win_start="$target_day 00:00"; win_end="$target_day 08:00"; open_now=0
+fi
+if [ "$open_now" = "1" ]; then
+  ok "下次窗口：正在进行中（${win_start} → 08:00），当前处在周日 00:00–08:00 的更新窗口内"
+else
+  wsec=$(( $(date -d "$win_start" +%s) - NOW_EPOCH ))
+  if [ "$wsec" -ge 86400 ]; then when="约 $((wsec / 86400)) 天 $(( (wsec % 86400) / 3600 )) 小时后"
+  elif [ "$wsec" -ge 3600 ]; then when="约 $((wsec / 3600)) 小时 $(( (wsec % 3600) / 60 )) 分钟后"
+  else when="约 $((wsec / 60)) 分钟后"; fi
+  ok "下次窗口：${win_start} → 08:00（$when；现在是 $(date -d "@$NOW_EPOCH" '+%F %H:%M %a')）"
+fi
+
+# G2 完整性：在笔记本上用主线检查脚本（--tmp-tree 只读模式，生产源码树零写入）按台式机身份 +
+# 部署属性求值并逐路径查分发服务器。闭包已构建时约 10 分钟；SKIP_DESKTOP_CLOSURE=1 可跳过。
+printf '  ℹ 完整性：开始检查（闭包已构建时约 10 分钟；可设 SKIP_DESKTOP_CLOSURE=1 跳过；结论在检查之后才下）\n'
+if [ "${SKIP_DESKTOP_CLOSURE:-0}" = "1" ]; then
+  ok "完整性：已按 SKIP_DESKTOP_CLOSURE=1 跳过（本次不查分发服务器）"
+else
+  chk_out=$(rsh "export PATH=/run/current-system/sw/bin:\$PATH; bash '$LAPTOP_CHECK' --tmp-tree --src '$LAPTOP_CHECK_SRC' --identity '$LAPTOP_DESKTOP_IDENTITY'" 2>&1)
+  chk_rc=$?
+  old_check_note=0
+  if printf '%s\n' "$chk_out" 2>/dev/null | grep -q "不认识的参数"; then old_check_note=1; fi
+  chk_err_tail=$(printf '%s\n' "$chk_out" | grep -oE '不认识的参数：[^，。]*' | head -1)
+  case "$chk_rc" in
+    0) ok "完整性：台式机目标闭包全部能从分发服务器取到（按台式机身份 + deploy-attr 属性求值）" ;;
+    1)
+      missing_line=$(printf '%s\n' "$chk_out" | grep -E '本周因缺产物未更新：' | head -1)
+      if [ -n "$missing_line" ]; then
+        note "完整性：本周将因缺产物未更新：${missing_line#*本周因缺产物未更新：}（后果：本周台式机不更新，等下周；详见台式机上的完整性输出）"
+        printf '%s\n' "$chk_out" | grep -E '^  - |^      路径：' | head -12 | sed 's/^/      /'
+      else
+        note "完整性：本周将因缺产物未更新（退出码 1，但输出里没有清单行，请看下面的原始输出）"
+        printf '%s\n' "$chk_out" | grep -vE '^\s*$' | tail -4 | sed 's/^/      /'
+      fi ;;
+    2)
+      note "完整性：无法判断（分发服务器不可达或查询失败，退出码 2）——后果：无法确认本周能否更新，不据此下结论；请看上面的输出与分发服务器状态"
+      printf '%s\n' "$chk_out" | tail -4 | sed 's/^/      /' ;;
+    3)
+      if [ "$old_check_note" = "1" ]; then
+        note "完整性：无法判断——台式机上的检查脚本还是旧版（不带 --identity/--tmp-tree），等源码树对齐后自动换新${chk_err_tail:+；$chk_err_tail}"
+      elif printf '%s\n' "$chk_out" | grep -q '不在本机商店里'; then
+        note "完整性：无法判断——发布作业尚未按新配置构建台式机闭包（等发布作业跑完再查；这不是异常）"
+      elif printf '%s\n' "$chk_out" | grep -q '只读模式需要源码树是 git 仓库'; then
+        note "完整性：无法判断——源码树不是 git 仓库，--tmp-tree 只读模式无法归档求值"
+      else
+        note "完整性：无法判断——检查脚本执行失败（退出码 3，环境/用法问题），本周能否更新未知"
+      fi
+      # 旧脚本的报错不外显（原因已在上面一句话说明）；其它情形保留原始输出末尾供排查
+      [ "$old_check_note" = 1 ] || printf '%s\n' "$chk_out" | grep -vE '^\s*$' | tail -3 | sed 's/^/      /' ;;
+    *)
+      note "完整性：无法判断——检查脚本执行失败（退出码 $chk_rc），本周能否更新未知"
+      printf '%s\n' "$chk_out" | grep -vE '^\s*$' | tail -3 | sed 's/^/      /' ;;
+  esac
+fi
+
+# G3 上次结果：读台式机上的状态记录（KEY=VALUE；文件不存在 = 周更单元尚未启用）
+status_txt=$(rsh_to "$DESKTOP" "cat '$DESKTOP_STATUS' 2>/dev/null" 2>/dev/null)
+if [ -z "$status_txt" ]; then
+  ok "上次结果：周更单元尚未启用（读不到状态记录 $DESKTOP_STATUS）"
+else
+  st_state=$(printf '%s\n' "$status_txt" | sed -nE 's/^state=//p' | head -1)
+  st_at=$(printf '%s\n' "$status_txt" | sed -nE 's/^at=//p' | head -1)
+  st_commit=$(printf '%s\n' "$status_txt" | sed -nE 's/^commit=//p' | head -1)
+  st_gen=$(printf '%s\n' "$status_txt" | sed -nE 's/^generation=//p' | head -1)
+  st_missing=$(printf '%s\n' "$status_txt" | sed -nE 's/^missing_count=//p' | head -1)
+  st_detail=$(printf '%s\n' "$status_txt" | sed -nE 's/^detail=//p' | head -1)
+  case "$st_state" in
+    updated) ok "上次结果：已更新到提交 ${st_commit:-unknown}（代次 ${st_gen:-?}，时间 ${st_at:-?}）" ;;
+    skipped_in_use) ok "上次结果：因有人在用跳过（时间 ${st_at:-?}${st_detail:+；$st_detail}）" ;;
+    skipped_missing) ok "上次结果：因缺产物未更新 ${st_missing:-?} 个（时间 ${st_at:-?}${st_detail:+；$st_detail}）" ;;
+    skipped_window) ok "上次结果：因不在更新窗口跳过（时间 ${st_at:-?}${st_detail:+；$st_detail}）" ;;
+    failed) ok "上次结果：失败（时间 ${st_at:-?}${st_detail:+；原因：$st_detail}）" ;;
+    running) ok "上次结果：正在运行（开始时间 ${st_at:-?}）" ;;
+    *) ok "上次结果：状态记录格式不认识（state=${st_state:-空}），请检查 $DESKTOP_STATUS" ;;
+  esac
+fi
+
+# G4 固定提醒
+ok "提醒：台式机上不做本地构建/编译——要编译到笔记本上做"
 
 hr "F. 结论"
 if [ "$ANOM" -gt 0 ]; then

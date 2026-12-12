@@ -64,6 +64,8 @@ case "$*" in
   *"test -d /srv/unstable-build-heavy"*) echo "yes"; exit 0 ;;
   *"diff -q"*) echo "diff"; exit 0 ;;
   *store_q*|"*queue.jsonl' 2>/dev/null"*) : ;;
+  *check-desktop-closure.sh*) cat "__T__/desktop-check.out" 2>/dev/null; exit "$(cat "__T__/desktop-check.rc" 2>/dev/null || echo 0)" ;;
+  *weekly-update/status*) if [ -f "__T__/desktop-status.txt" ]; then cat "__T__/desktop-status.txt"; else exit 1; fi ;;
 esac
 # 队列商店路径与内容（按参数细分）
 case "$*" in
@@ -178,6 +180,8 @@ case "$*" in
   *"diff -q"*) echo diff; exit 0 ;;
   *"/srv/unstable-build-heavy/queue.jsonl"*) echo x; exit 0 ;;
   *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+  *check-desktop-closure.sh*) cat "__T__/desktop-check.out" 2>/dev/null; exit "$(cat "__T__/desktop-check.rc" 2>/dev/null || echo 0)" ;;
+  *weekly-update/status*) if [ -f "__T__/desktop-status.txt" ]; then cat "__T__/desktop-status.txt"; else exit 1; fi ;;
 esac
 exit 0
 SSHSHIM
@@ -515,6 +519,94 @@ has "$out" "通路在抖" "反例：横幅超时报通路在抖"
 has "$out" "发布作业将在分发步骤失败" "反例：分发失败后果写明"
 has "$out" "已构建已签名的系统闭包留在本机" "后果含闭包留在本机"
 has "$out" "夜间各段不受影响" "后果界定夜间各段不受影响"
+
+echo "== G 台式机周更准备情况（替身） =="
+# G 段专用替身：前面各段会重建 $T/bin/ssh，这里包一层，只接管台式机状态记录与完整性检查两条命令，
+# 其余转给上一版替身（保存为 ssh.inner）。
+cp "$T/bin/ssh" "$T/bin/ssh.inner"
+cat > "$T/bin/ssh" <<'GDESK'
+#!/usr/bin/env bash
+case "$*" in
+  *check-desktop-closure.sh*) cat "__T__/desktop-check.out" 2>/dev/null; exit "$(cat "__T__/desktop-check.rc" 2>/dev/null || echo 0)" ;;
+  *weekly-update/status*) if [ -f "__T__/desktop-status.txt" ]; then cat "__T__/desktop-status.txt"; else exit 1; fi ;;
+  *) exec "$(dirname "$0")/ssh.inner" "$@" ;;
+esac
+GDESK
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+# 默认：完整性通过、状态记录缺失
+: > "$T/desktop-check.out"; echo 0 > "$T/desktop-check.rc"; rm -f "$T/desktop-status.txt"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "台式机周更准备情况" "G0 新增周更准备情况段"
+has "$out" "2026-12-20 00:00" "G1 下次窗口（周日 17:00 → 下周日 00:00）"
+has "$out" "周更单元尚未启用" "G1b 状态记录缺失 → 尚未启用"
+has "$out" "台式机上不做本地构建/编译" "G1c 固定提醒行"
+has "$out" "完整性：台式机目标闭包全部能从分发服务器取到" "G1d 完整性通过"
+
+out="$(run_pf "$TIMERS_BASE" "2026-12-12 23:00")"
+has "$out" "2026-12-13 00:00" "G2 跨日：周六 23:00 → 次日周日 00:00"
+has "$out" "约 1 小时" "G2b 跨日时长正确"
+
+out="$(run_pf "$TIMERS_BASE" "2026-12-13 03:00")"
+has "$out" "正在进行中" "G3 窗口内 → 显示窗口进行中"
+
+mkdir -p "$T/tree/nixos/modules"; printf 'userName = "placeholder";\n' > "$T/tree/nixos/modules/users.nix"
+git -C "$T/tree" init -q 2>/dev/null; git -C "$T/tree" add -A 2>/dev/null; git -C "$T/tree" -c user.email=t@t -c user.name=t commit -qm base 2>/dev/null || true
+export DESKTOP_CHECK_IDENTITY="$T/desktop-identity.json" DESKTOP_CHECK_RESTORE_IDENTITY="$T/laptop-identity.json"
+printf '{ "userName": "desktopuser", "authorizedKeys": ["ssh-ed25519 AAAA desktop-key-01 desktop@t"] }\n' > "$DESKTOP_CHECK_IDENTITY"
+printf '{ "userName": "placeholder", "authorizedKeys": [] }\n' > "$DESKTOP_CHECK_RESTORE_IDENTITY"
+printf '本周因缺产物未更新：glibc-2.40、gdm\n缺失明细（按包名聚合）：\n  - glibc-2.40：属于顶层包 x\n      路径：/nix/store/bbb-glibc-2.40\n' > "$T/desktop-check.out"
+echo 1 > "$T/desktop-check.rc"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "本周将因缺产物未更新：glibc-2.40、gdm" "G4 缺产物 → 列出清单"
+has "$out" "本周台式机不更新" "G4b 写明后果"
+body_notes=$(printf '%s\n' "$out" | grep -c '\[注意\]')
+concl_notes=$(printf '%s\n' "$out" | grep -oE '有 [0-9]+ 项需注意' | grep -oE '[0-9]+')
+check "G4c 结论注意计数与正文一致" "$body_notes" "${concl_notes:-}"
+has "$out" "路径：/nix/store/bbb-glibc-2.40" "G4d 缺失路径明细带出"
+
+: > "$T/desktop-check.out"; echo 2 > "$T/desktop-check.rc"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "完整性：无法判断" "G5 无法判断 → 如实显示"
+has "$out" "不据此下结论" "G5b 写明不据此下结论"
+
+printf 'state=updated\nat=2026-12-13T01:02:03+08:00\ncommit=abc123\ngeneration=42\n' > "$T/desktop-status.txt"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "已更新到提交 abc123（代次 42" "G6 state=updated 显示提交与代次"
+
+printf 'state=skipped_in_use\nat=2026-12-13T01:00:00+08:00\ndetail=有活动会话\n' > "$T/desktop-status.txt"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "因有人在用跳过" "G7 state=skipped_in_use"
+
+printf 'state=skipped_missing\nat=2026-12-13T01:00:00+08:00\nmissing_count=376\ndetail=GNOME 相关\n' > "$T/desktop-status.txt"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "因缺产物未更新 376 个" "G8 state=skipped_missing 带数量"
+
+printf 'state=failed\nat=2026-12-13T01:00:00+08:00\ndetail=切换失败\n' > "$T/desktop-status.txt"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "上次结果：失败" "G9 state=failed"
+has "$out" "原因：切换失败" "G9b 失败原因带出"
+
+printf 'state=running\nat=2026-12-13T01:00:00+08:00\n' > "$T/desktop-status.txt"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "上次结果：正在运行" "G10 state=running"
+
+echo "== G 补：跳过开关、rc=3 分类、耗时提示 =="
+: > "$T/desktop-check.out"; echo 0 > "$T/desktop-check.rc"; rm -f "$T/desktop-status.txt"
+export SKIP_DESKTOP_CLOSURE=1
+out="$(run_pf "$TIMERS_BASE")"
+unset SKIP_DESKTOP_CLOSURE
+has "$out" "已按 SKIP_DESKTOP_CLOSURE=1 跳过" "G11 跳过开关生效"
+has "$out" "闭包已构建时约 10 分钟" "G11b 开头有预计耗时提示"
+
+printf '✗ 求值台式机目标闭包失败，或闭包不在本机商店里（源码树 /srv/loongarch64nix-src），请等发布作业跑完\n' > "$T/desktop-check.out"
+echo 3 > "$T/desktop-check.rc"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "发布作业尚未按新配置构建台式机闭包" "G12 rc=3 且闭包不在商店 → 明确「尚未构建」而非环境错误"
+lacks "$out" "环境/用法问题" "G12b 不再误报成环境/用法问题"
+
+printf '✗ 不认识的参数：--tmp-tree\n' > "$T/desktop-check.out"; echo 3 > "$T/desktop-check.rc"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "检查脚本还是旧版" "G13 旧脚本缺参数 → 说明等源码树对齐"
 
 echo
 echo "通过 $pass 项，失败 $fail 项"

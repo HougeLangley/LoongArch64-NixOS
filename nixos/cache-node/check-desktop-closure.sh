@@ -12,6 +12,7 @@
 #   bash check-desktop-closure.sh --toplevel PATH    # 直接检查已构建好的系统闭包
 #   bash check-desktop-closure.sh --paths-file FILE  # 只检查文件里列出的 store 路径（自测用）
 #   可选参数：--cache-url URL、--concurrency N、--timeout 秒、--attempts N、--src DIR、
+#            --tmp-tree        # 只读模式：把 <同一提交> 的 nixos/ 归档到临时副本，套身份求值，不动源码树
 #            --identity FILE（台式机身份文件，默认 /root/identity/desktop-identity.json）、
 #            --restore-identity FILE（求值后恢复的笔记本身份，默认 /root/identity/identity.json）、--help
 #
@@ -48,6 +49,7 @@ while [ $# -gt 0 ]; do
     --timeout) TIMEOUT="${2:?--timeout 需要值}"; shift 2 ;;
     --attempts) ATTEMPTS="${2:?--attempts 需要值}"; shift 2 ;;
     --src) SRC="${2:?--src 需要值}"; shift 2 ;;
+    --tmp-tree) TMP_TREE=1; shift ;;
     --identity) DESKTOP_IDENTITY="${2:?--identity 需要值}"; shift 2 ;;
     --restore-identity) RESTORE_IDENTITY="${2:?--restore-identity 需要值}"; shift 2 ;;
     -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -67,13 +69,46 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/check-desktop-closure.XXXXXX")" || die "建不
 trap 'rm -rf "$TMP"' EXIT
 RESULTS="$TMP/results"; mkdir -p "$RESULTS"
 
+# 只读模式（--tmp-tree）：不写真实源码树。复制 nixos/ 到临时目录，并把「有本地改动的跟踪文件」
+# 与 deploy-attr.txt 从 HEAD 恢复成主线版本；求值与套身份全部在副本上做，生产树零写入。
+SRC_REAL="$SRC"
+SRC_HEAD="$(git -C "$SRC_REAL" log -1 --oneline 2>/dev/null)"
+if [ "${TMP_TREE:-0}" = "1" ]; then
+  git -C "$SRC_REAL" rev-parse HEAD >/dev/null 2>&1 || die "只读模式需要源码树是 git 仓库（--src 指向的 $SRC_REAL 不是 git 仓库）"
+  mkdir -p "$TMP/tree"
+  cp -a "$SRC_REAL/nixos" "$TMP/tree/nixos" || die "只读模式：复制源码树 nixos/ 失败"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    mkdir -p "$TMP/tree/$(dirname "$f")"
+    if git -C "$SRC_REAL" show "HEAD:$f" > "$TMP/tree/$f.tmp" 2>/dev/null; then
+      mv "$TMP/tree/$f.tmp" "$TMP/tree/$f"
+    else
+      rm -f "$TMP/tree/$f.tmp"
+    fi
+  done < <(git -C "$SRC_REAL" diff --name-only HEAD -- nixos 2>/dev/null; echo nixos/deploy-attr.txt)
+  # 旧树（HEAD 还没有 deploy-attr.txt）过渡：用工作区那份（若存在），保证副本能取到属性
+  if [ ! -s "$TMP/tree/nixos/deploy-attr.txt" ]; then
+    cp "$SRC_REAL/nixos/deploy-attr.txt" "$TMP/tree/nixos/deploy-attr.txt" 2>/dev/null || true
+  fi
+  SRC="$TMP/tree"
+  echo "ℹ 只读模式：求值在临时副本上做（源码树 HEAD $SRC_HEAD），生产树零写入"
+fi
+
 # 身份切换（只用于「从源码树求值」这一路；--toplevel/--paths-file 不碰源码树身份）：
 #   ① 恢复主线 → ② 套台式机身份 → ③ 求值 → ④ 恢复主线 → ⑤ 有笔记本身份文件就套回并校验。
 restore_identity_files() {
+  if [ "${TMP_TREE:-0}" = "1" ]; then
+    # 只读模式：副本是一次性的，求值后不需要恢复（生产树零写入）。
+    return 0
+  fi
   git -C "$SRC" checkout -- "${IDENTITY_FILES[@]}" 2>/dev/null || return 1
   git -C "$SRC" diff --quiet -- "${IDENTITY_FILES[@]}" 2>/dev/null || return 1
 }
 restore_source_identity() {
+  if [ "${TMP_TREE:-0}" = "1" ]; then
+    RESTORED_DESC="临时副本求值，生产源码树零写入"
+    return 0
+  fi
   restore_identity_files || true
   if [ -s "$RESTORE_IDENTITY" ] && [ -f "$SRC/nixos/scripts/apply-local-identity.sh" ]; then
     if bash "$SRC/nixos/scripts/apply-local-identity.sh" "$SRC/nixos" "$RESTORE_IDENTITY" >/dev/null 2>&1; then
@@ -107,13 +142,14 @@ if [ -z "$PATHS_FILE" ] && [ -z "$TOPLEVEL" ]; then
   command -v nix >/dev/null 2>&1 || die "找不到 nix，无法求值台式机目标闭包"
   [ -d "$SRC/nixos" ] || die "源码树不可读：$SRC/nixos（发布作业会先对齐源码树；也可用 --src 指定）"
   apply_desktop_identity
-  TOPLEVEL="$(NIX_CONFIG="${NIX_CONFIG:-} experimental-features = nix-command flakes" nix eval --raw "$SRC/nixos#$DESKTOP_ATTR" 2>"$TMP/nix-eval.err")"
+  TOPLEVEL="$(cd "$SRC/nixos" && NIX_CONFIG="${NIX_CONFIG:-} experimental-features = nix-command flakes" nix eval --raw ".#$DESKTOP_ATTR" 2>"$TMP/nix-eval.err")"
   eval_rc=$?
   restore_source_identity
   [ "$eval_rc" -eq 0 ] || true   # 求值失败在下面统一处理
   if [ -z "$TOPLEVEL" ] || [ ! -e "$TOPLEVEL" ]; then
     echo "---- 求值报错 ----" >&2
-    grep -vE '^warning: Git tree' "$TMP/nix-eval.err" 2>/dev/null | tail -n 5 >&2
+    grep -vE '^warning: Git tree' "$TMP/nix-eval.err" 2>/dev/null | head -n 10 >&2
+    echo "（↑ 求值报错前 10 行，定位用）" >&2
     die "求值台式机目标闭包失败，或闭包不在本机商店里（源码树 $SRC，属性 $DESKTOP_ATTR）。请在笔记本的发布作业跑完后再执行：对齐会抹掉源码树上的身份回填，闭包哈希随身份变化，别把「闭包不在商店」误当成构建失败"
   fi
 fi
@@ -129,8 +165,7 @@ else
 fi
 [ "${#STORE_PATHS[@]}" -gt 0 ] || die "没有可检查的 store 路径（清单为空或闭包展开为空）"
 
-SRC_HEAD=""
-[ -n "${DESKTOP_ATTR:-}" ] && SRC_HEAD="$(git -C "$SRC" log -1 --oneline 2>/dev/null)"
+[ -n "${SRC_HEAD:-}" ] || { [ -n "${DESKTOP_ATTR:-}" ] && SRC_HEAD="$(git -C "$SRC" log -1 --oneline 2>/dev/null)"; }
 TOTAL="${#STORE_PATHS[@]}"
 
 echo "== 台式机目标闭包完整性检查 =="
