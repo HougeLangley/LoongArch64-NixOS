@@ -70,8 +70,9 @@ chmod 600 /etc/nix/loongarch64nix-unstable-webhook
    - 外部组件缺 API：按上游 packaging 升级对应组件（如 wallet-engine 走 patches 仓 commit 的做法）；
    - 发布类：清缓存/跑 retention/调 `UNSTABLE_MAX_BYTES` 前先核实配额。
 4. **部署**：`nixos-rebuild switch`（queue 由模块 readFile 嵌 store，不 switch 则 nightly 仍用旧表达式）。
-5. **定向重跑**（不必等夜间）：脚本用**系统闭包里的生效副本**（`/srv` 下的旧脚本副本已于
-   2026-12-11 清除，那里只留运行时记录）。生效副本从构建单元里取
+5. **定向重跑**（不必等夜间）：脚本用**系统闭包里的生效副本**（`/srv` 下的旧脚本副本已全部
+   清除——分两次：2026-12-11 清大部分，2026-12-12 清剩余六份与孤儿缓存；那里只留运行时记录、
+   队列副本与告警台账）。生效副本从构建单元里取
    （`UNIT`/`RUNPY` 两行取出后直接用；换系统代次后路径会变，重跑前重新取一次即可）：
    ```bash
    UNIT=$(systemctl cat loongarch64nix-unstable-build.service \
