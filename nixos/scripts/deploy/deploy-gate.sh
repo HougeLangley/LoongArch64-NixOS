@@ -43,7 +43,8 @@ set -uo pipefail
 
 # gate.env（按机器的持久配置，2026-12-12 加）：KEY=VALUE，每行一个，支持注释与空行；支持的键：
 #   DEPLOY_FLAKE（部署树 flake 路径）、DEPLOY_ATTR（配置名）、DEPLOY_DIR（放行状态目录）、
-#   DEPLOY_IDENTITY（身份文件路径，sync 后自动恢复身份与 release 前检查用）。
+#   DEPLOY_IDENTITY（身份文件路径，sync 后自动恢复身份与 release 前检查用）、
+#   DEPLOY_KIND（目标机类型 desktop|laptop，决定是否套用台式机的窗口与「不得本地编译」两道闸）。
 # 优先级：环境变量 > gate.env > 内置默认（环境变量已设时配置不覆盖）。
 # 构建机（笔记本）的 gate.env 应写 DEPLOY_FLAKE=/root/nixos/nixos；台式机不建此文件（用内置默认
 # /root/nixos-git/nixos）。两台机器各自的值见 scripts/deploy/README.md。
@@ -51,7 +52,7 @@ GATE_ENV="${DEPLOY_GATE_ENV:-${DEPLOY_DIR:-/root/deploy}/gate.env}"
 if [ -f "$GATE_ENV" ]; then
   while IFS='=' read -r cfg_key cfg_val; do
     case "$cfg_key" in
-      DEPLOY_FLAKE|DEPLOY_ATTR|DEPLOY_DIR|DEPLOY_IDENTITY)
+      DEPLOY_FLAKE|DEPLOY_ATTR|DEPLOY_DIR|DEPLOY_IDENTITY|DEPLOY_KIND)
         [ -n "${!cfg_key:-}" ] || eval "$cfg_key=\$cfg_val"
         ;;
     esac
@@ -67,6 +68,11 @@ DEPLOY_ATTR="${DEPLOY_ATTR:-loongarch64}"                 # nixosConfigurations 
 # 本地身份文件（不入库；apply-local-identity.sh 读它把用户名/公钥/密码哈希套到部署树）。
 # 存在时：sync 之后若部署树身份被冲掉会自动重新套用；release 前检查部署树是否已回填。
 DEPLOY_IDENTITY="${DEPLOY_IDENTITY:-/root/identity/identity.json}"
+# 目标机类型：desktop（龙芯台式机，受周日窗口与「不得本地编译」两道闸约束）或 laptop（构建机，不受约束）。
+# 未显式配置时按配置名推断：含 laptop 的是构建机，其余按台式机从严处理。
+case "${DEPLOY_KIND:-}" in
+  '') case "$DEPLOY_ATTR" in *laptop*) DEPLOY_KIND=laptop ;; *) DEPLOY_KIND=desktop ;; esac ;;
+esac
 CURRENT_SYSTEM="${DEPLOY_CURRENT_SYSTEM:-/run/current-system}"
 LOCK="$DEPLOY_DIR/deploy.lock"
 HOLDER="$DEPLOY_DIR/deploy.lock.holder"
@@ -110,6 +116,48 @@ eval_closure() {  # 对部署树求值出「原有切换命令实际会切到的
     *) die "求值结果不像系统闭包路径：$out";;
   esac
   echo "$out"
+}
+
+desktop_weekly_window() {  # 台式机更新窗口：每周日 00:00–08:00（本地时间）；在窗口内返回 0
+  local now dow hh
+  now="${DEPLOY_WINDOW_NOW:-$(date +%s)}"
+  case "$now" in ''|*[!0-9]*) return 1 ;; esac
+  dow="$(date -d "@$now" '+%u' 2>/dev/null)" || return 1
+  hh="$(date -d "@$now" '+%H' 2>/dev/null)" || return 1
+  [ "$dow" = "7" ] && [ "$hh" -ge 0 ] && [ "$hh" -lt 8 ]
+}
+
+check_desktop_substitutable() {  # 台式机切换前：nix build --dry-run 列出需要本地构建的包
+  # 返回 0=全部可替代（不需本地构建）；1=需要本地构建（已打印清单）；2=无法判断（保守拒绝）
+  local out rc built names b drv
+  out="$(NIX_CONFIG="${NIX_CONFIG:-} experimental-features = nix-command flakes" nix build --dry-run --no-link \
+        "$DEPLOY_FLAKE#nixosConfigurations.$DEPLOY_ATTR.config.system.build.toplevel" 2>&1)"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "✗ 无法完成可替代性检查（nix build --dry-run 失败）：脚本无法确认这次切换会不会落到本地编译，按保守拒绝。" >&2
+    printf '%s\n' "$out" | grep -vE '^warning: Git tree' | tail -n 8 | sed 's/^/  /' >&2
+    return 2
+  fi
+  built="$(printf '%s\n' "$out" | awk '
+    /will be built:/ { inb=1; next }
+    inb && /^[[:space:]]*\/nix\/store\/[^ ]*\.drv[[:space:]]*$/ { print $1; next }
+    inb && /^[[:space:]]*$/ { inb=0 }
+    { if (inb && $0 !~ /^[[:space:]]*\/nix\/store\//) inb=0 }
+  ')"
+  [ -n "$built" ] || return 0
+  names=""
+  while IFS= read -r drv; do
+    [ -n "$drv" ] || continue
+    b="$(basename "$drv")"
+    b="${b%.drv}"
+    b="${b#*-}"
+    names="$names$b"$'\n'
+  done <<< "$built"
+  names="$(printf '%s' "$names" | sort -u | paste -sd '、' -)"
+  echo "✗ 拒绝切换：台式机不允许本地编译，但目标闭包里有需要本地构建的产物。" >&2
+  echo "  分发服务器尚无这些产物：本周不更新，等下周。清单（按包名聚合）：$names" >&2
+  echo "  处理：先在笔记本上补齐/重新发布这些产物，再在周日窗口内切换。" >&2
+  return 1
 }
 
 # ---- 放行记录：每行  时间<TAB>闭包<TAB>执行人<TAB>状态<TAB>备注 ----
@@ -479,6 +527,25 @@ cmd_revoke() {
 
 cmd_switch() {
   need_operator
+  case "${DEPLOY_KIND:-}" in
+    desktop|laptop) ;;
+    *) die "DEPLOY_KIND 只能是 desktop 或 laptop，收到：$DEPLOY_KIND（可用环境变量或 gate.env 配置）" ;;
+  esac
+  # 台式机的两道闸（2026-12-12 Human 规定：龙芯台式机不做本地编译/构建，只在每周日 00:00–08:00 更新）：
+  # ① 窗口外一律拒绝（不提供绕过开关）；② 台式机切换必须走默认命令，否则无法检查会不会落到本地编译。
+  if [ "$DEPLOY_KIND" = "desktop" ]; then
+    if ! desktop_weekly_window; then
+      echo "✗ 拒绝切换：台式机只允许在每周日 00:00–08:00 更新（Human 规定：龙芯台式机不做本地编译，只在周日窗口内更新；窗口外无例外）。" >&2
+      echo "  现在：$(date '+%F %T %A')；允许窗口：周日 00:00–08:00（本地时间）。" >&2
+      logf switch refused_window - "kind=desktop"
+      exit 2
+    fi
+    if [ ${#CMD[@]} -gt 0 ]; then
+      echo "✗ 拒绝切换：台式机切换必须用默认命令，脚本才能检查「这次切换会不会落到本地编译」；自定义命令无法确认目标闭包。" >&2
+      logf switch refused_desktop_custom "${CLOSURE:-}"
+      exit 2
+    fi
+  fi
   local target="" ev=""
   if [ -n "${CLOSURE:-}" ]; then validate_closure_path "$CLOSURE"; target="$CLOSURE"; fi
   if [ ${#CMD[@]} -gt 0 ] && [ -z "$target" ]; then
@@ -520,7 +587,21 @@ cmd_switch() {
     exit 4
   fi
   echo "✓ 放行记录核对通过：$(release_active "$target")"
-  if [ ${#CMD[@]} -eq 0 ]; then CMD=(nixos-rebuild switch --flake "$DEPLOY_FLAKE#$DEPLOY_ATTR"); fi
+  if [ "$DEPLOY_KIND" = "desktop" ]; then
+    local subs_rc
+    check_desktop_substitutable; subs_rc=$?
+    if [ "$subs_rc" -ne 0 ]; then
+      logf switch refused_local_build "$target" "rc=$subs_rc"
+      exit 2
+    fi
+    echo "✓ 可替代性检查通过：目标闭包不需要本地构建（分发服务器产物齐全，或本机已经具备）"
+  fi
+  if [ ${#CMD[@]} -eq 0 ]; then
+    CMD=(nixos-rebuild switch --flake "$DEPLOY_FLAKE#$DEPLOY_ATTR")
+    # 台式机再加一道硬设置：切换命令本身禁止本地构建（max-jobs 0）。可替代性检查与真正切换之间即使
+    # 有变化（比如检查后缓存产物被清理），命令也会失败而不是在台式机上编译。构建机不加。
+    [ "$DEPLOY_KIND" = "desktop" ] && CMD+=(--max-jobs 0)
+  fi
   CMDLINE="${CMD[*]}"
   if [ "$DRYRUN" = 1 ]; then
     echo "（演练）核对已通过，正式执行时将运行：${CMD[*]}"

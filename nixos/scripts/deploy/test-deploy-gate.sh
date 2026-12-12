@@ -7,13 +7,28 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$HERE/deploy-gate.sh"
+REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
 export DEPLOY_DIR="$T/deploy" DEPLOY_OPERATOR=""
+# 既有用例默认按构建机目标跑（不受台式机的周日窗口与「不得本地编译」两道闸影响）；
+# 台式机两道闸的用例在文末 TW/TS/TI-python 段用 DEPLOY_KIND=desktop 单独覆盖。
+export DEPLOY_KIND=laptop
 mkdir -p "$T/bin"
 cat > "$T/bin/nix" <<'NXSHIM'
 #!/usr/bin/env bash
 if printf "%s" "$*" | grep -q "systemd.timers"; then cat "$TIMERS_JSON" 2>/dev/null; exit 0; fi
+if [ "$1" = "build" ]; then
+  touch __T__/dryrun-called
+  printf '%s\n' "$*" > __T__/dryrun-args
+  if ! printf '%s' "$*" | grep -q "nixosConfigurations\."; then
+    echo "fake nix: build 目标缺 nixosConfigurations 前缀：$*" >&2
+    exit 1
+  fi
+  [ -s "__T__/dryrun.rc" ] && exit "$(cat "__T__/dryrun.rc")"
+  cat "__T__/dryrun.out" 2>/dev/null
+  exit 0
+fi
 touch __T__/eval-called
 [ -s "__T__/eval.rc" ] && exit "$(cat __T__/eval.rc)"
 cat __T__/eval.out
@@ -21,6 +36,7 @@ NXSHIM
 cat > "$T/bin/nixos-rebuild" <<'RBSHIM'
 #!/usr/bin/env bash
 touch __T__/nixos-rebuild-called
+echo "$*" >> __T__/nixos-rebuild-args
 exit 0
 RBSHIM
 cat > "$T/bin/systemctl" <<'SYSCTL'
@@ -518,6 +534,130 @@ printf 'local flake tweak\n' >> "$IDTREE/flake.nix"
 out="$(DEPLOY_FLAKE="$IDTREE" DEPLOY_IDENTITY="$T/no-such-identity.json" "$GATE" sync --operator 甲 -- true 2>&1)"; rc=$?
 check "TI6c 非预期本地改动仍被拦" 2 "$rc"
 has "$out" "未同步到主线的本地内容" "给出漂移清单"
+
+echo "== TW 台式机窗口门禁（仅 desktop 目标；Human 规定：周日 00:00–08:00）=="
+SAT_2100="$(date -d '2026-12-12 21:00' +%s)"
+SUN_0100="$(date -d '2026-12-13 01:00' +%s)"
+SUN_0759="$(date -d '2026-12-13 07:59' +%s)"
+SUN_0800="$(date -d '2026-12-13 08:00' +%s)"
+E="/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-nixos-system-test-E"
+eval_is "$E"
+# release（登记）不受窗口限制：周六夜里照样能登记
+out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SAT_2100" "$GATE" release --closure "$E" --operator 甲 --accept-timer-catchup 2>&1)"; rc=$?
+check "TW1 release 不受窗口限制（周六登记成功）" 0 "$rc"
+# 窗口外切换：拒绝，且发生在求值/拿锁之前
+rm -f "$T/eval-called" "$T/nixos-rebuild-called" "$T/marker"
+out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SAT_2100" "$GATE" switch --operator 甲 --accept-timer-catchup 2>&1)"; rc=$?
+check "TW2 窗口外 switch 被拒" 2 "$rc"
+has "$out" "窗口外无例外" "提示写明窗口外无例外"
+has "$out" "周日 00:00–08:00" "提示写明允许窗口"
+[ -e "$T/eval-called" ] && bad "TW2 拒绝前却去求值了" || ok "TW2 拒绝发生在求值之前（没有碰部署树）"
+aud "action=switch.*result=refused_window"
+# 窗口右边界 08:00 已经出窗口
+out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SUN_0800" "$GATE" switch --operator 甲 --accept-timer-catchup 2>&1)"; rc=$?
+check "TW3 周日 08:00 已出窗口（拒绝）" 2 "$rc"
+has "$out" "窗口外无例外" "边界时刻按窗口外处理"
+# 窗口内且全部可替代：演练走通
+rm -f "$T/dryrun.out" "$T/dryrun.rc"; eval_is "$E"
+out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SUN_0759" "$GATE" switch --operator 甲 --accept-timer-catchup --dry-run 2>&1)"; rc=$?
+check "TW4 周日窗口内（07:59）且全部可替代：演练走通" 0 "$rc"
+has "$out" "可替代性检查通过" "打印可替代性检查通过"
+has "$out" "（演练）" "是演练"
+[ -e "$T/nixos-rebuild-called" ] && bad "TW4 演练却执行了切换" || ok "TW4 演练没有执行切换"
+# 笔记本目标不受窗口限制
+out="$(DEPLOY_KIND=laptop DEPLOY_WINDOW_NOW="$SAT_2100" "$GATE" switch --operator 甲 --accept-timer-catchup --dry-run 2>&1)"; rc=$?
+check "TW5 笔记本目标窗口外不受限" 0 "$rc"
+
+echo "== TS 台式机可替代性检查（需要本地构建就拒绝并列出清单）=="
+F2="/nix/store/ffffffffffffffffffffffffffffffff-nixos-system-test-F"
+eval_is "$F2"
+"$GATE" release --closure "$F2" --operator 甲 --accept-timer-catchup >/dev/null 2>&1
+cat > "$T/dryrun.out" <<'EOF'
+these 2 derivations will be built:
+  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-qq-3.2.35.drv
+  /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-wechat-4.1.13.drv
+
+EOF
+out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SUN_0100" "$GATE" switch --operator 甲 --accept-timer-catchup --dry-run 2>&1)"; rc=$?
+check "TS1 需本地构建：拒绝" 2 "$rc"
+has "$out" "需要本地构建" "说明需要本地构建"
+has "$out" "本周不更新，等下周" "提示本周不更新"
+has "$out" "qq-3.2.35" "清单含 qq 包名"
+has "$out" "wechat-4.1.13" "清单含 wechat 包名"
+[ -e "$T/dryrun-called" ] && ok "确实做了 dry-run 检查" || bad "没做 dry-run 检查"
+grep -qF "nixosConfigurations.loongarch64.config.system.build.toplevel" "$T/dryrun-args" \
+  && ok "可替代性检查用的是 nixosConfigurations 下的目标闭包属性" || bad "可替代性检查的 dry-run 目标属性不对"
+[ -e "$T/nixos-rebuild-called" ] && bad "TS1 拒绝了却执行了切换" || ok "TS1 没有执行切换"
+aud "action=switch.*result=refused_local_build"
+# dry-run 本身失败：不能当成「可替代」，保守拒绝
+printf '1\n' > "$T/dryrun.rc"
+out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SUN_0100" "$GATE" switch --operator 甲 --accept-timer-catchup --dry-run 2>&1)"; rc=$?
+check "TS2 dry-run 失败：保守拒绝" 2 "$rc"
+has "$out" "无法完成可替代性检查" "说明无法判断并拒绝"
+rm -f "$T/dryrun.rc" "$T/dryrun.out"
+# 全部可替代：演练走通
+eval_is "$F2"
+out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SUN_0100" "$GATE" switch --operator 甲 --accept-timer-catchup --dry-run 2>&1)"; rc=$?
+check "TS3 全部可替代：演练走通" 0 "$rc"
+has "$out" "不需要本地构建" "说明不需要本地编译"
+# 台式机自定义命令无法确认目标闭包：拒绝
+rm -f "$T/marker"
+out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SUN_0100" "$GATE" switch --operator 甲 --accept-timer-catchup --closure "$F2" -- sh -c "touch $T/marker" 2>&1)"; rc=$?
+check "TS4 台式机自定义命令被拒" 2 "$rc"
+has "$out" "自定义命令" "说明自定义命令无法确认目标"
+[ -e "$T/marker" ] && bad "TS4 命令被执行了" || ok "TS4 没有执行命令"
+# 笔记本目标：即使 dry-run 说会构建也不受影响
+printf 'these 1 derivations will be built:\n  /nix/store/cccccccccccccccccccccccccccccccc-foo-1.0.drv\n\n' > "$T/dryrun.out"
+out="$(DEPLOY_KIND=laptop DEPLOY_WINDOW_NOW="$SAT_2100" "$GATE" switch --operator 甲 --accept-timer-catchup --closure "$F2" --dry-run 2>&1)"; rc=$?
+check "TS5 笔记本目标不受可替代性检查约束" 0 "$rc"
+has "$out" "（演练）" "笔记本目标照常演练"
+rm -f "$T/dryrun.out"
+
+echo "== TMc 切换命令硬设置：台式机带 --max-jobs 0（禁止本地构建），笔记本不带 =="
+G3="/nix/store/99999999999999999999999999999999-nixos-system-test-G"
+H3="/nix/store/88888888888888888888888888888888-nixos-system-test-H"
+eval_is "$G3"; "$GATE" release --closure "$G3" --operator 甲 --accept-timer-catchup >/dev/null 2>&1
+rm -f "$T/nixos-rebuild-args" "$T/dryrun.out" "$T/dryrun.rc"
+out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SUN_0100" "$GATE" switch --operator 甲 --accept-timer-catchup 2>&1)"; rc=$?
+check "TMc1 台式机窗口内、可替代时真正切换走通" 0 "$rc"
+grep -q -- "--max-jobs 0" "$T/nixos-rebuild-args" 2>/dev/null \
+  && ok "TMc1 台式机切换命令带 --max-jobs 0（硬禁止本地构建）" || bad "TMc1 台式机切换命令没带 --max-jobs 0"
+grep -q "switch --flake" "$T/nixos-rebuild-args" 2>/dev/null \
+  && ok "TMc1 仍是默认的 nixos-rebuild switch --flake" || bad "TMc1 切换命令不对"
+eval_is "$H3"; "$GATE" release --closure "$H3" --operator 甲 --accept-timer-catchup >/dev/null 2>&1
+rm -f "$T/nixos-rebuild-args"
+out="$(DEPLOY_KIND=laptop DEPLOY_WINDOW_NOW="$SAT_2100" "$GATE" switch --operator 甲 --accept-timer-catchup 2>&1)"; rc=$?
+check "TMc2 笔记本目标真正切换走通" 0 "$rc"
+grep -q -- "--max-jobs" "$T/nixos-rebuild-args" 2>/dev/null \
+  && bad "TMc2 笔记本切换命令被误加了 max-jobs 限制" || ok "TMc2 笔记本切换命令不带 --max-jobs（构建机允许本地构建）"
+
+echo "== TI2 本地身份回填不依赖 python3（台式机没有 python3）=="
+IDT2="$T/idtree2"
+mkdir -p "$IDT2/modules/desktop"
+printf '{\n  userName = "user";\n  adminKeys = [ ];\n  passwordHash = "$6$orig$orig";\n}\n' > "$IDT2/modules/users.nix"
+printf '{\n  home-manager.users.user = { };\n}\n' > "$IDT2/configuration.nix"
+printf '{\n  home.username = "user";\n  home.homeDirectory = "/home/user";\n}\n' > "$IDT2/modules/home.nix"
+printf '{\n  user = "user";\n}\n' > "$IDT2/modules/desktop/gnome.nix"
+printf '{ "userName": "fixture-user", "authorizedKeys": ["ssh-ed25519 AAAAC3Nza fixture@test"], "passwordHash": "$6$newhash$new" }\n' > "$T/id2.json"
+mkdir -p "$T/toolbin"
+for c in bash mktemp grep sed awk wc head rm mv cat; do
+  p="$(command -v "$c")"
+  [ -n "$p" ] && ln -sf "$p" "$T/toolbin/$c"
+done
+[ -z "$(env PATH="$T/toolbin" command -v python3 2>/dev/null)" ] && ok "TI2 测试 PATH 里确实没有 python3" || bad "TI2 测试 PATH 里还有 python3"
+out="$(env PATH="$T/toolbin" bash "$REPO_ROOT/nixos/scripts/apply-local-identity.sh" "$IDT2" "$T/id2.json" 2>&1)"; rc=$?
+check "TI2 无 python3 的 PATH 下身份回填成功" 0 "$rc"
+has "$out" "authorizedKeys=1 条" "打印套用结果（不泄露公钥内容）"
+grep -q 'userName = "fixture-user"' "$IDT2/modules/users.nix" && ok "users.nix 用户名已套用" || bad "users.nix 用户名没套用"
+grep -qF 'ssh-ed25519 AAAAC3Nza fixture@test' "$IDT2/modules/users.nix" && ok "users.nix 公钥已写入" || bad "users.nix 公钥没写入"
+grep -qF 'passwordHash = "$6$newhash$new";' "$IDT2/modules/users.nix" && ok "users.nix 密码哈希已替换" || bad "users.nix 密码哈希没替换"
+grep -q 'home-manager.users.fixture-user' "$IDT2/configuration.nix" && ok "configuration.nix home-manager 已改" || bad "configuration.nix 没改"
+grep -q 'home.username = "fixture-user"' "$IDT2/modules/home.nix" && ok "home.nix 用户名已改" || bad "home.nix 用户名没改"
+grep -q 'user = "fixture-user"' "$IDT2/modules/desktop/gnome.nix" && ok "gnome.nix 自动登录已改" || bad "gnome.nix 没改"
+printf '{ "authorizedKeys": [] }\n' > "$T/id2-bad.json"
+out="$(env PATH="$T/toolbin" bash "$REPO_ROOT/nixos/scripts/apply-local-identity.sh" "$IDT2" "$T/id2-bad.json" 2>&1)"; rc=$?
+check "TI2 反例：身份文件缺 userName → 拒绝" 1 "$rc"
+has "$out" "没有 userName" "说明拒绝原因"
 
 
 echo

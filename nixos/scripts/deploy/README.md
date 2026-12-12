@@ -13,7 +13,7 @@
 
 两台机器共用同一份脚本，但部署树在不同位置——脚本启动时读一个按机器的配置文件，避免「靠人记得 export」：
 
-- 位置与格式：`/root/deploy/gate.env`，`KEY=VALUE` 每行一个，支持注释与空行。支持的键：`DEPLOY_FLAKE`（部署树 flake 路径）、`DEPLOY_ATTR`（配置名）、`DEPLOY_DIR`（放行状态目录）、`DEPLOY_IDENTITY`（本地身份文件路径，默认 `/root/identity/identity.json`）。
+- 位置与格式：`/root/deploy/gate.env`，`KEY=VALUE` 每行一个，支持注释与空行。支持的键：`DEPLOY_FLAKE`（部署树 flake 路径）、`DEPLOY_ATTR`（配置名）、`DEPLOY_DIR`（放行状态目录）、`DEPLOY_IDENTITY`（本地身份文件路径，默认 `/root/identity/identity.json`）、`DEPLOY_KIND`（目标机类型 `desktop` 或 `laptop`，决定是否套用台式机的两道闸；未配时按配置名推断，含 `laptop` 的算构建机、其余按台式机从严）。
 - 优先级：**环境变量 > gate.env > 内置默认**（环境变量已设时配置不覆盖；测试可用 `DEPLOY_GATE_ENV` 改配置文件位置）。
 - **两台机器各自的值**：台式机 `/root/nixos-git/nixos`（不建 gate.env，用内置默认即可）；构建机（笔记本）`/root/nixos/nixos`（需建 gate.env 写入 `DEPLOY_FLAKE=/root/nixos/nixos`，由执行卡落地）。
 - 配置文件里的 `DEPLOY_FLAKE` 若不是 git 仓库（或其父目录不是），脚本会明确拒绝并提示当前取值、配置文件路径与 README 位置。
@@ -107,8 +107,9 @@ bash nixos/scripts/deploy/test-deploy-gate.sh      # 退出码 0 = 全部通过�
     「✓ 已重新套用本地身份（<身份文件>）」；套用失败 → 同步以退出码 2 结束、审计记 `sync identity_apply_failed`，
     不假装成功；
   - 没回填且身份文件不存在 → 只如实说明「未发现身份文件…未套用」（不影响同步本身），release 时仍会被第二道拦住。
-- 为什么先检查再套用：套用脚本需要 python3，台式机没有 python3；但台式机的部署树平时已回填，正常 sync 不会触发
-  套用。只有身份真被冲掉时才需要套用——此时失败并停下是对的，不要带着丢失身份的状态继续。
+- 为什么先检查再套用：套用脚本用纯 bash/awk/sed 解析身份文件与改写配置（**不依赖 python3**，台式机没有
+  python3 也能跑），但只在身份真被冲掉时才需要写文件；正常 sync 只做确认，不产生任何改动。套用失败时
+  失败并停下是对的，不要带着丢失身份的状态继续。
 
 **第二道：release 之前检查**
 
@@ -119,6 +120,30 @@ bash nixos/scripts/deploy/test-deploy-gate.sh      # 退出码 0 = 全部通过�
   `bash <部署树>/scripts/apply-local-identity.sh <部署树> <身份文件>`。
 - 两台机器当前布局：台式机部署树 `/root/nixos-git/nixos`、身份文件 `/root/identity/identity.json`；
   构建机部署树 `/root/nixos/nixos`（由 `gate.env` 指定）、身份文件 `/root/identity/identity.json`。
+
+## 台式机的两道闸：周日窗口 + 不得本地编译（2026-12-12 加）
+
+**规定出处**：Human 2026-12-12 定——龙芯台式机不做本地构建/编译，需要编译的软件都在龙芯笔记本上构建并
+分发到分发服务器；台式机只在每周日 00:00–08:00 更新，窗口外无例外。放行脚本是切换前的最后一道闸，所以
+对 `DEPLOY_KIND=desktop` 的目标加两道检查（构建机 `DEPLOY_KIND=laptop` 不受影响）。
+
+**第一道：窗口门禁**
+
+- 只在**周日 00:00–08:00**（本地时间；00:00 含、08:00 不含）允许 `switch`；窗口外直接拒绝（退出码 2），
+  提示写明规定要点与「窗口外无例外」，审计记 `switch refused_window`。
+- **没有绕过开关**：`release`（登记放行）不受窗口限制，只有 `switch` 受限；故障恢复的 `bypass` 仍必须
+  写原因并进审计——它不是窗口例外，用它在窗口外切换会留下审计记录。
+
+**第二道：不得落到本地编译**
+
+- 台式机 `switch` 前对目标闭包执行 `nix build --dry-run`（只求值与判断可替代性，不构建）：输出里若有
+  「will be built」的派生项，说明分发服务器缺这些产物、切下去会本地编译 → 拒绝（退出码 2）并按包名
+  聚合列出清单，提示「分发服务器尚无这些产物：本周不更新，等下周」，审计记 `switch refused_local_build`。
+- dry-run 本身失败（网络/求值错误）时按「无法判断」保守拒绝，不赌。
+- 台式机只允许默认切换命令（`nixos-rebuild switch --flake …`）：自定义命令无法求值目标闭包、也就无法做
+  可替代性检查，直接拒绝（审计记 `switch refused_desktop_custom`）。
+- **切换命令本身硬禁止本地构建**：台式机目标的默认命令会带上 `--max-jobs 0`（构建机不带）。可替代性检查
+  与真正切换之间即使有变化（比如检查后分发服务器的产物被清理），命令也会失败而不是在台式机上编译。
 
 ## 定时器补跑检查（release/switch 之前，2026-12-12 加）
 
