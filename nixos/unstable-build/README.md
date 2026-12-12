@@ -155,6 +155,48 @@ python3 run.py --rev <rev> --queue-complete
   再同步数据层（nar/）。方向与新增的「先数据后索引」（#94）相反，两种顺序各自安全。
 - 测试：`python3 test-retention.py`（含预算体面停止/跨段不重复/完结判定/最后一段告警等用例）。
 
+## 运行前预检清单（列全机器定时器与并行作业）
+
+> 教训：首夜运行（2026-12-12 凌晨）的预检只列了自己关心的四个新管线定时器，漏了构建机上原有的
+> 每日作业——它与第 1 段并行约 236 分钟（可用内存一度降到 8–10G，所幸零失败）。下一次预检按本清单来。
+
+**1. 列全机器定时器**（在构建机上，只读）：
+
+```bash
+systemctl list-timers --all --no-pager
+```
+
+实测（2026-12-11 21:4x 只读核对）共 12 个，与夜间时段（00:00–05:47）可能重叠的逐个标出：
+
+| 定时器 | 触发 | 与新管线的关系 |
+|---|---|---|
+| nix-gc | 每日 00:00 | 并行：Nix store 垃圾回收 |
+| loongarch64nix-publish | 00:00 起随机延迟 ≤30 分钟 | **并行：旧每日发布作业，一次约 5 小时**（首夜即与段 1 重叠 236 分钟的正是它） |
+| loongarch64nix-unstable-rev-check | 00:30 | 新管线：版本检查 |
+| loongarch64nix-unstable-build | 01:00 | 新管线：段 1 |
+| loongarch64nix-check-updates | 02:30 | 并行：上游版本巡检（每日） |
+| loongarch64nix-update | 04:00 | 并行：配方更新（上次 2026-12-06 触发，非每日） |
+| loongarch64nix-gc | 05:00 | 并行：管线 GC（上次 2026-12-06 触发，非每日） |
+| loongarch64nix-unstable-build-cont1 | 07:30 | 新管线：段 2 |
+| logrotate | 09:00 | 系统日志轮转 |
+| loongarch64nix-unstable-build-cont2 | 13:02 | 新管线：段 3 |
+| fstrim / systemd-tmpfiles-clean | 每周一 / 每日 | 系统级，与构建无冲突 |
+
+**2. 核对项**（可直接复制；前两条看锁是否空闲——构建锁由段单元里的 run.py 进程以 flock 独占持有，
+锁文件本身永远是 0 字节，看大小没用）：
+
+```bash
+systemctl is-active loongarch64nix-unstable-build.service loongarch64nix-unstable-build-cont1.service loongarch64nix-unstable-build-cont2.service
+pgrep -af 'unstable-run|run.py'                             # 有没有持锁的构建进程
+df -h / /nix                                                # 磁盘余量
+free -h                                                     # 可用内存
+ls -l /etc/nix/loongarch64nix-unstable-webhook              # 告警接线文件在位（只看存在与权限，不回显内容）
+flock -n /srv/unstable-build/lock -c 'echo 空闲' || echo 被占用   # 直接探锁（注意：空闲时会瞬间取得锁，非纯只读）
+```
+
+**原则**：发现并行作业时把它记为混杂因素，**不擅自停掉生产作业**（loongarch64nix-publish 是对外
+发布，停它等于停服务）；新管线的失败处理见下节。
+
 ## 失败告警与处理（#81，重要）
 - 构建失败：`run.py` 每包 `status=fail` 后调用 `notify-failure.sh` → `/srv/unstable-build/failures.jsonl|md` + journal `ALERT`
   +（若配置）webhook；发布/保留/服务失败由服务脚本 `trap ERR` 走同一入口。
