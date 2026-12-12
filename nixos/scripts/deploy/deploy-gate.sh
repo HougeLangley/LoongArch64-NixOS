@@ -186,6 +186,7 @@ while [ $# -gt 0 ]; do
     --reason) REASON="${2:?--reason 需要值}"; shift 2;;
     --wait) WAIT="${2:?--wait 需要秒数}"; shift 2;;
     --discard-local) DISCARD_LOCAL=1; shift;;
+    --accept-timer-catchup) ACCEPT_TIMER_CATCHUP=1; shift;;
     --dry-run) DRYRUN=1; shift;;
     --) shift; CMD=("$@"); break;;
     -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
@@ -233,6 +234,72 @@ run_cmd() {  # 真正执行被包装的命令；返回它的退出码
   "${CMD[@]}"
 }
 
+# 定时器补跑检查（2026-12-12 加）：切换会激活/重激活目标闭包的定时器；
+# Persistent=true 的定时器若「上次触发早于最近一个应触发时刻」，systemd 激活时会立刻补跑，
+# 可能覆盖刚做的切换（实例：2026-12-12 17:50，时点从周日 04:00 改到 18:00 后，update.timer
+# 随切换激活时立刻补跑，自动切换覆盖了手工切换）。
+# 判定（三条任一即按会补跑告警，保守）：
+#   ① 目标闭包里新启用（当前系统没有）的 Persistent 定时器；
+#   ② 日历时点有变更（目标闭包的 OnCalendar ≠ 当前系统的 OnCalendar）→ 戳必早于时点变更；
+#   ③ 上次触发戳 + 一个周期（从日历粗推：每日 1440/每周 10080 分钟）< 现在；
+#   读不到戳或日历形态未知 → 按会补跑处理（保守）。
+# 无 --accept-timer-catchup 时检出即拒绝（退出 2）；带参数则继续并把确认记入审计。
+check_timer_catchup() {
+  local tjson catchup="" name cal pers wanted now_s rc_log
+  local cur_cal verdict is_c stamp_raw stamp_s period
+  tjson=$(nix eval --json "$DEPLOY_FLAKE#nixosConfigurations.$DEPLOY_ATTR.config.systemd.timers" --apply \
+    "t: builtins.mapAttrs (_: v: { cal = v.timerConfig.OnCalendar or \"\"; pers = v.timerConfig.Persistent or false; wanted = builtins.elem \"timers.target\" (v.wantedBy or []); }) t" 2>/dev/null)
+  rc_log=$?
+  if [ "$rc_log" != 0 ] || [ -z "$tjson" ]; then
+    echo "⚠ 无法判断定时器补跑风险：定时器清单求值失败（exit $rc_log${tjson:+，末行：$(printf '%s' "$tjson" | tail -1)}）" >&2
+    if [ "${ACCEPT_TIMER_CATCHUP:-0}" != "1" ]; then
+      echo "✗ 拒绝继续：无法确认是否会立刻补跑（清单求不出恰是最该拦的时刻）。确认接受后加 --accept-timer-catchup 重试" >&2
+      return 1
+    fi
+    logf timer_catchup accepted - "定时器清单求值失败，已确认接受未知风险"
+    return 0
+  fi
+  now_s=$(date +%s)
+  while IFS=$'\t' read -r name cal pers wanted; do
+    [ "$pers" = "True" ] || continue
+    [ "$wanted" = "1" ] || continue
+    cur_cal=$(systemctl show "$name.timer" -p OnCalendar 2>/dev/null | sed 's/^[A-Za-z]*=//')
+    stamp_s=""
+    stamp_raw=$(systemctl show "$name.timer" -p LastTriggerUSec 2>/dev/null || true)
+    case "$stamp_raw" in *" "*) stamp_s=$(date -d "$stamp_raw" +%s 2>/dev/null || true);; esac
+    period=unknown
+    case "$cal" in
+      daily|daily\ *) period=1440 ;;
+      weekly|weekly\ *) period=10080 ;;
+      Sun\ *|Mon\ *|Tue\ *|Wed\ *|Thu\ *|Fri\ *|Sat\ *) period=10080 ;;
+      *-*-*\ *:*:*) period=1440 ;;
+      *) period=unknown ;;
+    esac
+    verdict=""; is_c=0
+    if [ -z "$stamp_s" ]; then verdict="目标机读不到上次触发戳，按会补跑处理（保守）"; is_c=1
+    elif [ -z "$cur_cal" ] || [ "$cur_cal" != "$cal" ]; then verdict="日历时点有变更（当前系统：${cur_cal:-无} → 目标：$cal），上次触发早于时点变更"; is_c=1
+    elif [ "$period" = "unknown" ]; then verdict="日历形态未知，按会补跑处理（保守）"; is_c=1
+    elif [ "$((stamp_s + period * 60))" -lt "$now_s" ]; then verdict="上次触发 $(date -d "@$stamp_s" 2>/dev/null) 早于最近应触发时刻（周期约 $period 分钟）"; is_c=1
+    fi
+    [ "$is_c" = 1 ] && catchup="$catchup
+  - $name：$verdict"
+  done < <(printf '%s' "$tjson" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+for n, v in sorted(d.items()):
+    print(f\"{n}\t{v.get('cal','')}\t{v.get('pers', False)}\t{1 if 'timers.target' in v.get('wantedBy', []) else 0}\")
+")
+  [ -z "$catchup" ] && return 0
+  echo "⚠ 检出会立刻补跑的 Persistent 定时器（激活时可能覆盖刚做的切换）：$catchup" >&2
+  if [ "${ACCEPT_TIMER_CATCHUP:-0}" != "1" ]; then
+    echo "✗ 拒绝继续：先处理上述定时器（stop 对应 timer/处理触发戳），或确认接受后加 --accept-timer-catchup 重试" >&2
+    return 1
+  fi
+  logf timer_catchup accepted - "已确认接受会补跑的定时器"
+  echo "⚠ 已确认接受定时器补跑（记入审计）"
+  return 0
+}
+
 cmd_release() {
   need_operator
   [ -n "$CLOSURE" ] || die "release 需要 --closure <系统闭包路径>"
@@ -255,6 +322,7 @@ cmd_release() {
   else
     ev_line=" | 核验：未提供试启动证据文件"
   fi
+  check_timer_catchup || exit 2
   local line; line="$(printf '%s\t%s\t%s\tACTIVE\t%s%s%s' "$(now)" "$CLOSURE" "$OPERATOR" "${NOTE:-}" "${EVIDENCE:+ | 证据：$EVIDENCE}" "$ev_line")"
   if [ "$DRYRUN" = 1 ]; then echo "（演练）将写入放行记录：$line"; return 0; fi
   echo "$line" >> "$RELEASES"
@@ -298,6 +366,7 @@ cmd_switch() {
       logf switch refused_crosscheck "$target" "evaluated=$ev"
       exit 2
     fi
+  check_timer_catchup || exit 2
     target="$ev"
   else
     echo "! 注意：你给了自定义命令，脚本无法知道这条命令会切到哪里。" >&2
@@ -359,6 +428,12 @@ cmd_simple() {  # sync / gc：只加锁与留痕
     exit 0
   fi
   CMDLINE="${CMD[*]-}"; write_holder "$1"
+  # 2026-12-12 加：同步命令里的 git 操作显式指向配置解析出的部署树，
+  # 不再依赖调用者的当前目录（今晚实测：构建机上不 cd 到部署树，sync 里的 git push
+  # 会打到别的仓库/失败）。被包装的命令运行前先 cd 到部署树；命令结束后回原目录。
+  if [ "$1" = sync ]; then
+    CMD=(bash -c "cd '$DEPLOY_FLAKE' && ${CMD[*]}")
+  fi
   # 部署树本地状态检查（2026-12-11 的教训：部署树上有五个只在本机的提交，对齐主线时被整体冲掉，
   # 系统里回来了 Human 明确不要的旧入口）：只对 sync 生效（gc 不动部署树，switch 不改部署树内容）。
   if [ "$1" = sync ]; then

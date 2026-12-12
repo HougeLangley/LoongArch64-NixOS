@@ -8,10 +8,44 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$HERE/deploy-gate.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+
 export DEPLOY_DIR="$T/deploy" DEPLOY_OPERATOR=""
 mkdir -p "$T/bin"
-printf '#!/usr/bin/env bash\ntouch %s/eval-called\n[ -s "%s/eval.rc" ] && exit "$(cat %s/eval.rc)"\ncat %s/eval.out\n' "$T" "$T" "$T" "$T" > "$T/bin/nix"
-printf '#!/usr/bin/env bash\ntouch %s/nixos-rebuild-called\nexit 0\n' "$T" > "$T/bin/nixos-rebuild"
+cat > "$T/bin/nix" <<'NXSHIM'
+#!/usr/bin/env bash
+if printf "%s" "$*" | grep -q "systemd.timers"; then cat "$TIMERS_JSON" 2>/dev/null; exit 0; fi
+touch __T__/eval-called
+[ -s "__T__/eval.rc" ] && exit "$(cat __T__/eval.rc)"
+cat __T__/eval.out
+NXSHIM
+cat > "$T/bin/nixos-rebuild" <<'RBSHIM'
+#!/usr/bin/env bash
+touch __T__/nixos-rebuild-called
+exit 0
+RBSHIM
+cat > "$T/bin/systemctl" <<'SYSCTL'
+#!/usr/bin/env bash
+case "$*" in
+  *OnCalendar*)
+    cat "$CURCAL" 2>/dev/null
+    exit 0 ;;
+  *LastTriggerUSec*)
+    t="${2%%.*}"
+    e=$(grep -F "$t" "$STAMPS" 2>/dev/null | awk '{print $2}')
+    [ -n "$e" ] && date -d "@$e" "+%a %Y-%m-%d %H:%M:%S %Z"
+    exit 0 ;;
+esac
+exit 0
+SYSCTL
+sed -i "s|__T__|$T|g" "$T/bin/nix" "$T/bin/nixos-rebuild" "$T/bin/systemctl"
+chmod +x "$T/bin/nix" "$T/bin/nixos-rebuild" "$T/bin/systemctl"
+echo "SHIM 尺寸: $(wc -c < "$T/bin/nix" 2>&1)" >> /tmp/nx221-sizes.txt
+export STAMPS="$T/stamps.tsv" TIMERS_JSON="$T/timers.json"
+export CURCAL="$T/curcal.txt"
+printf 'Sun *-*-* 18:00:00\n' > "$CURCAL"
+printf '%s\n' '{"loongarch64nix-update":{"cal":"Sun *-*-* 18:00:00","pers":true,"wantedBy":["timers.target"]}}' > "$TIMERS_JSON"
+# 默认戳：一小时前（周期内、无补跑）——个别用例按场景覆盖
+printf 'loongarch64nix-update\t%s\n' "$(date -d '1 hour ago' +%s)" > "$STAMPS"
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH"
 # 部署树：一个真正的临时 git 仓库（带裸 origin），供部署树本地状态检查用
@@ -258,6 +292,64 @@ check "gate.env 指向非 git 目录被拒" 2 "$rc"
 has "$out" "不是 git 仓库" "有明确拒绝输出"
 has "$out" "README.md" "提示里指向 README"
 unset DEPLOY_GATE_ENV
+
+# 定时器补跑检查（2026-12-12 加）：三种情况 + 显式确认 + 求值失败保守拒绝
+# 机制：timers.json 的 cal = 目标闭包的日历；systemctl 的 OnCalendar = 当前系统的日历；
+#       两者不同 → 时点变更 → 上次触发戳必早于变更 → 按补跑告警
+mk_cal() { printf '%s\n' "$1" > "$CURCAL"; }           # 当前系统的日历（systemctl 替身读取）
+mk_stamp() { printf 'loongarch64nix-update\t%s\n' "$(date -d "$1" +%s)" > "$STAMPS"; }
+
+echo "== TA 日历时点变更（04:00→18:00）：告警且无确认参数时拒绝 =="
+mk_cal "Sun *-*-* 04:00:00"
+mk_stamp "6 days ago"
+unset ACCEPT_TIMER_CATCHUP
+out="$("$GATE" release --closure "$A" --operator 甲 --note n1 2>&1)"; rc=$?
+check "TA 检出补跑时拒绝登记" 2 "$rc"
+has "$out" "会立刻补跑" "有醒目告警"
+has "$out" "--accept-timer-catchup" "提示确认参数"
+[ -f "$DEPLOY_DIR/smoke-ok.txt" ] && ok "拒绝未写放行记录" || bad "拒绝却写了放行记录"
+out="$("$GATE" release --closure "$A" --operator 甲 --note n2 --accept-timer-catchup 2>&1)"; rc=$?
+check "TA 带确认参数后放行" 0 "$rc"
+aud "timer_catchup.*accepted"
+
+echo "== TB 日历无变更（戳较新）：不告警不拦 =="
+mk_cal "Sun *-*-* 18:00:00"
+mk_stamp "1 hour ago"
+unset ACCEPT_TIMER_CATCHUP
+out="$("$GATE" release --closure "$A" --operator 甲 --note n3 2>&1)"; rc=$?
+check "TB 日历一致且戳较新时不拦" 0 "$rc"
+echo "$out" | grep -q "会立刻补跑" && bad "TB 误告警" || ok "TB 无补跑告警"
+
+echo "== TC 目标机读不到戳：保守按会补跑处理 =="
+mk_cal "Sun *-*-* 18:00:00"
+printf 'loongarch64nix-update	
+' > "$STAMPS"
+out="$("$GATE" release --closure "$A" --operator 甲 --note n4 2>&1)"; rc=$?
+check "TC 读不到戳按保守拒绝" 2 "$rc"
+has "$out" "按会补跑处理（保守）" "有保守口径提示"
+unset STAMPS TIMERS_JSON CURCAL
+
+# 同步命令在部署树内执行（2026-12-12 加）：不依赖调用者的当前目录
+echo "== T224 同步命令 cd 到部署树：不依赖调用者当前目录 =="
+out="$(cd /tmp && DEPLOY_FLAKE="$T/tree/nixos" "$GATE" sync --operator 甲 --discard-local -- pwd 2>&1)"; rc=$?
+check "T224 sync 带命令走通（退出码 0）" 0 "$rc"
+echo "$out" | grep -qF "$T/tree/nixos" && ok "T224 命令在部署树内执行（pwd 指向部署树）" || bad "T224 命令不在部署树内执行"
+aud "action=sync.*result=ok"
+
+# 求值失败（清单求不出）→ 无法判断补跑风险 → 保守拒绝；带确认参数 → 放行并记审计
+echo "== TD 定时器清单求值失败：保守拒绝，带确认参数放行 =="
+export STAMPS="$T/stamps.tsv" TIMERS_JSON="$T/timers.json" CURCAL="$T/curcal.txt"
+mv "$TIMERS_JSON" "$TIMERS_JSON.bak"
+unset ACCEPT_TIMER_CATCHUP
+out="$("$GATE" release --closure "$A" --operator 甲 --note n5 2>&1)"; rc=$?
+check "TD 求值失败按保守拒绝" 2 "$rc"
+has "$out" "无法判断定时器补跑风险" "说明无法判断的原因"
+has "$out" "--accept-timer-catchup" "提示确认参数"
+out="$("$GATE" release --closure "$A" --operator 甲 --note n6 --accept-timer-catchup 2>&1)"; rc=$?
+check "TD 带确认参数后放行" 0 "$rc"
+aud "定时器清单求值失败，已确认接受未知风险"
+mv "$TIMERS_JSON.bak" "$TIMERS_JSON"
+unset STAMPS TIMERS_JSON CURCAL
 
 echo
 echo "通过 $pass 项，失败 $fail 项"
