@@ -24,7 +24,7 @@
   };
 
   # 覆盖包携带的 schema 来源（基础键 gsettings-desktop-schemas、电源键 gnome-settings-daemon）。
-  # 注意：本 nixpkgs+glib 组合上「额外覆盖」机制实测空转（覆盖不进编译库，含主题类默认值），
+  # 注意：此前写入该机制的覆盖文本因分组写法错误（斜杠路径而非 schema id）从未生效（含主题类默认值），
   # 用户会话默认值改走 dconf 系统数据库（见下方 user 配置档）；此列表保留，为机制将来修复后备用。
   services.desktopManager.gnome.extraGSettingsOverridePackages = [
     pkgs.gsettings-desktop-schemas
@@ -76,9 +76,12 @@
     flat-remix-gtk
   ];
 
-  # 「额外覆盖」已整段删除（2026-12-12）：该机制在本 nixpkgs+glib 组合上实测空转（覆盖不进编译库），
-  # 且其中的扩展启用与主题默认值与 Human 自己的设置逐键相同（已 dump 核对），属冗余镜像；
-  # Flat-Remix 主题包仍随系统安装（见上方 systemPackages），电源默认值走下方 user 配置档。
+  # 「额外覆盖」已整段删除（2026-12-12）：删除原因是那段覆盖文本的分组写法错误——用了 dconf 数据库的
+  # 斜杠路径（如 [org/gnome/desktop/interface]），而覆盖文件要求 schema id 的点分形式（如
+  # [org.gnome.desktop.interface]），分组对不上任何 schema，编译时被静默忽略，该段从未生效；
+  # 且其中扩展启用与主题默认值与 Human 自己的设置逐键相同（已 dump 核对），删除对其零影响。
+  # 机制本身（NIX_GSETTINGS_OVERRIDES_DIR 运行时挂接）是可用的；覆盖文件里的分组必须写 schema id。
+  # Flat-Remix 主题包仍随系统安装（见上方 systemPackages），电源默认值走下方 user 配置档（已验证有效）。
   # GDM 登录界面（greeter）的 GTK/图标主题：用 dconf 的 gdm 配置档设置（nixpkgs 没有 GDM shell 主题选项，
   # 登录界面的 gnome-shell 背景/主题替换不具备声明式入口，见 docs/17 §17.10 已知限制）。
   # 电源策略：关掉空闲自动挂起（登录界面也要保持可远程维护，2026-12-11；接电/电池两种情况都关，见 docs/17）。
