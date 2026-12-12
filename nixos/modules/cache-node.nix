@@ -76,7 +76,12 @@ in
   };
   systemd.timers.loongarch64nix-update = {
     description = "Weekly: self-update, reboot only when the kernel changed";
-    wantedBy = [ "timers.target" ];
+    # 停用（2026-12-12）：每周日 04:00 的触发正落在夜间构建第 1 段（01:07–05:47）中间，
+    # 切换会重载单元定义、可能打断构建段并覆盖队列副本，故先停用；运行时已 stop。
+    # 恢复：把下面 wantedBy 改回 [ "timers.target" ] 即可。注意 Persistent = true：
+    # 若在错过触发时刻之后重新启用，会立刻补跑一次。
+    # 长期方案待定：错开时段后再启用。
+    wantedBy = [ ];
     timerConfig = { OnCalendar = "Sun *-*-* 04:00:00"; Persistent = true; };
   };
 }
