@@ -190,6 +190,7 @@ $G bypass --reason "系统启动后桌面起不来，切回第 41 代（7.3.7 �
 ## 22.6 和原有约定的关系
 
 - **原有的切换命令不变**：脚本只是在前后加锁和核对，执行的仍然是 `nixos-rebuild switch --flake /root/nixos-git/nixos#loongarch64`（也可以在 `--` 之后写别的命令）。
+- **属性名出处**：`loongarch64` 同时是发布作业构建的台式机属性，唯一出处是仓库的 `nixos/deploy-attr.txt`；放行脚本的 `DEPLOY_ATTR` 默认值必须与它一致（发布作业在构建前会断言，不一致直接失败）。
 - **`/root/EXECUTOR-LOCK` 文件**：过渡期可以继续写，作为给人看的说明；互斥与放行以本脚本为准。以后看「现在是谁在操作」用 `$G status`。
 - **身份回填自检**：`nixos/scripts/check-identity-before-switch.sh` 是切换前的另一道检查（防止把公开仓库的通用身份切到远程机器上），与本脚本互补，照旧执行。
 

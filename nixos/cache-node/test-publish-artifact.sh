@@ -267,6 +267,12 @@ echo "ssh-ed25519 AAAAPlaceholderKey user@fixture" > "$T/heavy-placeholder/etc/s
 mkdir -p "$T/laptop-result"
 # cnsrc 构造为含笔记本模块的 git 仓库 + 本地裸仓库 origin（共享对齐逻辑 align_src 可对齐成功）
 for f in nixos/modules/laptop.nix nixos/modules/cache-node.nix nixos/cache-node/publish.sh; do echo fixture > "$T/cnsrc/$f"; done
+# 属性唯一出处与一致性断言用的文件
+mkdir -p "$T/cnsrc/nixos/scripts/deploy" "$T/cnsrc/nixos/desktop-update" "$T/cnsrc/nixos/modules"
+printf 'loongarch64\n' > "$T/cnsrc/nixos/deploy-attr.txt"
+printf 'DEPLOY_ATTR="${DEPLOY_ATTR:-loongarch64}"\n' > "$T/cnsrc/nixos/scripts/deploy/deploy-gate.sh"
+printf 'FLAKE_ATTR="${FLAKE_ATTR:-loongarch64}"\n' > "$T/cnsrc/nixos/desktop-update/weekly-update.sh"
+printf 'FLAKE_ATTR = builtins.replaceStrings ["\n"] [""] (builtins.readFile ../deploy-attr.txt);\n' > "$T/cnsrc/nixos/modules/desktop-weekly-update.nix"
 git -C "$T/cnsrc" init -q
 git -C "$T/cnsrc" add -A && git -C "$T/cnsrc" -c user.email=t@t -c user.name=t commit -qm base
 git init -q --bare "$T/cnorigin.git"
@@ -283,7 +289,7 @@ exit 0
 EOF
 chmod +x "$T/bin/nix"
 CPENV2="PATH=$T/bin:/usr/bin:/bin FIXTURE_CALLS=$T/calls.log CP_CACHE_DIR=$C \
-PUBLISH_DESKTOP_IDENTITY=$T/desktop-identity.json PUBLISH_HEAVY_LINK=$T/heavy-good \
+PUBLISH_DESKTOP_IDENTITY=$T/desktop-identity.json PUBLISH_DESKTOP_LINK=$T/heavy-good \
 PUBLISH_LAPTOP_LINK=$T/laptop-result FIXTURE_USERS_MAIN=$T/users-mainline.nix \
 FIXTURE_USERS_TARGET=$T/cnsrc/nixos/modules/users.nix"
 chk "cache-node/publish.sh：签名后缓存源目录出现名单 narinfo（闭包带进来的）→ rsync 前拒绝 rc=1、未 rsync" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn4.out 2>&1; [ \$? = 1 ] && grep -q '签名后缓存源目录里出现拒绝名单' $T/cn4.out && ! grep -q '^RSYNC' $FIXTURE_CALLS && grep -q '^NIX copy' $FIXTURE_CALLS"
@@ -314,7 +320,7 @@ def first(pred, start=0):
     return -1
 desk = first(lambda l: l.startswith("APPLY ") and sys.argv[2] in l)
 lapt = first(lambda l: l.startswith("APPLY ") and sys.argv[3] in l)
-heavy = first(lambda l: l.startswith("NIX build ") and "loongarch64-heavy" in l)
+heavy = first(lambda l: l.startswith("NIX build ") and "nixosConfigurations.loongarch64.config" in l)
 laptop = first(lambda l: l.startswith("NIX build ") and "loongarch64-laptop" in l)
 check = first(lambda l: l.startswith("CHECK "))
 rsync = max(i for i, l in enumerate(calls) if l.startswith("RSYNC"))
@@ -330,9 +336,9 @@ grep -q "identity residue check：源码树为笔记本身份" "$T/g1.out" && ok
 run_cn "$T/g2.out" PUBLISH_DESKTOP_IDENTITY="$T/no-such-desktop-identity.json"; rc=$?
 [ "$rc" = 3 ] && ok "G2 台式机身份文件缺失 → rc=3（不构建、非零退出）" || bad "G2 rc=$rc"
 grep -q "缺少desktop身份文件" "$T/g2.out" && ok "G2 说明性告警写明缺台式机身份文件" || bad "G2 告警文案不对"
-grep -q "^NIX build .*loongarch64-heavy" "$FIXTURE_CALLS" && bad "G2 身份缺失却仍构建了台式机闭包" || ok "G2 身份缺失时没有构建台式机闭包"
+grep -q "^NIX build .*nixosConfigurations\.loongarch64\.config" "$FIXTURE_CALLS" && bad "G2 身份缺失却仍构建了台式机闭包" || ok "G2 身份缺失时没有构建台式机闭包"
 
-run_cn "$T/g3.out" PUBLISH_HEAVY_LINK="$T/heavy-bad"; rc=$?
+run_cn "$T/g3.out" PUBLISH_DESKTOP_LINK="$T/heavy-bad"; rc=$?
 [ "$rc" = 3 ] && ok "G3 台式机闭包公钥条数不符（1≠9）→ rc=3、不发布" || bad "G3 rc=$rc"
 grep -q "台式机闭包身份断言失败" "$T/g3.out" && ok "G3 报「台式机闭包身份断言失败」" || bad "G3 缺产物断言文案"
 grep -q "^NIX copy --to" "$FIXTURE_CALLS" && bad "G3 断言失败却仍签名发布" || ok "G3 断言失败时没有签名发布"
@@ -352,16 +358,38 @@ check = [i for i, l in enumerate(calls) if l.startswith("CHECK ")]
 assert rsync and check and check[0] > rsync[-1], (rsync, check)
 PY
 
+# G9–G11：属性唯一出处与一致性断言（2026-12-13 加）
+cp "$T/cnsrc/nixos/scripts/deploy/deploy-gate.sh" "$T/gate-stub.bak"
+printf 'DEPLOY_ATTR="${DEPLOY_ATTR:-loongarch64-heavy}"\n' > "$T/cnsrc/nixos/scripts/deploy/deploy-gate.sh"
+run_cn "$T/g9.out"; rc=$?
+[ "$rc" = 2 ] && ok "G9 发布属性与放行脚本默认值不一致 → 构建前失败（rc=2）" || bad "G9 rc=$rc"
+grep -q "部署属性不一致" "$T/g9.out" && ok "G9 文案写明属性不一致" || bad "G9 缺文案"
+grep -q "^NIX build" "$FIXTURE_CALLS" && bad "G9 属性不一致却仍构建" || ok "G9 属性不一致时没有构建"
+cp "$T/gate-stub.bak" "$T/cnsrc/nixos/scripts/deploy/deploy-gate.sh"
+
+cp "$T/cnsrc/nixos/desktop-update/weekly-update.sh" "$T/weekly-stub.bak"
+printf 'FLAKE_ATTR="${FLAKE_ATTR:-loongarch64-heavy}"\n' > "$T/cnsrc/nixos/desktop-update/weekly-update.sh"
+run_cn "$T/g10.out"; rc=$?
+[ "$rc" = 2 ] && ok "G10 周更脚本默认 FLAKE_ATTR 不一致 → 构建前失败（rc=2）" || bad "G10 rc=$rc"
+grep -q "部署属性不一致" "$T/g10.out" && ok "G10 文案写明属性不一致" || bad "G10 缺文案"
+cp "$T/weekly-stub.bak" "$T/cnsrc/nixos/desktop-update/weekly-update.sh"
+
+mv "$T/cnsrc/nixos/deploy-attr.txt" "$T/deploy-attr.bak"
+run_cn "$T/g11.out"; rc=$?
+[ "$rc" = 2 ] && ok "G11 缺少属性唯一出处 → 构建前失败（rc=2）" || bad "G11 rc=$rc"
+grep -q "缺少部署属性唯一出处" "$T/g11.out" && ok "G11 文案写明缺属性出处" || bad "G11 缺文案"
+mv "$T/deploy-attr.bak" "$T/cnsrc/nixos/deploy-attr.txt"
+
 # G1b：夹具按真实闭包布局造（没有 etc/passwd）；旧写法读 etc/passwd 会在这里误判失败
 [ ! -e "$T/heavy-good/etc/passwd" ] && ok "G1b 夹具按真实布局：heavy 闭包没有 etc/passwd（旧写法会误判，本卡已不用它）" || bad "G1b 夹具又造了 etc/passwd，测试无法防止旧写法回归"
 # G1c：夹具按真实格式造——1 条密钥后面带一个空行；用 wc -l 数行数的旧写法会把它数成 2（反例：防旧写法回归）
 [ "$(grep -cE '^(ssh-|ecdsa-|sk-)' "$T/heavy-bad/etc/ssh/authorized_keys.d/desktopuser")" = 1 ] && [ "$(wc -l < "$T/heavy-bad/etc/ssh/authorized_keys.d/desktopuser")" = 2 ] && ok "G1c 夹具按真实格式：1 条密钥带尾随空行（wc -l 会数成 2，本卡不用它）" || bad "G1c 夹具的 authorized_keys 格式与真实闭包不一致（应 1 条密钥 + 1 个空行）"
 
-run_cn "$T/g7.out" PUBLISH_HEAVY_LINK="$T/heavy-nouser"; rc=$?
+run_cn "$T/g7.out" PUBLISH_DESKTOP_LINK="$T/heavy-nouser"; rc=$?
 [ "$rc" = 3 ] && ok "G7 闭包里没有该用户的 authorized_keys 文件（真实缺失）→ rc=3、不发布" || bad "G7 rc=$rc"
 grep -q "台式机闭包身份断言失败" "$T/g7.out" && ok "G7 报产物断言失败" || bad "G7 缺文案"
 
-run_cn "$T/g8.out" PUBLISH_HEAVY_LINK="$T/heavy-placeholder"; rc=$?
+run_cn "$T/g8.out" PUBLISH_DESKTOP_LINK="$T/heavy-placeholder"; rc=$?
 [ "$rc" = 3 ] && ok "G8 闭包里残留占位用户 user 的公钥文件 → rc=3、不发布" || bad "G8 rc=$rc"
 grep -q "占位用户 user" "$T/g8.out" && ok "G8 文案指出占位用户残留" || bad "G8 缺占位用户文案"
 

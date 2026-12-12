@@ -96,10 +96,14 @@ apply_desktop_identity() {
 
 DESKTOP_ATTR=""
 if [ -z "$PATHS_FILE" ] && [ -z "$TOPLEVEL" ]; then
-  # 求值口径与发布作业一致：属性从 publish.sh 里取（不复制第二份），从对齐后的源码树求值。
-  [ -f "$PUBLISH_SH" ] || die "找不到 publish.sh：$PUBLISH_SH（脚本要与发布脚本放在同一目录）"
-  DESKTOP_ATTR="$(grep -oE 'nixosConfigurations\.[A-Za-z0-9._-]*heavy[A-Za-z0-9._-]*\.config\.system\.build\.toplevel' "$PUBLISH_SH" 2>/dev/null | head -1)"
-  [ -n "$DESKTOP_ATTR" ] || die "无法从 publish.sh 取到台式机系统闭包属性（期望形如 nixosConfigurations.<名字含 heavy>.config.system.build.toplevel）"
+  # 求值口径与发布作业一致：属性名从唯一出处 nixos/deploy-attr.txt 取，不再按名字猜属性。
+  ATTR_FILE="$SRC/nixos/deploy-attr.txt"
+  [ -f "$ATTR_FILE" ] || die "找不到台式机部署属性唯一出处：$ATTR_FILE（无法确定要检查哪个台式机闭包；--src 应指向对齐后的源码树）"
+  ATTR_NAME="$(tr -d '[:space:]' < "$ATTR_FILE")"
+  case "$ATTR_NAME" in
+    ''|*[!A-Za-z0-9._-]*) die "nixos/deploy-attr.txt 里的属性名非法：'$ATTR_NAME'" ;;
+  esac
+  DESKTOP_ATTR="nixosConfigurations.$ATTR_NAME.config.system.build.toplevel"
   command -v nix >/dev/null 2>&1 || die "找不到 nix，无法求值台式机目标闭包"
   [ -d "$SRC/nixos" ] || die "源码树不可读：$SRC/nixos（发布作业会先对齐源码树；也可用 --src 指定）"
   apply_desktop_identity

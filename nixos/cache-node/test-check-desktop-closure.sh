@@ -103,14 +103,15 @@ OUT="$(bash "$UNDER_TEST" --paths-file "$T/empty.txt" 2>&1)"; RC=$?
 OUT="$(bash "$UNDER_TEST" --concurrency nope --paths-file "$T/paths.txt" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && ok "C6 非数字并发数 rc=3" || bad "C6 非数字并发数 rc=$RC"
 
-echo "== C7 求值口径与发布作业一致（属性从 publish.sh 取，不另写第二份） =="
-PUB="$REPO/nixos/cache-node/publish.sh"
-ATTR_PUB="$(grep -oE 'nixosConfigurations\.[A-Za-z0-9._-]*heavy[A-Za-z0-9._-]*\.config\.system\.build\.toplevel' "$PUB" | head -1)"
-[ "$ATTR_PUB" = "nixosConfigurations.loongarch64-heavy.config.system.build.toplevel" ] \
-  && ok "发布作业的台式机闭包属性是 loongarch64-heavy 的 toplevel" || bad "发布作业属性变了（$ATTR_PUB）"
-grep -qF 'nixosConfigurations\.[A-Za-z0-9._-]*heavy' "$UNDER_TEST" \
-  && ok "检查脚本从 publish.sh 提取同一属性" || bad "检查脚本没有从 publish.sh 提取属性"
-grep -q 'PUBLISH_SH=' "$UNDER_TEST" && ok "检查脚本读取同目录 publish.sh" || bad "检查脚本没接 publish.sh"
+echo "== C7 求值口径与发布作业一致（属性名唯一出处 nixos/deploy-attr.txt） =="
+ATTR_FILE="$REPO/nixos/deploy-attr.txt"
+[ -f "$ATTR_FILE" ] && [ "$(tr -d '[:space:]' < "$ATTR_FILE")" = "loongarch64" ] \
+  && ok "唯一出处 nixos/deploy-attr.txt 是台式机实际部署属性 loongarch64" || bad "nixos/deploy-attr.txt 缺失或值不对"
+grep -qF 'nixos/nixos/deploy-attr.txt' "$UNDER_TEST" 2>/dev/null || grep -qF 'deploy-attr.txt' "$UNDER_TEST" \
+  && ok "检查脚本从同一出处读取属性名（不再按名字含 heavy 猜）" || bad "检查脚本没有从 nixos/deploy-attr.txt 读取属性"
+grep -qF 'deploy-attr.txt' "$REPO/nixos/cache-node/publish.sh" \
+  && ok "发布作业引用同一出处" || bad "发布作业没有引用 nixos/deploy-attr.txt"
+grep -qE 'heavy' "$UNDER_TEST" && bad "检查脚本还有按名字含 heavy 猜的残留" || ok "检查脚本不再按名字含 heavy 猜"
 
 echo "== C8 逐个检查整体没跑起来（xargs 失败）→ 无法判断，不得假通过 =="
 mkdir -p "$T/failbin"
@@ -129,6 +130,7 @@ echo "$OUT" | grep -q "可取到：0" && ok "C8 如实显示已得结果为 0" |
 
 echo "== C9 从源码树求值：按台式机身份求值、求值后恢复笔记本身份（2026-12-13 加） =="
 mkdir -p "$T/src/nixos/scripts" "$T/toplevel"
+printf "loongarch64\n" > "$T/src/nixos/deploy-attr.txt"
 touch "$T/narinfo/$H1.narinfo" "$T/narinfo/$H2.narinfo" "$T/narinfo/$H3.narinfo"  # C2 删过 H2，这里补齐
 printf '{"userName":"desktopuser","authorizedKeys":["ssh-ed25519 AAAADesktopKey"]}\n' > "$T/desk-id.json"
 printf '{"userName":"laptopuser","authorizedKeys":["ssh-ed25519 AAAALaptopKey"]}\n' > "$T/lap-id.json"
@@ -187,6 +189,17 @@ echo "$OUT" | grep -q "套用台式机身份失败" && ok "C11 明确报套用�
 
 
 echo
+
+echo "== C12 属性唯一出处缺失 → rc=3（不按猜的名字求值） =="
+mv "$T/src/nixos/deploy-attr.txt" "$T/deploy-attr.bak"
+: > "$T/idcalls.log"
+OUT="$(env DESKTOP_CHECK_IDENTITY="$T/desk-id.json" DESKTOP_CHECK_RESTORE_IDENTITY="$T/lap-id.json" \
+      bash "$UNDER_TEST" --src "$T/src" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && ok "C12 rc=3" || bad "C12 rc=$RC"
+echo "$OUT" | grep -q "找不到台式机部署属性唯一出处" && ok "C12 明确报属性出处缺失" || bad "C12 文案不对"
+grep -q "^NIX eval" "$T/idcalls.log" && bad "C12 缺属性出处却仍求值" || ok "C12 缺属性出处时没有求值"
+mv "$T/deploy-attr.bak" "$T/src/nixos/deploy-attr.txt"
+
 echo "===== 自测结果：$PASS 过 / $FAIL 失败 ====="
 [ "$FAIL" = "0" ] && echo "SELFTEST_ALL_OK" || echo "SELFTEST_HAS_FAILURE"
 exit "$FAIL"

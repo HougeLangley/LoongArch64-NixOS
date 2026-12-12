@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 二进制缓存发布（docs/13 §13.2）：源码 → 身份回填 → 构建台式机 heavy 与本机闭包 → 签名写入文件缓存 → rsync 到分发服务器。
+# 二进制缓存发布（docs/13 §13.2）：源码 → 套台式机身份 → 构建台式机闭包（属性取自 nixos/deploy-attr.txt，台式机实际部署的那份）
+# → 换回本机身份 → 构建笔记本闭包 → 签名写入文件缓存 → rsync 到分发服务器 → 按台式机身份的完整性校验。
 # 由 loongarch64nix-publish.service 调用（每日）；不自动 nix flake update——版本以仓库锁定的 nixpkgs 为准，
 # 升级 nixpkgs 是仓库维护动作，不是打包机的动作。
 set -euo pipefail
@@ -18,7 +19,7 @@ IDENTITY_FILES=(nixos/modules/users.nix nixos/configuration.nix nixos/modules/ho
 VPS=root@43.132.149.98:/srv/http/cache/
 REPO=https://github.com/HougeLangley/LoongArch64-NixOS.git
 # 构建结果链接（自测可指到临时目录；正常部署保持 /srv 下的固定路径）
-HEAVY_LINK=${PUBLISH_HEAVY_LINK:-/srv/loongarch64nix-result-heavy}
+DESKTOP_LINK=${PUBLISH_DESKTOP_LINK:-/srv/loongarch64nix-result-desktop}
 LAPTOP_LINK=${PUBLISH_LAPTOP_LINK:-/srv/loongarch64nix-result-laptop}
 # rsync 到分发服务器的有限重试与退避（2026-12-12 加）：到境外 VPS 的通路会瞬时抖动
 # （TCP 能连上但拿不到 SSH 横幅，rsync 以 255 断开）——一次抖动不该让整晚的发布失败。
@@ -201,12 +202,40 @@ cd "$SRC/nixos"
 SUBS="https://cache.nixos.org/ https://cache.nix4loong.cn https://mirrors.nju.edu.cn/nix4loong/store https://loongarch64nix.homebrewloongarch64.site/cache"
 KEYS="cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk= loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I="
 
-# 2a. 台式机闭包：先恢复主线、套台式机身份，再构建
+# 2a. 台式机闭包：先恢复主线、套台式机身份，再按「台式机实际部署的属性」构建。
+#     属性名的唯一出处是仓库里的 nixos/deploy-attr.txt（对齐后的源码树里有它）；发布、完整性校验、
+#     放行脚本默认值、周更单元都引用同一处。不再用「名字含 heavy」的并存备选去猜。
 restore_identity_files
 apply_identity "$DESKTOP_IDENTITY" desktop || exit 3
-log "build heavy"
-nix build .#nixosConfigurations.loongarch64-heavy.config.system.build.toplevel --out-link "$HEAVY_LINK" --option substituters "$SUBS" --option trusted-public-keys "$KEYS"
-assert_desktop_closure_identity "$(readlink -f "$HEAVY_LINK")" || exit 3
+DEPLOY_ATTR_FILE="$SRC/nixos/deploy-attr.txt"
+[ -f "$DEPLOY_ATTR_FILE" ] || { publish_alert "缺少部署属性唯一出处：$DEPLOY_ATTR_FILE（无法确定要构建哪个台式机闭包）"; exit 2; }
+DEPLOY_ATTR="$(tr -d '[:space:]' < "$DEPLOY_ATTR_FILE")"
+case "$DEPLOY_ATTR" in
+  ''|*[!A-Za-z0-9._-]*) publish_alert "部署属性名非法：'$DEPLOY_ATTR'（$DEPLOY_ATTR_FILE）"; exit 2 ;;
+esac
+attr_mismatch() { publish_alert "台式机部署属性不一致：nixos/deploy-attr.txt=$DEPLOY_ATTR，$1=$2。请先统一属性出处再构建"; exit 2; }
+gate_attr="$(sed -nE 's/^DEPLOY_ATTR="\$\{DEPLOY_ATTR:-([^}]*)\}".*/\1/p' "$SRC/nixos/scripts/deploy/deploy-gate.sh" 2>/dev/null | head -1)"
+[ -n "$gate_attr" ] || attr_mismatch "放行脚本默认 DEPLOY_ATTR" "（未取到）"
+[ "$gate_attr" = "$DEPLOY_ATTR" ] || attr_mismatch "放行脚本默认 DEPLOY_ATTR" "$gate_attr"
+# 周更单元（在途文件，落地后必须引用同一出处；未落地时至少校验其脚本默认值）
+if [ -f "$SRC/nixos/desktop-update/weekly-update.sh" ]; then
+  if grep -qF 'deploy-attr.txt' "$SRC/nixos/desktop-update/weekly-update.sh"; then
+    log "周更脚本 FLAKE_ATTR：引用同一出处 nixos/deploy-attr.txt"
+  else
+    weekly_attr="$(sed -nE 's/^[[:space:]]*FLAKE_ATTR="?\$\{FLAKE_ATTR:-([^}\"[:space:]]*)"?.*/\1/p' "$SRC/nixos/desktop-update/weekly-update.sh" 2>/dev/null | head -1)"
+    [ -n "$weekly_attr" ] || attr_mismatch "周更脚本默认 FLAKE_ATTR" "（未取到）"
+    [ "$weekly_attr" = "$DEPLOY_ATTR" ] || attr_mismatch "周更脚本默认 FLAKE_ATTR" "$weekly_attr"
+  fi
+fi
+if [ -f "$SRC/nixos/modules/desktop-weekly-update.nix" ]; then
+  grep -qF 'deploy-attr.txt' "$SRC/nixos/modules/desktop-weekly-update.nix" \
+    || attr_mismatch "周更单元 FLAKE_ATTR 是否引用同一出处" "未引用 nixos/deploy-attr.txt"
+else
+  log "WARN：周更单元文件尚未落地（在途），本次只校验放行脚本与周更脚本的默认值"
+fi
+log "build desktop（属性 $DEPLOY_ATTR：台式机实际部署的配置）"
+nix build ".#nixosConfigurations.$DEPLOY_ATTR.config.system.build.toplevel" --out-link "$DESKTOP_LINK" --option substituters "$SUBS" --option trusted-public-keys "$KEYS"
+assert_desktop_closure_identity "$(readlink -f "$DESKTOP_LINK")" || exit 3
 
 # 2b. 笔记本闭包：先恢复主线（清掉台式机身份），再套笔记本自己的身份并校验，再构建
 restore_identity_files
@@ -217,7 +246,7 @@ nix build .#nixosConfigurations.loongarch64-laptop.config.system.build.toplevel 
 # ④ 签名发布：完整闭包一起进缓存（客户端不会缺依赖）
 log "sign into $CACHE"
 nix copy --to "file://$CACHE?compression=zstd&compression-level=5&secret-key=$KEY" \
-  "$(readlink -f "$HEAVY_LINK")" "$(readlink -f "$LAPTOP_LINK")"
+  "$(readlink -f "$DESKTOP_LINK")" "$(readlink -f "$LAPTOP_LINK")"
 chmod 644 "$CACHE/nix-cache-info"
 find "$CACHE" ! -perm -o=r -exec chmod a+r {} \;
 

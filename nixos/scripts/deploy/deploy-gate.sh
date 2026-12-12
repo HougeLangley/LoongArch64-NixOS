@@ -64,7 +64,7 @@ DEPLOY_FLAKE="${DEPLOY_FLAKE:-/root/nixos-git/nixos}"   # 部署树（flake）�
 # 部署树里按设计保留的本地修改清单（不入库的本地文件，见 README）：这些文件的未提交改动不算违规。
 # 路径相对 flake 目录（不含子目录前缀）；检查时按 git status 的仓库根相对路径动态剥掉前缀再匹配。
 LOCAL_OK_RE='^(configuration\.nix|modules/desktop/gnome\.nix|modules/home\.nix|modules/users\.nix)$'
-DEPLOY_ATTR="${DEPLOY_ATTR:-loongarch64}"                 # nixosConfigurations 里的配置名
+DEPLOY_ATTR="${DEPLOY_ATTR:-loongarch64}"                 # nixosConfigurations 里的配置名；与仓库 nixos/deploy-attr.txt 是同一出处（发布作业构建前会断言一致）
 # 本地身份文件（不入库；apply-local-identity.sh 读它把用户名/公钥/密码哈希套到部署树）。
 # 存在时：sync 之后若部署树身份被冲掉会自动重新套用；release 前检查部署树是否已回填。
 DEPLOY_IDENTITY="${DEPLOY_IDENTITY:-/root/identity/identity.json}"
