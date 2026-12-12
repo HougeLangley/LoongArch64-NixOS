@@ -9,6 +9,11 @@
 |---|---|
 | `queue.jsonl` | 待构建队列，一行一个 JSON：`{"pkg":"hello","wave":"W0","order":1}`（W0 八包 + W1 六包） |
 | `queue-heavy.jsonl` | 重包队列（同格式）：4 小时级大包单独排段（当前仅 telegram-desktop；新增 4 小时级包由主理人在此文件加入），由重包实例每周日 19:00 用独立状态目录构建（跳过发布、保留用自己的台账） |
+
+> **队列顺序须知（2026-12-12）**：运行器（run.py）按队列文件的**行序**处理条目；`order` 字段只是元数据
+> （供人阅读与报表），**不参与排序**。因此两份队列文件都必须保持按 order 排列：新增条目一律追加到
+> 文件末尾（order 取当前最大值 +1），不要在文件中间乱序插入——打乱行序会静默改变构建顺序。
+> 该约束由 test-run.py 的 T6/T7 用例守门（真实文件单调性 + 故意打乱的夹具必须被判失败）。
 | `run.py` | 构建驱动：断点续跑（同 pkg+rev 已有 ok 且输出仍在 store 就跳过）、**每包构建成功后立刻签名写入独立缓存（增量化）**、state.jsonl 台账、progress.md/status.json、flock 单实例、失败计数与 `--retry` |
 | `publish.sh` | **只做 rsync 增量 + 状态页**（签名由 run.py 负责）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` |
 | `retention.py` | 7 天保留清理：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛）。`--report` 演练报告：列出全部顶层产物（夜间波次 + manual.jsonl 手工发布）的来源/占用/判定，**只列不删**；手工产物默认长期保留（`keep_until` 到期才标「可议回收」，删除需主理人另派） |
