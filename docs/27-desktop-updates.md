@@ -84,3 +84,33 @@
 2. 在最近的周日窗口内，用一次性临时定时器（`systemd-run --on-calendar`，不进系统配置）从
    `/root/deploy` 下的脚本副本执行同一流程，完成那一次「只取二进制」的切换；
 3. 之后由正式单元接管（每次周日 00:00 自动触发）。
+
+### 27.6.1 首次启用操作步骤（在台式机上以 root 执行；全程不在台式机上构建）
+
+前提：发布作业已按新配置（属性 `loongarch64`）跑完，宿主机预检的「完整性」显示全部可取到（即台式机视角 dry-build 0 待建）；
+台式机部署树 `/root/nixos-git` 已对齐到含这些脚本的主线，并确认 `git status` 无未提交改动（身份回填的那 4 个文件除外）。引导脚本与依赖**直接取自部署树，不要往 `/root/deploy` 复制任何东西**
+（那里是放行脚本与放行审计日志）。
+
+```bash
+cd /root/nixos-git
+DEPLOY_ROOT=/root/nixos-git bash nixos/desktop-update/bootstrap-first-run.sh --check        # ① 只读预演：期望「依赖校验通过：…（属性 loongarch64）」
+DEPLOY_ROOT=/root/nixos-git bash nixos/desktop-update/bootstrap-first-run.sh --print-unit   # ② 打印一次性单元的完整命令
+```
+
+③ 在下一个周日窗口之前的任何时间，把 ② 打印的 `systemd-run …` 命令原样执行：它登记一个一次性定时器（下一个周日 00:00 触发），
+到点先把部署树里的 `weekly-update.sh` 复制到树外快照 `/var/lib/loongarch64nix-weekly-update/bootstrap-weekly-update.sh`，再执行该快照
+（周更脚本第 c 步会对部署树做 `git reset --hard`，直接执行树里的文件可能被换成新内容；打印的命令已包含这一步），依赖路径经环境变量注入，
+流程与正式单元完全相同（有人在用则跳过、缺产物则不更新、`--max-jobs 0`、切换后健康检查不过即回滚、写审计行与状态记录）。
+
+④ 下一个周日窗口结束后核对：
+
+```bash
+systemctl list-unit-files | grep desktop-weekly-update      # 正式单元已进系统
+systemctl list-timers | grep desktop-weekly-update          # 下一次触发 = 再下一个周日 00:00
+cat /var/lib/loongarch64nix-weekly-update/status            # state=updated
+grep weekly-bootstrap /root/deploy/deploy.log               # 审计行在位
+systemctl list-units --all | grep loongarch64nix-weekly-bootstrap   # 一次性单元已结束（--collect 自动清理）
+```
+
+⑤ 没有副本需要清理；一次性单元结束后由 `--collect` 自行移除。⑥ 状态为 `skipped_*` 或 `failed` 时按运维手册处置，
+并在下一个周日窗口内重做；**不要在窗口外手工切换台式机**。

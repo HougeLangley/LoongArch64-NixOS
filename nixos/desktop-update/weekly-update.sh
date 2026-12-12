@@ -74,7 +74,7 @@ AUDIT_LOG="${WEEKLY_AUDIT_LOG:-/root/deploy/deploy.log}"  # 与放行脚本同�
 audit_line() {  # 自动切换也要在放行审计里留痕：谁、何时、切到哪个闭包、主线提交、结果
   mkdir -p "$(dirname "$AUDIT_LOG")" 2>/dev/null || true
   printf '%s\taction=weekly-switch\tresult=%s\tclosure=%s\toperator=%s\tcommit=%s\t%s\n' \
-    "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$1" "${2:--}" "desktop-weekly-update.service" "${3:--}" "$4" >> "$AUDIT_LOG" 2>/dev/null || true
+    "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$1" "${2:--}" "${AUDIT_UNIT:-desktop-weekly-update.service}" "${3:--}" "$4" >> "$AUDIT_LOG" 2>/dev/null || true
 }
 
 write_status() {  # 状态记录：state/at/commit 必写；missing_count/generation 按 state 附带；detail 可选
