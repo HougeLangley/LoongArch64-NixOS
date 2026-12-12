@@ -19,6 +19,8 @@ let
       export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
       set -euo pipefail
       export UNSTABLE_NOTIFY=${notifyScript}
+      # 共享：源码树对齐与每周切换前置检查（publish/update 共用）
+      ${builtins.readFile ../cache-node/align-common.sh}
       ${builtins.readFile (../cache-node + "/${name}.sh")}
     '';
 in

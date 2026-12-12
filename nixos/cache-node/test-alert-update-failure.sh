@@ -7,6 +7,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 UNDER_TEST="$HERE/alert-update-failure.sh"
 PASS=0; FAIL=0
 T=/tmp/test-alert-update-failure; rm -rf "$T"; mkdir -p "$T"
+rm -f /tmp/loongarch64nix-update-skip-notice   # 防其它自测残留标记影响本自测
 # 部署语义包装：与模块 mk 同款（set -euo pipefail + 脚本内容）——自测在真实部署语义下跑被测脚本
 DEPLOYED="$T/loongarch64nix-deployed-alert"
 make_deployed() { { echo 'set -euo pipefail'; cat "$UNDER_TEST"; } > "$DEPLOYED"; chmod +x "$DEPLOYED"; }
@@ -36,6 +37,16 @@ if [ "$out" -ge 1 ]; then ok "默认路径（UNSTABLE_NOTIFY 部署注入）发�
 # 3c. UNSTABLE_NOTIFY 未设置且无 --alert-cmd：非零退出+提示（不静默）
 out=$(bash "$DEPLOYED" 2>&1); rc=$?
 if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "告警链路未配置"; then ok "未配置链路：非零退出且明示提示"; else bad "未配置链路（rc=$rc）"; fi
+
+# 3d. 跳过类退出（标记文件存在）：alert 静默退出并清标记（具体告警已单独发送）
+date -u +%FT%TZ > /tmp/loongarch64nix-update-skip-notice 2>/dev/null || { echo "SKIP (cannot write /run)"; }
+out=$(bash "$UNDER_TEST" 2>&1); rc=$?
+MARK_LEFT=$(test -f /tmp/loongarch64nix-update-skip-notice && echo yes || echo no)
+if [ "$rc" = "0" ] && [ "$MARK_LEFT" = "no" ] && printf '%s' "$out" | grep -q "静默退出"; then
+  ok "跳过类退出：静默退出并清标记"
+else
+  bad "跳过类退出（rc=$rc mark=$MARK_LEFT）"
+fi
 
 # 4. 退出状态信息（journal 有 12-06 失败记录的机器上，文案含状态；无记录则写「状态未知」）
 out=$(bash "$DEPLOYED" --dry-run 2>&1 | grep -oE "status=[0-9]+/[A-Z]+|状态未知" | head -1)

@@ -186,11 +186,18 @@ sed -e "s#^CACHE=/srv/loongarch64nix-cache\$#CACHE=$C#" -e "s#^SRC=/srv/loongarc
 grep -q "^CACHE=$C\$" "$CP" && grep -q "^SRC=$T/cnsrc\$" "$CP" || bad "cache-node/publish.sh 临时副本的路径替换没生效"
 printf 'StorePath: /nix/store/x\n' > "$C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"
 CPENV="PATH=$T/bin:/usr/bin:/bin FIXTURE_CALLS=$T/calls.log"
-chk "cache-node/publish.sh：缓存源目录里有名单 narinfo → rc=1、报拒绝、未到 git/nix" ": > $FIXTURE_CALLS; cp $C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; env $CPENV bash $CP > $T/cn1.out 2>&1; [ \$? = 1 ] && grep -q '拒绝发布' $T/cn1.out && ! grep -qE '^(GIT|NIX|RSYNC)' $FIXTURE_CALLS"
+chk "cache-node/publish.sh：缓存源目录里有名单 narinfo → rc=1、报拒绝、未到 git/nix" ": > $FIXTURE_CALLS; cp $C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; env $CPENV bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn1.out 2>&1; [ \$? = 1 ] && grep -q '拒绝发布' $T/cn1.out && ! grep -qE '^(GIT|NIX|RSYNC)' $FIXTURE_CALLS"
 # 签名之后、同步之前的第二道闸：让 nix 桩在 copy 时把名单里的 narinfo 写进缓存源目录（模拟某个闭包把它带了进来），
 # 脚本必须在 rsync 前拒绝。要让临时副本走到 nix copy，还需补上身份脚本的桩与 nix-cache-info。
-mkdir -p "$T/cnsrc/nixos/scripts"
+mkdir -p "$T/cnsrc/nixos/scripts" "$T/cnsrc/nixos/modules" "$T/cnsrc/nixos/cache-node"
 for f in apply-local-identity.sh check-identity-before-switch.sh; do printf '#!/usr/bin/env bash\nexit 0\n' > "$T/cnsrc/nixos/scripts/$f"; chmod +x "$T/cnsrc/nixos/scripts/$f"; done
+# cnsrc 构造为含笔记本模块的 git 仓库 + 本地裸仓库 origin（共享对齐逻辑 align_src 可对齐成功）
+for f in nixos/modules/laptop.nix nixos/modules/cache-node.nix nixos/cache-node/publish.sh; do echo fixture > "$T/cnsrc/$f"; done
+git -C "$T/cnsrc" init -q
+git -C "$T/cnsrc" add -A && git -C "$T/cnsrc" -c user.email=t@t -c user.name=t commit -qm base
+git init -q --bare "$T/cnorigin.git"
+git -C "$T/cnsrc" push -q "$T/cnorigin.git" HEAD:refs/heads/main
+git -C "$T/cnsrc" remote add origin "$T/cnorigin.git" 2>/dev/null || true
 cat > "$T/bin/nix" <<'EOF'
 #!/usr/bin/env bash
 echo "NIX $*" >> "$FIXTURE_CALLS"
@@ -202,10 +209,10 @@ exit 0
 EOF
 chmod +x "$T/bin/nix"
 CPENV2="PATH=$T/bin:/usr/bin:/bin FIXTURE_CALLS=$T/calls.log CP_CACHE_DIR=$C"
-chk "cache-node/publish.sh：签名后缓存源目录出现名单 narinfo（闭包带进来的）→ rsync 前拒绝 rc=1、未 rsync" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo bash $CP > $T/cn4.out 2>&1; [ \$? = 1 ] && grep -q '签名后缓存源目录里出现拒绝名单' $T/cn4.out && ! grep -q '^RSYNC' $FIXTURE_CALLS && grep -q '^NIX copy' $FIXTURE_CALLS"
-chk "cache-node/publish.sh：签名后没有名单 narinfo → 走到 rsync（名单未误拦）" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$T/never-planted.narinfo bash $CP > $T/cn5.out 2>&1; ! grep -q '拒绝发布' $T/cn5.out && grep -q '^RSYNC' $FIXTURE_CALLS"
-chk "cache-node/publish.sh：名单里的 sandbox 路径同样被拦" "rm $C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; cp $C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $C/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v.narinfo; env $CPENV bash $CP > $T/cn2.out 2>&1; [ \$? = 1 ] && grep -q 'rzvfq9fz' $T/cn2.out"
-chk "cache-node/publish.sh：没有名单 narinfo 时放行到后续步骤（走到 git 即证名单未误拦）" "rm $C/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v.narinfo; : > $FIXTURE_CALLS; env $CPENV bash $CP > $T/cn3.out 2>&1; ! grep -q '拒绝发布' $T/cn3.out && grep -q '^GIT' $FIXTURE_CALLS"
+chk "cache-node/publish.sh：签名后缓存源目录出现名单 narinfo（闭包带进来的）→ rsync 前拒绝 rc=1、未 rsync" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn4.out 2>&1; [ \$? = 1 ] && grep -q '签名后缓存源目录里出现拒绝名单' $T/cn4.out && ! grep -q '^RSYNC' $FIXTURE_CALLS && grep -q '^NIX copy' $FIXTURE_CALLS"
+chk "cache-node/publish.sh：签名后没有名单 narinfo → 走到 rsync（名单未误拦）" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$T/never-planted.narinfo bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn5.out 2>&1; ! grep -q '拒绝发布' $T/cn5.out && grep -q '^RSYNC' $FIXTURE_CALLS"
+chk "cache-node/publish.sh：名单里的 sandbox 路径同样被拦" "rm $C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; cp $C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $C/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v.narinfo; env $CPENV bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn2.out 2>&1; [ \$? = 1 ] && grep -q 'rzvfq9fz' $T/cn2.out"
+chk "cache-node/publish.sh：没有名单 narinfo 时放行到后续步骤（走到 git 即证名单未误拦）" "rm $C/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v.narinfo; : > $FIXTURE_CALLS; env $CPENV bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn3.out 2>&1; ! grep -q '拒绝发布' $T/cn3.out && grep -q '^GIT' $FIXTURE_CALLS"
 
 echo
 echo "===== 夹具结果：$PASS 过 / $FAIL 失败 ====="

@@ -25,6 +25,19 @@ done
 # 从 journal 取最近一次失败的状态行与结果（只读；读不到则写「状态未知」）
 # 取不到时降级为「状态未知」——管道末尾 || true 防 set -euo pipefail 在「journal 无匹配」
 # 时无声终止脚本（那正是最需要告警的情形，不能在发送前中断）
+# 跳过类退出（update_precheck 写的标记）：具体告警已单独发送，本单元静默退出并清标记
+# 跳过标记只认最近 10 分钟内写入的（防陈旧标记吞掉之后的真失败告警）
+SKIP_FRESH=0
+if [ -f /tmp/loongarch64nix-update-skip-notice ]; then
+  mt=$(stat -c %Y /tmp/loongarch64nix-update-skip-notice 2>/dev/null || echo 0)
+  nows=$(date +%s)
+  [ "$((nows - mt))" -lt 600 ] && SKIP_FRESH=1
+fi
+if [ "$SKIP_FRESH" = "1" ]; then
+  rm -f /tmp/loongarch64nix-update-skip-notice
+  echo "跳过类退出（10 分钟内的具体告警已单独发送），本单元静默退出"
+  exit 0
+fi
 status_line=$(journalctl -u "$UNIT" --no-pager -n 200 2>/dev/null | grep -E "Failed to start|failed \(Result|status=[0-9]+/" | tail -2 | tr '\n' ' ' | cut -c1-200 || true)
 [ -n "$status_line" ] || status_line="状态未知（journal 中未找到失败记录——可能是非 journal 环境触发）"
 log_hint="日志：journalctl -u ${UNIT} --since 今天"

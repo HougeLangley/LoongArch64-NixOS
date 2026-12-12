@@ -37,19 +37,11 @@ for d in "${PUBLISH_DENY[@]}"; do
   fi
 done
 
-# ① 源码：首次克隆，之后跟随远端 main。reset 之前先确认远端已包含笔记本模块——公开仓库还没推送这些文件时，
-#    reset 会抹掉本地覆盖、随后构建出的系统没有 Wi-Fi 配置，所以宁可中止也不 reset。
-LAPTOP_FILES="nixos/modules/laptop.nix nixos/modules/cache-node.nix nixos/cache-node/publish.sh"
-if [ ! -d "$SRC/.git" ]; then
-  log "clone $REPO"
-  git clone -q --depth 1 "$REPO" "$SRC"
-else
-  git -C "$SRC" fetch -q origin main
-fi
-for f in $LAPTOP_FILES; do
-  git -C "$SRC" cat-file -e "origin/main:$f" 2>/dev/null || { log "远端 main 还没有 $f（公开仓库未推送笔记本模块），本次不更新源码"; exit 2; }
-done
-git -C "$SRC" reset -q --hard origin/main
+# ① 源码：对齐到 origin/main（与 update.sh 共用 align_src，不复制第二份）：
+#    首次克隆引导 → fetch origin main → 确认远端已包含笔记本模块（否则中止，
+#    宁可不 reset——公开 reset 会抹掉本地覆盖、构建出的系统没有 Wi-Fi 配置）→
+#    reset --hard origin/main。对齐失败时 align_src 返回 1，本脚本经 set -e 中止。
+  align_src "$SRC" "$REPO"
 # 门槛：公开仓库必须已包含笔记本模块（否则 reset 会抹掉本地覆盖，update 会切到没有 Wi-Fi 的系统）
 require_laptop_modules() {
   for f in nixos/modules/laptop.nix nixos/modules/cache-node.nix nixos/cache-node/publish.sh; do
