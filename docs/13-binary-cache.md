@@ -173,6 +173,8 @@ nixpkgs 提供的包随每日 publish 跟随分支 HEAD 自动更新。架构、
 （`nixos/unstable-build/queue.jsonl` 与运行时队列）和构建台账里都没有 chromiumGoogle——它只经
 `publish-artifact.sh` 手工发布过。
 
+**更正（2026-12-12）**：Human 决定彻底摒弃带 Google 凭证的 chromium——不再维护、不再在台式机编译；笔记本只维护并发布不带凭证的纯 Chromium（`chromiumLoong`）；台式机默认浏览器是 Firefox。上面「分工」段与下面「遇到了怎么办」里涉及带凭证产物的做法保留为历史记录。
+
 **拒绝名单**：三处发布脚本各带一份同样的 `PUBLISH_DENY=(…)`（只有 store 路径，没有凭证值）——
 `nixos/cache-node/publish-artifact.sh`、`nixos/cache-node/publish.sh`、`nixos/unstable-build/publish.sh`。
 比对按路径的 32 位哈希（narinfo 文件名就是它），所以不怕前缀不同：

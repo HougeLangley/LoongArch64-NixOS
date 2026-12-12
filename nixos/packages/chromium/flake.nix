@@ -18,27 +18,11 @@
       # 0022 dropped: 158 原生 v8 loong64 后端已含更优修复（code-generator-loong64.cc:1433 实测）
     ];
     chromiumLoong = pkgs.chromium.browser.overrideAttrs (o: { patches = (o.patches or []) ++ abbsPatches ++ [ ./patches/llvm10-loong64-emptydeps.patch ./patches/ffmpeg-config41.patch ./patches/abbs/dawn-cipd-loongarch.patch ./patches/xnnpack-loong64-riscv-scalar.patch ]; });
-    # chromiumGoogle：Google 账户登录变体——在 chromiumLoong 上注入 OAuth 凭证 gn 参数。
-    # nixpkgs 的 chromium 只带 google_api_key（注明 NixOS 专用）且没有 client id/secret，
-    # 缺了这两个就登录不了 Google 账户（同步被禁用）。凭证不进公开仓库（编译进二进制即半公开，
-    # 但原文档不扩散）：放构建机本地 JSON（0600），用 --impure + 环境变量读：
-    #   CHROMIUM_GOOGLE_API_FILE=/etc/nix/chromium-google-api.json nix build --impure .#chromiumGoogle
-    # JSON 形如 {"client_id":"…apps.googleusercontent.com","client_secret":"…","api_key":"…（可选）"}。
-    # 注入机制：gnFlags 是 mkGnFlags 生成的字符串，追加键值即可（drvPath 差检已验证生效，
-    # 见 docs/18 §18.8）；api_key 可选——给了则追加覆盖 nixpkgs 默认值（gn --args 后写覆盖先写，
-    # 构建时以 gn gen 输出复核），不给则沿用表达式自带的。
-    chromiumGoogle =
-      let
-        credsFile = builtins.getEnv "CHROMIUM_GOOGLE_API_FILE";
-        creds =
-          if credsFile == "" then
-            throw "chromiumGoogle：需要 CHROMIUM_GOOGLE_API_FILE 指向凭证 JSON（0600，不入库；格式见 flake.nix 注释）"
-          else
-            builtins.fromJSON (builtins.readFile credsFile);
-        apiKeyArg = if creds ? api_key then " google_api_key=\"${creds.api_key}\"" else "";
-        extra = " google_default_client_id=\"${creds.client_id}\" google_default_client_secret=\"${creds.client_secret}\"${apiKeyArg}";
-      in
-      chromiumLoong.overrideAttrs (o: { gnFlags = (o.gnFlags or "") + extra; });
+    # chromiumGoogle 已摒弃：Human 2026-12-12 决定彻底放弃「带 Google 凭证的 chromium」（带凭证也达不到
+    # Chrome 的登录体验）；今后只保留纯 Chromium（chromiumLoong，笔记本构建、经分发服务器分发、不带任何
+    # 个人凭证），台式机默认浏览器是 Firefox。本仓库不再读取任何凭证文件或环境变量。
+    # 保留这个同名输出只为让旧命令（nix build .#chromiumGoogle）得到明确说明，而不是一个含糊的「属性不存在」。
+    chromiumGoogle = throw "chromiumGoogle 已摒弃（2026-12-12 Human 决定）：不再维护带 Google 凭证的 chromium，也不再读取任何凭证文件/环境变量；请改用 chromiumLoong（纯 Chromium，笔记本构建、经二进制分发服务器分发）";
   in {
     inherit chromiumLoong chromiumGoogle;
     chromiumNoPatch = pkgs.chromium;
