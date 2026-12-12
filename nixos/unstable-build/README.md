@@ -15,7 +15,7 @@
 > 文件末尾（order 取当前最大值 +1），不要在文件中间乱序插入——打乱行序会静默改变构建顺序。
 > 该约束由 test-run.py 的 T6/T7 用例守门（真实文件单调性 + 故意打乱的夹具必须被判失败）。
 | `run.py` | 构建驱动：断点续跑（同 pkg+rev 已有 ok 且输出仍在 store 就跳过）、**每包构建成功后立刻签名写入独立缓存（增量化）**、state.jsonl 台账、progress.md/status.json、flock 单实例、失败计数与 `--retry` |
-| `publish.sh` | **只做 rsync 增量 + 状态页**（签名由 run.py 负责）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` |
+| `publish.sh` | **只做 rsync 增量 + 状态页**（签名由 run.py 负责；每段 rsync 带有限次重试与指数退避，数据步耗尽则留下「已构建已签名、未分发」事实日志并中止）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` |
 | `retention.py` | 7 天保留清理：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛）。`--report` 演练报告：列出全部顶层产物（夜间波次 + manual.jsonl 手工发布）的来源/占用/判定，**只列不删**；手工产物默认长期保留（`keep_until` 到期才标「可议回收」，删除需主理人另派） |
 | `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」；另有重包段 `loongarch64nix-unstable-build-heavy.timer` 每周日 19:00（独立状态目录 /srv/unstable-build-heavy，跳过发布、保留用自己的台账） |
 | `classify_eval.py` | 全量评估分类：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |

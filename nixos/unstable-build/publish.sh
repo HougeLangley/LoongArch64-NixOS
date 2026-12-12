@@ -9,6 +9,11 @@ VPS_CACHE=${UNSTABLE_VPS_CACHE:-/srv/http/cache-unstable/}
 VPS_STATUS=${UNSTABLE_VPS_STATUS:-/srv/http/status/}
 BW=${UNSTABLE_BW:-450}
 
+# rsync 重试参数（今晚到分发服务器链路反复中断的教训）：有限次重试 + 指数退避，
+# 全部失败则该段非零退出并留下「已构建已签名、未分发」的事实日志。
+RSYNC_MAX_TRIES=${UNSTABLE_RSYNC_MAX_TRIES:-4}
+RSYNC_BACKOFF_BASE=${UNSTABLE_RSYNC_BACKOFF_BASE:-30}
+
 # 拒绝名单（docs/13「公网缓存不得包含带个人凭证的产物」一节）：分发服务器的两套公网缓存不得包含
 # 带个人凭证的产物。名单里的 store 路径一律拒绝发布；按路径的 32 位哈希比对（narinfo 文件名就是它）。
 # 三处发布脚本（cache-node/publish-artifact.sh、cache-node/publish.sh、unstable-build/publish.sh）各带一份同样的名单，
@@ -18,6 +23,26 @@ PUBLISH_DENY=(
   "/nix/store/qf3px2hywhi0gdfldvljwpdz1ssby134-chromium-unwrapped-158.0.8127.107"
   "/nix/store/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v-chromium-unwrapped-158.0.8127.107-sandbox"
 )
+
+# 内联重试封装：最多 RSYNC_MAX_TRIES 次、指数退避（30/60/120/240…）；
+# 重试间打印「第 N 次失败，X 秒后重试」；全部失败返回非零。参数原样透传给 rsync。
+rsync_with_retry() {
+  local attempt=1 delay
+  while [ "$attempt" -le "$RSYNC_MAX_TRIES" ]; do
+    if rsync "$@"; then
+      [ "$attempt" -gt 1 ] && echo "  rsync 第 $attempt 次尝试成功"
+      return 0
+    fi
+    if [ "$attempt" -lt "$RSYNC_MAX_TRIES" ]; then
+      delay=$((RSYNC_BACKOFF_BASE * (1 << (attempt - 1))))
+      echo "  第 $attempt 次失败，$delay 秒后重试" >&2
+      sleep "$delay"
+    fi
+    attempt=$((attempt + 1))
+  done
+  echo "  rsync 已重试 $RSYNC_MAX_TRIES 次仍失败" >&2
+  return 1
+}
 
 [ -d "$CACHE" ] || { echo "缓存目录不存在：$CACHE"; exit 1; }
 n=$(ls "$CACHE"/*.narinfo 2>/dev/null | wc -l)
@@ -45,17 +70,21 @@ for d in "${PUBLISH_DENY[@]}"; do
   fi
 done
 
-echo "== rsync 增量：$n narinfo → $VPS:$VPS_CACHE（bwlimit ${BW}KB/s；先数据后索引）=="
-# 顺序纪律：先推 nar/ 数据文件，再推 narinfo 索引——消除「索引在、数据不在」的窗口。
+echo "== rsync 增量：$n narinfo → $VPS:$VPS_CACHE（bwlimit ${BW}KB/s；先数据后索引；最多 $RSYNC_MAX_TRIES 次重试）=="
+# 顺序纪律：先推 nar/ 数据文件，再推 narinfo 索引——消除「索引在、数据不在」的半发布状态
 if [ -d "$CACHE/nar" ]; then
-  rsync -aW --partial --bwlimit="$BW" "$CACHE/nar/" "$VPS:${VPS_CACHE%/}/nar/"
+  rsync_with_retry -aW --partial --bwlimit="$BW" "$CACHE/nar/" "$VPS:${VPS_CACHE%/}/nar/" || {
+    echo "!! 数据步增量发布失败（重试 $RSYNC_MAX_TRIES 次后仍失败）：已构建已签名、未分发——nar 数据与 narinfo 索引均未同步，本次发布中止" >&2
+    echo "[$(date -u +%FT%TZ)] 数据步 rsync 耗尽重试：已构建已签名、未分发" >> "$BASE/undistributed.log" 2>/dev/null || true
+    exit 3
+  }
 fi
-rsync -aW --partial --bwlimit="$BW" --exclude 'nar/' "$CACHE/" "$VPS:$VPS_CACHE"
+rsync_with_retry -aW --partial --bwlimit="$BW" --exclude 'nar/' "$CACHE/" "$VPS:$VPS_CACHE" || exit 3
 
 # 状态页（与 stable 的 /status/ 同目录，文件名区分）
-[ -f "$BASE/progress.md" ] && rsync -a "$BASE/progress.md" "$VPS:$VPS_STATUS/unstable-build.md"
-[ -f "$BASE/status.json" ] && rsync -a "$BASE/status.json" "$VPS:$VPS_STATUS/unstable-build.json"
+[ -f "$BASE/progress.md" ] && rsync_with_retry -a "$BASE/progress.md" "$VPS:$VPS_STATUS/unstable-build.md"
+[ -f "$BASE/status.json" ] && rsync_with_retry -a "$BASE/status.json" "$VPS:$VPS_STATUS/unstable-build.json"
 # 失败台账：告警页与原始记录也发布到状态目录
-[ -f "$BASE/failures.md" ] && rsync -a "$BASE/failures.md" "$VPS:$VPS_STATUS/unstable-failures.md"
-[ -f "$BASE/failures.jsonl" ] && rsync -a "$BASE/failures.jsonl" "$VPS:$VPS_STATUS/unstable-failures.jsonl"
+[ -f "$BASE/failures.md" ] && rsync_with_retry -a "$BASE/failures.md" "$VPS:$VPS_STATUS/unstable-failures.md"
+[ -f "$BASE/failures.jsonl" ] && rsync_with_retry -a "$BASE/failures.jsonl" "$VPS:$VPS_STATUS/unstable-failures.jsonl"
 echo "== 完成 =="
