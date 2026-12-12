@@ -10,8 +10,9 @@
 #           假通知脚本（只打印标记、不写任何文件），跑的是这份副本（保留 set -euo pipefail
 #           的部署语义）；反例模式：另造一份删掉管道容错的副本，断言它会在发送前中断
 #           （证明本测试能发现今天那类缺陷）；
-#   收尾：脚本结束清理台式机 /tmp/dsh213-*；若目标机出现了 /srv/unstable-build（测试
-#           产物）也会被清掉。
+#   收尾：脚本结束清理台式机 /tmp/dsh213-*；目标机的 /srv/unstable-build 若被本测试
+#           意外触碰，只删除测试可能创建的具体文件（failures.jsonl/failures.md），
+#           目录仅在为空时 rmdir——不对该目录做递归删除。
 #
 # 覆盖：c1 alert 默认发送（部署态）→ 假通知标记被打印；c2 journal 无该单元记录 →
 #       降级「状态未知」且标记仍出现（不吞告警）；c3 check-lag 落后 10 天 → 标记出现、
@@ -22,9 +23,23 @@
 #           不切换、不重启，台式机系统状态不变。
 # 用法：./test-deployed-form.sh [--negative]   # --negative 只跑反例演示
 set -u
+# 本测试只面向台式机（root@192.168.50.14）。构建机（loongarch64-laptop）是夜间管线
+# 所在的生产机，测试会在目标机上求值与构建、可能触碰 /srv 等路径——明确拒绝以构建机
+# 为目标，防止误把测试副作用带进生产机。
 DESKTOP="${DESKTOP:-root@192.168.50.14}"
 SSHOPTS="-o BatchMode=yes -o ConnectTimeout=10"
 SSH="ssh $SSHOPTS $DESKTOP"
+case "$DESKTOP" in
+  *192.168.50.244*|*loongarch64-laptop*)
+    echo "拒绝运行：目标含构建机标识（loongarch64-laptop / 192.168.50.244）。本测试只面向台式机，不得以构建机为目标。" >&2
+    exit 1 ;;
+esac
+HOSTNAME_CHK=$($SSH 'hostname' 2>/dev/null || echo unreachable)
+case "$HOSTNAME_CHK" in
+  loongarch64-laptop*)
+    echo "拒绝运行：目标机主机名为 loongarch64-laptop（构建机）。本测试只面向台式机。" >&2
+    exit 1 ;;
+esac
 RP=/tmp/dsh213-workspace
 NEGATIVE=0
 [ "${1:-}" = "--negative" ] && NEGATIVE=1
@@ -80,7 +95,7 @@ BROKEN_OUT=$(ssh $SSHOPTS "$DESKTOP" "cd /tmp && bash /tmp/dsh213-copies/alert-b
 BRC=$(printf '%s' "$BROKEN_OUT" | grep -oE 'RC=[0-9]+' | cut -d= -f2)
 BHIT=$(printf '%s' "$BROKEN_OUT" | grep -cF NOTIFY_CALLED)
 if [ "${BRC:-9}" != "0" ] && [ "$BHIT" = "0" ]; then
-  ok "反例：容错缺失的副本在发送前中断（rc=$BRC、标记未出现）——本测试能发现今天那类缺陷"
+  ok "反例：容错缺失的副本在发送前中断（rc=$BRC、标记未出现）——本测试能发现今天那类缺陷（该缺陷形态下测试判 FAIL/非零）"
 else
   bad "反例（rc=$BRC hit=$BHIT）——反例未能复现缺陷形态"
 fi
