@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# preflight.sh 的测试：替身 ssh 注入固定输出，不连接真实机器。
+# 用法：./test-preflight.sh   （全绿退出 0）
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+GATE="$HERE/preflight.sh"
+pass=0; fail=0
+check() { local name="$1" want="$2" got="$3"
+  if [ "$want" = "$got" ]; then pass=$((pass+1)); echo "  ✓ $name"; else fail=$((fail+1)); echo "  ✗ $name（期望 $want，实际 $got）"; fi
+}
+okk() { pass=$((pass+1)); echo "  ✓ $1"; }
+badd() { fail=$((fail+1)); echo "  ✗ $1"; }
+has() { local out="$1" pat="$2" name="$3"
+  if printf '%s' "$out" | grep -qF "$pat"; then okk "$name"; else badd "$name（输出中未找到：$pat）"; fi
+}
+lacks() { local out="$1" pat="$2" name="$3"
+  if printf '%s' "$out" | grep -qF "$pat"; then badd "$name（输出中不应出现：$pat）"; else okk "$name"; fi
+}
+
+T="$(mktemp -d)"; mkdir -p "$T/bin"
+# 夹具：固定的定时器清单（NEXT 列三段 + 单元名，模拟 list-timers 输出）
+FIX_NOW="2026-12-13 17:00"          # 注入的「现在」：周日 17:00（当夜 = 13 日 18:00 → 14 日 20:00）
+mk_timers() { printf '%s\n' "$1" > "$T/timers.txt"; }
+TIMERS_BASE='Sun 2026-12-13 00:00:00 UTC  -  - loongarch64nix-unstable-rev-check.timer
+Mon 2026-12-14 01:00:00 UTC  -  - loongarch64nix-unstable-build.timer
+Mon 2026-12-14 07:30:00 UTC  -  - loongarch64nix-unstable-build-cont1.timer
+Mon 2026-12-14 13:00:00 UTC  -  - loongarch64nix-unstable-build-cont2.timer'
+cat > "$T/bin/ssh" <<'SSHSHIM'
+#!/usr/bin/env bash
+shift 2   # 丢弃 -o … 与目标地址
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"-p Persistent"*) echo "Persistent=1"; exit 0 ;;
+  *is-active*) echo "inactive"; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"flock"*) echo "0"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "20G"; exit 0 ;;
+  *"free -m"*)
+    case "$*" in
+      *"NR==2"*) echo "700" ;;
+      *"NR==3"*) echo "0" ;;
+    esac
+    exit 0 ;;
+  *"journalctl"*) echo "0"; exit 0 ;;
+  *"--failed"*) echo ""; exit 0 ;;
+  *webhook*stat*) echo "600"; exit 0 ;;
+  *"-p ExecStart"*) echo "/nix/store/aaa-loongarch64nix-unstable-build-start /nix/store/bbb-loongarch64nix-unstable-build.service"; exit 0 ;;
+  *"UNSTABLE_NOTIFY'"*) echo "3"; exit 0 ;;
+  *"grep -oE '/nix/store/\[\^ ]\*queue"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
+  *"lslocks"*) cat "__T__/lock-state"; exit 0 ;;
+  *queue-heavy*head*) echo ""; exit 0 ;;
+  *heavy/queue.jsonl*) echo "telegram-here"; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo "yes"; exit 0 ;;
+  *"diff -q"*) echo "diff"; exit 0 ;;
+  *store_q*|"*queue.jsonl' 2>/dev/null"*) : ;;
+esac
+# 队列商店路径与内容（按参数细分）
+case "$*" in
+  *"-oE"*)
+    echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*)
+    exit 0 ;;
+  *"grep -q 'telegram'"*) exit 1 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+esac
+# 兜底：未识别的命令输出空并成功
+exit 0
+SSHSHIM
+sed -i "s|__T__|$T|g" "$T/bin/ssh"
+printf 'free\n' > "$T/lock-state"
+chmod +x "$T/bin/ssh"
+bash -n "$T/bin/ssh" || { echo "替身语法损坏，测试环境错误"; exit 9; }
+
+run_pf() {  # $1 = timers 内容；$2 = 可选的「现在」（缺省 FIX_NOW）
+  mk_timers "$1"
+  rm -rf "$T/tree"; mkdir -p "$T/tree"
+  ( cd "$T" && LAPTOP="fake@fake" PATH="$T/bin:$PATH" PREFLIGHT_NOW="${2:-$FIX_NOW}" \
+      DISK_MIN_GB=5 "$GATE" 2>&1 )
+}
+
+echo "== P1 窗口内无并行作业：不误报 =="
+# publish 定在当天 15:00（窗口 18:00 之前，不应出现）
+out="$(run_pf "$TIMERS_BASE
+Sun 2026-12-13 15:00:00 UTC  -  - loongarch64nix-publish.timer")"
+rc=$?
+has "$out" "A. 今夜定时器" "输出含定时器段"
+has "$out" "结论" "输出含结论行"
+lacks "$out" "与以下段窗口重叠" "无并行作业重叠误报"
+
+echo "== P2 publish 长跑落入段 1 窗口：必须报出 =="
+out="$(run_pf "$TIMERS_BASE
+Mon 2026-12-14 02:30:00 UTC  -  - loongarch64nix-check-updates.timer")"
+has "$out" "并行作业 loongarch64nix-check-updates.timer" "报出 check-updates"
+has "$out" "段1" "标出与段 1 窗口重叠"
+
+echo "== P2b publish 触发在段 1 之前：长跑可能进窗口必须报出 =="
+out="$(run_pf "$TIMERS_BASE
+Mon 2026-12-14 00:01:00 UTC  -  - loongarch64nix-publish.timer")"
+has "$out" "可能落入段 1 窗口" "publish 按时长区间报出可能重叠"
+has "$out" "00:02 起长跑曾与段 1 重叠约 236 分钟" "给出首夜实例依据"
+body_notes=$(printf '%s\n' "$out" | grep -c '\[注意\]')
+concl_notes=$(printf '%s\n' "$out" | grep -oE '有 [0-9]+ 项需注意' | grep -oE '[0-9]+')
+check "结论注意计数等于正文条数" "$body_notes" "${concl_notes:-}"
+
+echo "== P3 heavy 与 update 同在周日：报出时间关系 =="
+out="$(run_pf "$TIMERS_BASE
+Sun 2026-12-13 18:00:00 UTC  -  - loongarch64nix-update.timer
+Sun 2026-12-13 19:00:00 UTC  -  - loongarch64nix-unstable-build-heavy.timer")"
+has "$out" "自动切换" "单列每周自动切换定时器"
+has "$out" "Persistent=1" "给出 Persistent 值"
+has "$out" "先于 heavy 19:00" "给出与 heavy 的先后关系"
+has "$out" "管线] loongarch64nix-unstable-build-heavy.timer" "heavy 标为管线自身"
+
+echo "== P3b 跨日窗口：今天周六、update 在明天周日 → 按触发日判断 =="
+out="$(run_pf "$TIMERS_BASE
+Sun 2026-12-13 18:00:00 UTC  -  - loongarch64nix-update.timer
+Sun 2026-12-13 19:00:00 UTC  -  - loongarch64nix-unstable-build-heavy.timer" "2026-12-12 19:00")"
+has "$out" "同在周日，update 18:00 先于 heavy 19:00" "跨日场景仍按触发日（周日）给出先后关系"
+
+echo "== P4 队列内容比对正例：含桌面包、无 telegram =="
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "商店队列含桌面包" "正例：含桌面包"
+has "$out" "商店队列不含 telegram" "正例：不含 telegram"
+has "$out" "重包队列含 telegram" "重包队列恰含 telegram"
+
+echo "== P4b pgrep 自匹配反例：脚本须用 [r]un.py 排除自身 =="
+grep -qF "pgrep -fc '[r]un.py'" "$HERE/preflight.sh" && ok "pgrep 模式排除自身（[r]un.py）" || bad "pgrep 模式会自匹配（裸 run.py）"
+grep -qF "pgrep -fc 'run.py'" "$HERE/preflight.sh" && bad "仍存在裸 run.py 模式" || ok "无裸 run.py 模式"
+
+echo "== P5 反例：商店队列含 telegram → 异常并非零退出 =="
+# 临时给替身加一个「含 telegram」的分支：用环境变量开关模拟
+cat > "$T/bin/ssh" <<'SSHSHIM'
+#!/usr/bin/env bash
+shift 2
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"-p Persistent"*) echo "Persistent=1"; exit 0 ;;
+  *is-active*) echo "inactive"; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"flock"*) echo "1"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "3G"; exit 0 ;;
+  *"free -m"*)
+    case "$*" in
+      *"NR==2"*) echo "700" ;;
+      *"NR==3"*) echo "0" ;;
+    esac
+    exit 0 ;;
+  *"journalctl"*) echo "2"; exit 0 ;;
+  *"--failed"*) echo "1"; exit 0 ;;
+  *"lslocks"*) echo "held"; exit 0 ;;
+  *webhook*stat*) echo "missing"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "0"; exit 0 ;;
+  *"-oE '/nix/store"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*) exit 1 ;;
+  *"grep -q 'telegram'"*) exit 0 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"/srv/unstable-build-heavy/queue.jsonl"*) echo x; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+esac
+exit 0
+SSHSHIM
+sed -i "s|__T__|$T|g" "$T/bin/ssh"
+printf 'free\n' > "$T/lock-state"
+chmod +x "$T/bin/ssh"
+bash -n "$T/bin/ssh" || { echo "替身语法损坏，测试环境错误"; exit 9; }
+out="$(run_pf "$TIMERS_BASE")"; rc=$?
+check "P5 有异常时非零退出" 1 "$rc"
+has "$out" "商店队列仍含 telegram" "反例：telegram 误入常规队列被报"
+has "$out" "webhook 文件缺失" "反例：告警接线缺失被报"
+has "$out" "失败单元 1 个" "反例：失败单元被报"
+has "$out" "根分区可用 3G < 阈值" "反例：磁盘低于阈值被报"
+lacks "$out" "（OK）" "有异常时结论不带 OK"
+
+echo "== P6 锁探测：探运行器锁文件 lock；被持有必须报出 =="
+grep -qF '/srv/unstable-build/lock' "$HERE/preflight.sh" && okk "探的是运行器锁文件（lock）" || badd "未探运行器锁文件"
+grep -qF 'deploy.lock' "$HERE/preflight.sh" && badd "仍探 deploy.lock（无脚本使用）" || okk "不再探 deploy.lock"
+printf 'held\n' > "$T/lock-state"
+# P6 专用替身：lslocks 按夹具文件回答（P5 段覆盖过 $T/bin/ssh，此处重建）
+cat > "$T/bin/ssh" <<'P6SSH'
+#!/usr/bin/env bash
+shift 2
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"lslocks"*) cat "__T__/lock-state"; exit 0 ;;
+  *is-active*) echo inactive; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "20G"; exit 0 ;;
+  *"free -m"*) case "$*" in *"NR==2"*) echo "700";; *"NR==3"*) echo "0";; esac; exit 0 ;;
+  *"journalctl"*) echo "0"; exit 0 ;;
+  *"--failed"*) echo "0"; exit 0 ;;
+  *webhook*) echo "600"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
+  *"-oE"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*) exit 0 ;;
+  *"grep -q 'telegram'"*) exit 1 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+esac
+exit 0
+P6SSH
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+out="$(run_pf "$TIMERS_BASE")"; rc=$?
+check "P6a 锁被持有时报异常并退出 1" 1 "$rc"
+has "$out" "锁被运行器持有" "醒目报出锁被持有"
+printf 'unknown\n' > "$T/lock-state"
+out="$(run_pf "$TIMERS_BASE")"; rc=$?
+has "$out" "锁状态无法判断" "读不到锁状态时报无法判断"
+lacks "$out" "锁未被占用" "读不到时不假报正常"
+rm -rf "$T"
+
+echo
+echo "通过 $pass 项，失败 $fail 项"
+[ "$fail" -eq 0 ]
