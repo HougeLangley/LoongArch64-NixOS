@@ -11,6 +11,8 @@ BW=${UNSTABLE_BW:-450}
 
 # rsync 重试参数（今晚到分发服务器链路反复中断的教训）：有限次重试 + 指数退避，
 # 全部失败则该段非零退出并留下「已构建已签名、未分发」的事实日志。
+# 退出码约定（模块的告警按此分类）：0=全部发布成功；3=构建已成功、
+# 同步（数据步/索引步）耗尽重试仍失败（「已构建已签名、未分发」）；1=前置/环境问题。
 RSYNC_MAX_TRIES=${UNSTABLE_RSYNC_MAX_TRIES:-4}
 RSYNC_BACKOFF_BASE=${UNSTABLE_RSYNC_BACKOFF_BASE:-30}
 
@@ -79,12 +81,23 @@ if [ -d "$CACHE/nar" ]; then
     exit 3
   }
 fi
-rsync_with_retry -aW --partial --bwlimit="$BW" --exclude 'nar/' "$CACHE/" "$VPS:$VPS_CACHE" || exit 3
+rsync_with_retry -aW --partial --bwlimit="$BW" --exclude 'nar/' "$CACHE/" "$VPS:$VPS_CACHE" || {
+  echo "!! 索引步增量发布失败（重试 $RSYNC_MAX_TRIES 次后仍失败）：已构建已签名；数据步已推送，但索引未分发——本次发布中止" >&2
+  echo "[$(date -u +%FT%TZ)] 索引步 rsync 耗尽重试：已构建已签名、索引未分发" >> "$BASE/undistributed.log" 2>/dev/null || true
+  exit 3
+}
 
-# 状态页（与 stable 的 /status/ 同目录，文件名区分）
-[ -f "$BASE/progress.md" ] && rsync_with_retry -a "$BASE/progress.md" "$VPS:$VPS_STATUS/unstable-build.md"
-[ -f "$BASE/status.json" ] && rsync_with_retry -a "$BASE/status.json" "$VPS:$VPS_STATUS/unstable-build.json"
-# 失败台账：告警页与原始记录也发布到状态目录
-[ -f "$BASE/failures.md" ] && rsync_with_retry -a "$BASE/failures.md" "$VPS:$VPS_STATUS/unstable-failures.md"
-[ -f "$BASE/failures.jsonl" ] && rsync_with_retry -a "$BASE/failures.jsonl" "$VPS:$VPS_STATUS/unstable-failures.jsonl"
+# 状态页与失败台账（与 stable 的 /status/ 同目录，文件名区分）：逐个同步，各自带重试；
+# 重试耗尽同样按「分发失败」处理（退出码 3 + 事实日志），让段单元告警能按退出码分类。
+for pair in "progress.md:unstable-build.md" "status.json:unstable-build.json" \
+            "failures.md:unstable-failures.md" "failures.jsonl:unstable-failures.jsonl"; do
+  src="$BASE/${pair%%:*}"
+  dst="$VPS:$VPS_STATUS/${pair##*:}"
+  [ -f "$src" ] || continue
+  rsync_with_retry -a "$src" "$dst" || {
+    echo "!! 状态文件分发失败（重试 $RSYNC_MAX_TRIES 次后仍失败）：$src 未分发" >&2
+    echo "[$(date -u +%FT%TZ)] 状态文件 rsync 耗尽重试：$src 未分发" >> "$BASE/undistributed.log" 2>/dev/null || true
+    exit 3
+  }
+done
 echo "== 完成 =="

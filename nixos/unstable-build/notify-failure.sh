@@ -51,15 +51,25 @@ fi
 esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 SHORT=${ERR:0:220}
 
-TEXT="[unstable 构建失败] 阶段=${STAGE} 包=${PKG:-<service>} 退出=${EXITCODE:-?} 错误=${SHORT:-<无首行>} 状态页=${STATUS_URL} 失败台账=${FAIL_URL}"
+# 告警分类（2026-12-13）：按 stage 与退出码区分「构建失败」与「段末分发失败
+# （构建已完成、已签名，仅同步未成）」。判定只用 stage 与退出码，不解析日志文本。
+DETAIL=""
+case "${STAGE:-service}" in
+  build) CLASS="build"; TITLE="[unstable 构建失败]" ;;
+  publish)
+    if [ "${EXITCODE:-}" = "3" ]; then CLASS="publish"; TITLE="[unstable 分发失败]"; DETAIL="构建已完成、已签名，仅分发未成；下一次成功的发布会补上"; else CLASS="publish-precheck"; TITLE="[unstable 发布失败]"; DETAIL="发布前检查未通过，产物未分发；这不是构建失败"; fi ;;
+  *) CLASS="${STAGE:-service}"; TITLE="[unstable ${STAGE:-service} 失败]" ;;
+esac
+
+TEXT="${TITLE} 阶段=${STAGE} 包=${PKG:-<service>} 退出=${EXITCODE:-?} 错误=${SHORT:-<无首行>}${DETAIL:+（$DETAIL）} 状态页=${STATUS_URL} 失败台账=${FAIL_URL}"
 echo "ALERT $TEXT" >&2
 
 # 先发 webhook 并记录接口返回，再落台账（台账必须含「发出成败」与 HTTP 状态码）
 DELIVERY="skipped"
 HTTP="-"
 if [ -n "$WEBHOOK" ]; then
-  BODY=$(printf '{"text":"%s","stage":"%s","pkg":"%s","error":"%s","exit":"%s","rev":"%s","status_url":"%s"}' \
-    "$(esc "$TEXT")" "$(esc "$STAGE")" "$(esc "$PKG")" "$(esc "$SHORT")" "$(esc "$EXITCODE")" \
+  BODY=$(printf '{"text":"%s","stage":"%s","class":"%s","pkg":"%s","error":"%s","exit":"%s","rev":"%s","status_url":"%s"}' \
+    "$(esc "$TEXT")" "$(esc "$STAGE")" "$(esc "$CLASS")" "$(esc "$PKG")" "$(esc "$SHORT")" "$(esc "$EXITCODE")" \
     "$(esc "$REV")" "$(esc "$STATUS_URL")")
   HTTP_RAW=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X POST \
     -H 'Content-Type: application/json' --data "$BODY" "$WEBHOOK" 2>/dev/null || true)
@@ -81,9 +91,9 @@ else
   echo "ALERT_WEBHOOK_SKIPPED（未配置 webhook；台账已写）" >&2
 fi
 
-REC=$(printf '{"ts":"%s","stage":"%s","pkg":"%s","error":"%s","exit":"%s","rev":"%s","log":"%s","status_url":"%s","delivery":"%s","http":"%s"}' \
-  "$TS" "$(esc "$STAGE")" "$(esc "$PKG")" "$(esc "$SHORT")" "$(esc "$EXITCODE")" "$(esc "$REV")" \
-  "$(esc "$LOGPATH")" "$(esc "$STATUS_URL")" "$(esc "$DELIVERY")" "$(esc "$HTTP")")
+REC=$(printf '{"ts":"%s","stage":"%s","class":"%s","pkg":"%s","error":"%s","exit":"%s","rev":"%s","log":"%s","status_url":"%s","detail":"%s","delivery":"%s","http":"%s"}' \
+  "$TS" "$(esc "$STAGE")" "$(esc "$CLASS")" "$(esc "$PKG")" "$(esc "$SHORT")" "$(esc "$EXITCODE")" "$(esc "$REV")" \
+  "$(esc "$LOGPATH")" "$(esc "$STATUS_URL")" "$(esc "$DETAIL")" "$(esc "$DELIVERY")" "$(esc "$HTTP")")
 printf '%s\n' "$REC" >> "$BASE/failures.jsonl"
 
 # failures.md：最近 20 条（含「触达」列；老记录没有 delivery 字段时显示「-」）

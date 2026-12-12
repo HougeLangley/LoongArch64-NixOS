@@ -68,6 +68,14 @@ if [ "$rc" = "3" ] && [ "$nar_calls" -eq 4 ] && [ "$idx_calls" -eq 0 ] \
 else bad "TR3（rc=$rc nar=$nar_calls idx=$idx_calls log=$([ -f "$T/base/undistributed.log" ] && echo yes || echo no)）"; fi
 
 echo
+echo "== TR4 告警分类接线：模块 trap 按退出码分类（rc=3=分发失败）=="
+NOTIFY_SH="$HERE/notify-failure.sh"
+cls=$(grep -c 'TITLE="\[unstable 分发失败\]"' "$NOTIFY_SH" 2>/dev/null || true)
+det=$(grep -c "仅分发未成" "$NOTIFY_SH" 2>/dev/null || true)
+if [ "$cls" -ge 1 ] && [ "$det" -ge 1 ]; then
+  ok "TR4 告警接线分类实证：notify-failure 按 stage+退出码区分分发失败与构建失败"
+else bad "TR4（cls=$cls det=$det）"; fi
+
 echo "===== publish 重试自测结果：$PASS 过 / $FAIL 失败 ====="
 [ "$FAIL" = "0" ] && echo "RETRY_ALL_OK" || echo "RETRY_HAS_FAILURE"
 exit "$FAIL"

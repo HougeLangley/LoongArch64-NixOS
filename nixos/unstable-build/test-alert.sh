@@ -107,6 +107,52 @@ grep -q '| 触达 |' "$T/base-D/failures.md" && grep -q ' legacy record ' "$T/ba
   && ok "情形 E：failures.md 含触达列且老记录正常渲染" \
   || bad "情形 E：failures.md 异常"
 
+
+echo "== 情形 F：告警按原因分类（构建失败 vs 段末分发失败，2026-12-13 加） =="
+# F1 构建失败：只发构建类
+base="$T/base-F1"; mkdir -p "$base"
+UNSTABLE_BASE="$base" UNSTABLE_ALERT_WEBHOOK="" UNSTABLE_ALERT_WEBHOOK_FILE="/nonexistent" \
+  bash "$NOTIFY" --stage build --pkg "夹具F1" --error "compile failed" --exit 1 >/dev/null 2>"$T/stderr-F1.log"
+grep -q '\[unstable 构建失败\]' "$T/stderr-F1.log" && ! grep -q '仅未分发' "$T/stderr-F1.log" \
+  && ok "F1 构建失败：标题为构建失败、不含未分发说明" || bad "F1 构建失败：标题/说明不符"
+python3 - "$base/failures.jsonl" <<'PY' && ok "F1 台账 class=build" || bad "F1 台账 class 不符"
+import json,sys
+r=json.loads(open(sys.argv[1]).readlines()[-1])
+assert r["stage"]=="build" and r["class"]=="build", r
+PY
+# F2 段末分发失败（publish 退出码 3 + 事实日志）：只发分发类
+base="$T/base-F2"; mkdir -p "$base"
+printf '[2026-12-13T00:00:00Z] 数据步 rsync 耗尽重试：已构建已签名、未分发\n' > "$base/undistributed.log"
+UNSTABLE_BASE="$base" UNSTABLE_ALERT_WEBHOOK="" UNSTABLE_ALERT_WEBHOOK_FILE="/nonexistent" \
+  bash "$NOTIFY" --stage publish --pkg "夹具F2" --error "rsync exhausted" --exit 3 >/dev/null 2>"$T/stderr-F2.log"
+grep -q '\[unstable 分发失败\]' "$T/stderr-F2.log" && grep -q '构建已完成、已签名，仅分发未成；下一次成功的发布会补上' "$T/stderr-F2.log" \
+  && ! grep -q '\[unstable 构建失败\]' "$T/stderr-F2.log" \
+  && ok "F2 分发失败：标题为分发失败、正文写明构建已完成仅未分发、不冒充构建失败" || bad "F2 分发失败：标题/正文不符"
+python3 - "$base/failures.jsonl" <<'PY' && ok "F2 台账 class=publish 且带未分发说明" || bad "F2 台账 class/detail 不符"
+import json,sys
+r=json.loads(open(sys.argv[1]).readlines()[-1])
+assert r["stage"]=="publish" and r["class"]=="publish", r
+assert "仅分发未成" in r["detail"] and "下一次成功的发布会补上" in r["detail"], r
+PY
+# F3 发布前检查失败（publish 退出码非 3）：发布类，不是构建失败
+base="$T/base-F3"; mkdir -p "$base"
+UNSTABLE_BASE="$base" UNSTABLE_ALERT_WEBHOOK="" UNSTABLE_ALERT_WEBHOOK_FILE="/nonexistent" \
+  bash "$NOTIFY" --stage publish --pkg "夹具F3" --error "quota exceeded" --exit 1 >/dev/null 2>"$T/stderr-F3.log"
+grep -q '\[unstable 发布失败\]' "$T/stderr-F3.log" && grep -q '发布前检查未通过' "$T/stderr-F3.log" \
+  && ! grep -q '\[unstable 构建失败\]' "$T/stderr-F3.log" && ok "F3 发布前检查失败：单独文案、不冒充构建失败" || bad "F3 发布前检查失败：文案不符"
+# F4 两者先后发生：各发各的（同一台账两条、类别不同）
+base="$T/base-F4"; mkdir -p "$base"
+UNSTABLE_BASE="$base" UNSTABLE_ALERT_WEBHOOK="" UNSTABLE_ALERT_WEBHOOK_FILE="/nonexistent" \
+  bash "$NOTIFY" --stage build --pkg "夹具F4a" --error "pkg failed" --exit 1 >/dev/null 2>/dev/null
+printf 'fact\n' > "$base/undistributed.log"
+UNSTABLE_BASE="$base" UNSTABLE_ALERT_WEBHOOK="" UNSTABLE_ALERT_WEBHOOK_FILE="/nonexistent" \
+  bash "$NOTIFY" --stage publish --pkg "夹具F4b" --error "rsync exhausted" --exit 3 >/dev/null 2>/dev/null
+python3 - "$base/failures.jsonl" <<'PY' && ok "F4 两者同时：两条记录 class=build 与 publish 各发各的" || bad "F4 两者同时：记录不符"
+import json,sys
+rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+assert [r["class"] for r in rows]==["build","publish"], rows
+PY
+
 echo ""
 echo "汇总：PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
