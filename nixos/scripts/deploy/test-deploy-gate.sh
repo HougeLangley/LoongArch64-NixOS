@@ -335,6 +335,13 @@ out="$(cd /tmp && DEPLOY_FLAKE="$T/tree/nixos" "$GATE" sync --operator 甲 --dis
 check "T224 sync 带命令走通（退出码 0）" 0 "$rc"
 echo "$out" | grep -qF "$T/tree/nixos" && ok "T224 命令在部署树内执行（pwd 指向部署树）" || bad "T224 命令不在部署树内执行"
 aud "action=sync.*result=ok"
+out="$(cd /tmp && DEPLOY_FLAKE="$T/tree/nixos" "$GATE" sync --operator 甲 --discard-local -- printf '[%s]\n' 'a b' 2>&1)"; rc=$?
+check "T224b 带空格参数 sync 走通" 0 "$rc"
+printf '%s\n' "$out" | grep -qF '[a b]' && ok "带空格参数原样传出（一行 [a b]）" || bad "带空格参数被拆坏"
+printf '%s\n' "$out" | grep -qF 'a]n[b]' && bad "出现参数拆坏痕迹" || ok "无拆坏痕迹"
+out="$(cd /tmp && DEPLOY_FLAKE="$T/tree/nixos" "$GATE" sync --operator 甲 --discard-local -- printf '%s\n' 'say "hi"' 2>&1)"; rc=$?
+check "T224c 含双引号参数 sync 走通" 0 "$rc"
+printf '%s\n' "$out" | grep -qF 'say "hi"' && ok "含双引号参数不被拆（say "hi" 原样）" || bad "含双引号参数被拆"
 
 # 求值失败（清单求不出）→ 无法判断补跑风险 → 保守拒绝；带确认参数 → 放行并记审计
 echo "== TD 定时器清单求值失败：保守拒绝，带确认参数放行 =="

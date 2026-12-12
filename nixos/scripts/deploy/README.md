@@ -52,6 +52,10 @@ $G release --closure /nix/store/<哈希>-nixos-system-… --operator 你的名�
 确认真要丢弃或一并保留这些本地内容时，加 `--discard-local` 重试，清单与确认人会写进审计日志。
 部署树本就干净时流程不变。
 
+**可在任意目录调用**（2026-12-12 加）：sync 的被包装命令会在配置解析出的部署树内执行
+（脚本先 `cd` 到解析出的树再运行命令），调用者在哪个目录都无关——不必先 cd 到部署树。
+命令结束后回到原目录；非 git 目录的拒绝提示保持不变。
+
 按设计保留在部署树里、允许有未提交改动的本地文件清单（脚本内 `LOCAL_OK_RE`）：
 `configuration.nix`、`modules/desktop/gnome.nix`、`modules/home.nix`、`modules/users.nix`——
 这些文件带着本机才有的内容（Human 身份与桌面偏好），按约定不提交回主线。清单里的路径相对
