@@ -7,7 +7,14 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$HERE/deploy-gate.sh"
-REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
+# 仓库根：按仓库布局（本文件在 nixos/scripts/deploy/ 下）向上三层；三个文件平铺落地在 /root/deploy
+# 时没有这个层级——这时按 DEPLOY_GATE_REPO_ROOT，或按 gate.env 里的 DEPLOY_FLAKE 推导（部署树是一份完整检出）。
+REPO_ROOT="${DEPLOY_GATE_REPO_ROOT:-$(cd "$HERE/../../.." 2>/dev/null && pwd)}"
+if [ ! -f "$REPO_ROOT/nixos/scripts/apply-local-identity.sh" ]; then
+  flake_dir="$(sed -nE 's/^DEPLOY_FLAKE="?([^"]+)"?/\1/p' "${DEPLOY_GATE_ENV:-/root/deploy/gate.env}" 2>/dev/null | head -n1)"
+  [ -n "$flake_dir" ] && REPO_ROOT="$(dirname "$flake_dir")"
+fi
+APPLY_IDENTITY="$REPO_ROOT/nixos/scripts/apply-local-identity.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
 export DEPLOY_DIR="$T/deploy" DEPLOY_OPERATOR=""
@@ -645,19 +652,24 @@ for c in bash mktemp grep sed awk wc head rm mv cat; do
   [ -n "$p" ] && ln -sf "$p" "$T/toolbin/$c"
 done
 [ -z "$(env PATH="$T/toolbin" command -v python3 2>/dev/null)" ] && ok "TI2 测试 PATH 里确实没有 python3" || bad "TI2 测试 PATH 里还有 python3"
-out="$(env PATH="$T/toolbin" bash "$REPO_ROOT/nixos/scripts/apply-local-identity.sh" "$IDT2" "$T/id2.json" 2>&1)"; rc=$?
-check "TI2 无 python3 的 PATH 下身份回填成功" 0 "$rc"
-has "$out" "authorizedKeys=1 条" "打印套用结果（不泄露公钥内容）"
-grep -q 'userName = "fixture-user"' "$IDT2/modules/users.nix" && ok "users.nix 用户名已套用" || bad "users.nix 用户名没套用"
-grep -qF 'ssh-ed25519 AAAAC3Nza fixture@test' "$IDT2/modules/users.nix" && ok "users.nix 公钥已写入" || bad "users.nix 公钥没写入"
-grep -qF 'passwordHash = "$6$newhash$new";' "$IDT2/modules/users.nix" && ok "users.nix 密码哈希已替换" || bad "users.nix 密码哈希没替换"
-grep -q 'home-manager.users.fixture-user' "$IDT2/configuration.nix" && ok "configuration.nix home-manager 已改" || bad "configuration.nix 没改"
-grep -q 'home.username = "fixture-user"' "$IDT2/modules/home.nix" && ok "home.nix 用户名已改" || bad "home.nix 用户名没改"
-grep -q 'user = "fixture-user"' "$IDT2/modules/desktop/gnome.nix" && ok "gnome.nix 自动登录已改" || bad "gnome.nix 没改"
-printf '{ "authorizedKeys": [] }\n' > "$T/id2-bad.json"
-out="$(env PATH="$T/toolbin" bash "$REPO_ROOT/nixos/scripts/apply-local-identity.sh" "$IDT2" "$T/id2-bad.json" 2>&1)"; rc=$?
-check "TI2 反例：身份文件缺 userName → 拒绝" 1 "$rc"
-has "$out" "没有 userName" "说明拒绝原因"
+[ -f "$APPLY_IDENTITY" ] && ok "找到身份回填脚本（$APPLY_IDENTITY）" || bad "找不到身份回填脚本：仓库根解析为「$REPO_ROOT」——平铺落地时请设 DEPLOY_GATE_REPO_ROOT，或确认 gate.env 里的 DEPLOY_FLAKE 指向部署树"
+if [ -f "$APPLY_IDENTITY" ]; then
+  out="$(env PATH="$T/toolbin" bash "$APPLY_IDENTITY" "$IDT2" "$T/id2.json" 2>&1)"; rc=$?
+  check "TI2 无 python3 的 PATH 下身份回填成功" 0 "$rc"
+  has "$out" "authorizedKeys=1 条" "打印套用结果（不泄露公钥内容）"
+  grep -q 'userName = "fixture-user"' "$IDT2/modules/users.nix" && ok "users.nix 用户名已套用" || bad "users.nix 用户名没套用"
+  grep -qF 'ssh-ed25519 AAAAC3Nza fixture@test' "$IDT2/modules/users.nix" && ok "users.nix 公钥已写入" || bad "users.nix 公钥没写入"
+  grep -qF 'passwordHash = "$6$newhash$new";' "$IDT2/modules/users.nix" && ok "users.nix 密码哈希已替换" || bad "users.nix 密码哈希没替换"
+  grep -q 'home-manager.users.fixture-user' "$IDT2/configuration.nix" && ok "configuration.nix home-manager 已改" || bad "configuration.nix 没改"
+  grep -q 'home.username = "fixture-user"' "$IDT2/modules/home.nix" && ok "home.nix 用户名已改" || bad "home.nix 用户名没改"
+  grep -q 'user = "fixture-user"' "$IDT2/modules/desktop/gnome.nix" && ok "gnome.nix 自动登录已改" || bad "gnome.nix 没改"
+  printf '{ "authorizedKeys": [] }\n' > "$T/id2-bad.json"
+  out="$(env PATH="$T/toolbin" bash "$APPLY_IDENTITY" "$IDT2" "$T/id2-bad.json" 2>&1)"; rc=$?
+  check "TI2 反例：身份文件缺 userName → 拒绝" 1 "$rc"
+  has "$out" "没有 userName" "说明拒绝原因"
+else
+  bad "身份回填脚本找不到，本段其余断言未执行（见上一条的原因与办法）"
+fi
 
 
 echo
