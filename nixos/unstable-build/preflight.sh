@@ -306,10 +306,10 @@ fi
 
 # G2 完整性：在笔记本上用主线检查脚本（--tmp-tree 只读模式，生产源码树零写入）按台式机身份 +
 # 部署属性求值并逐路径查分发服务器。闭包已构建时约 10 分钟；SKIP_DESKTOP_CLOSURE=1 可跳过。
-printf '  ℹ 完整性：开始检查（闭包已构建时约 10 分钟；可设 SKIP_DESKTOP_CLOSURE=1 跳过；结论在检查之后才下）\n'
 if [ "${SKIP_DESKTOP_CLOSURE:-0}" = "1" ]; then
   ok "完整性：已按 SKIP_DESKTOP_CLOSURE=1 跳过（本次不查分发服务器）"
 else
+  printf '  ℹ 完整性：开始检查（闭包已构建时约 10 分钟；结论在检查之后才下）\n'
   chk_out=$(rsh "export PATH=/run/current-system/sw/bin:\$PATH; bash '$LAPTOP_CHECK' --tmp-tree --src '$LAPTOP_CHECK_SRC' --identity '$LAPTOP_DESKTOP_IDENTITY'" 2>&1)
   chk_rc=$?
   old_check_note=0
@@ -331,7 +331,7 @@ else
       printf '%s\n' "$chk_out" | tail -4 | sed 's/^/      /' ;;
     3)
       if [ "$old_check_note" = "1" ]; then
-        note "完整性：无法判断——台式机上的检查脚本还是旧版（不带 --identity/--tmp-tree），等源码树对齐后自动换新${chk_err_tail:+；$chk_err_tail}"
+        note "完整性：无法判断——源码树里的检查脚本还是旧版（不带 --identity/--tmp-tree），等源码树对齐后自动换新${chk_err_tail:+；$chk_err_tail}"
       elif printf '%s\n' "$chk_out" | grep -q '不在本机商店里'; then
         note "完整性：无法判断——发布作业尚未按新配置构建台式机闭包（等发布作业跑完再查；这不是异常）"
       elif printf '%s\n' "$chk_out" | grep -q '只读模式需要源码树是 git 仓库'; then

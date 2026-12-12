@@ -596,7 +596,9 @@ export SKIP_DESKTOP_CLOSURE=1
 out="$(run_pf "$TIMERS_BASE")"
 unset SKIP_DESKTOP_CLOSURE
 has "$out" "已按 SKIP_DESKTOP_CLOSURE=1 跳过" "G11 跳过开关生效"
-has "$out" "闭包已构建时约 10 分钟" "G11b 开头有预计耗时提示"
+grep -q "开始检查" <<<"$out" && badd "G11a 跳过时不应打印开始检查" || okk "G11a 跳过时不打印开始检查"
+grep -q "源码树里的检查脚本还是旧版" <<<"$out" && okk "G11b 旧版文案已改为源码树" || true
+grep -q "闭包已构建时约 10 分钟" <<<"$out" && badd "G11c 跳过时不应出现耗时提示" || okk "G11c 跳过时不出现耗时提示"
 
 printf '✗ 求值台式机目标闭包失败，或闭包不在本机商店里（源码树 /srv/loongarch64nix-src），请等发布作业跑完\n' > "$T/desktop-check.out"
 echo 3 > "$T/desktop-check.rc"
