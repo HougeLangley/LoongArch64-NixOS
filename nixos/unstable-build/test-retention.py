@@ -44,11 +44,15 @@ def mknarinfo(cache, storepath, filesize=1000):
     return h
 
 
-NOW = datetime.datetime.now(datetime.timezone.utc)
+# 固定「现在」基准（可注入）：到期日全部相对这个基准算，跨午夜/跨天都不漂。
+# 默认 2026-12-13T00:05:00Z；可用 RETENTION_TEST_NOW 覆盖（验证 23:59 与 00:01 两种边界）。
+FIXED_NOW = os.environ.get("RETENTION_TEST_NOW", "2026-12-13T00:05:00Z")
+os.environ["RETENTION_NOW"] = FIXED_NOW
+NOW = datetime.datetime.strptime(FIXED_NOW, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
 OLD = (NOW - datetime.timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 YOUNG = (NOW - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-YEST = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
-NEXTWEEK = (datetime.date.today() + datetime.timedelta(days=7)).isoformat()
+YEST = (NOW.date() - datetime.timedelta(days=1)).isoformat()
+NEXTWEEK = (NOW.date() + datetime.timedelta(days=7)).isoformat()
 
 T = tempfile.mkdtemp(prefix="ret-test-")
 CACHE = os.path.join(T, "cache")

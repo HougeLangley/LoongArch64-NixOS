@@ -18,6 +18,15 @@ import sys
 
 
 def utcnow():
+    # 可注入的「现在」：测试用 RETENTION_NOW 固定基准，跨午夜也稳定；生产不设时行为不变。
+    override = os.environ.get("RETENTION_NOW")
+    if override:
+        for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S"):
+            try:
+                return datetime.datetime.strptime(override, fmt).replace(tzinfo=datetime.timezone.utc)
+            except ValueError:
+                continue
+        raise SystemExit(f"RETENTION_NOW 格式不对：{override!r}（要 2026-12-13T00:05:00Z 这种）")
     return datetime.datetime.now(datetime.timezone.utc)
 
 
