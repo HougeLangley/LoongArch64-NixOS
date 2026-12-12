@@ -50,6 +50,11 @@ case "$*" in
   *"grep -oE '/nix/store/\[\^ ]\*queue"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
   *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
   *"lslocks"*) cat "__T__/lock-state"; exit 0 ;;
+  *"nix config show substituters"*) printf 'https://cache.nixos.org https://%s@mirror.example.com\n' 'user:tok'; exit 0 ;;
+  *api.github.com*) echo "0.2"; exit 0 ;;
+  *"info/refs"*) echo "0.3"; exit 0 ;;
+  *cache.nixos.org*) echo "0.1"; exit 0 ;;
+  *mirror.example.com*) echo "0.4"; exit 0 ;;
   *queue-heavy*head*) echo ""; exit 0 ;;
   *heavy/queue.jsonl*) echo "telegram-here"; exit 0 ;;
   *"test -d /srv/unstable-build-heavy"*) echo "yes"; exit 0 ;;
@@ -152,6 +157,11 @@ case "$*" in
   *"journalctl"*) echo "2"; exit 0 ;;
   *"--failed"*) echo "1"; exit 0 ;;
   *"lslocks"*) echo "held"; exit 0 ;;
+  *api.github.com*) exit 1 ;;
+  *"info/refs"*) echo "0.3"; exit 0 ;;
+  *cache.nixos.org*) echo "0.1"; exit 0 ;;
+  *mirror.example.com*) echo "0.4"; exit 0 ;;
+  *"nix config show substituters"*) printf 'https://cache.nixos.org https://%s@mirror.example.com\n' 'user:tok'; exit 0 ;;
   *webhook*stat*) echo "missing"; exit 0 ;;
   *UNSTABLE_NOTIFY*) echo "0"; exit 0 ;;
   *"-oE '/nix/store"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
@@ -211,7 +221,92 @@ printf 'unknown\n' > "$T/lock-state"
 out="$(run_pf "$TIMERS_BASE")"; rc=$?
 has "$out" "锁状态无法判断" "读不到锁状态时报无法判断"
 lacks "$out" "锁未被占用" "读不到时不假报正常"
-rm -rf "$T"
+
+echo "== P7 外部依赖全部可达：不误报 =="
+cat > "$T/bin/ssh" <<'OKSH'
+#!/usr/bin/env bash
+shift 2
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"lslocks"*) echo "free"; exit 0 ;;
+  *is-active*) echo inactive; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "20G"; exit 0 ;;
+  *"free -m"*) case "$*" in *"NR==2"*) echo "700";; *"NR==3"*) echo "0";; esac; exit 0 ;;
+  *"journalctl"*) echo "0"; exit 0 ;;
+  *"--failed"*) echo "0"; exit 0 ;;
+  *webhook*) echo "600"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
+  *"-oE"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*) exit 0 ;;
+  *"grep -q 'telegram' /srv/unstable-build-heavy"*) exit 0 ;;
+  *"grep -q 'telegram'"*) exit 1 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+  *"nix config show substituters"*) printf 'https://cache.nixos.org https://%s@mirror.example.com\n' 'user:tok'; exit 0 ;;
+  *api.github.com*) echo "0.2"; exit 0 ;;
+  *"info/refs"*) echo "0.3"; exit 0 ;;
+  *cache.nixos.org*) echo "0.1"; exit 0 ;;
+  *mirror.example.com*) echo "0.4"; exit 0 ;;
+esac
+exit 0
+OKSH
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+out="$(run_pf "$TIMERS_BASE")"; rc=$?
+check "P7 全部可达时退出 0" 0 "$rc"
+has "$out" "E2. 外部依赖可达性" "输出含外部依赖段"
+has "$out" "GitHub API（api.github.com）→ 可达" "GitHub API 可达"
+has "$out" "cache.nixos.org → 可达" "cache 可达"
+has "$out" "mirror.example.com" "替换源主机列出"
+lacks "$out" "user:tok" "带凭证 URL 不回显"
+lacks "$out" "GitHub 不可达" "全部可达时不误报"
+body_notes=$(printf '%s\n' "$out" | grep -c '\[注意\]')
+concl_notes=$(printf '%s\n' "$out" | grep -oE '有 [0-9]+ 项需注意' | grep -oE '[0-9]+')
+check "P7 结论计数与正文一致" "$body_notes" "${concl_notes:-}"
+
+echo "== P8 反例：GitHub API 不可达 → 报出并计入结论 =="
+cat > "$T/bin/ssh" <<'BADSH'
+#!/usr/bin/env bash
+shift 2
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"lslocks"*) echo "free"; exit 0 ;;
+  *is-active*) echo inactive; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "20G"; exit 0 ;;
+  *"free -m"*) case "$*" in *"NR==2"*) echo "700";; *"NR==3"*) echo "0";; esac; exit 0 ;;
+  *"journalctl"*) echo "0"; exit 0 ;;
+  *"--failed"*) echo "0"; exit 0 ;;
+  *webhook*) echo "600"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
+  *"-oE"*) echo "/nix/store/qqq-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*) exit 0 ;;
+  *"grep -q 'telegram' /srv/unstable-build-heavy"*) exit 0 ;;
+  *"grep -q 'telegram'"*) exit 1 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+  *"nix config show substituters"*) printf 'https://cache.nixos.org\n'; exit 0 ;;
+  *api.github.com*) exit 1 ;;
+  *"info/refs"*) echo "0.3"; exit 0 ;;
+  *cache.nixos.org*) echo "0.1"; exit 0 ;;
+esac
+exit 0
+BADSH
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+out="$(run_pf "$TIMERS_BASE")"; rc=$?
+check "P8 GitHub 不可达仍退出 0（属注意不计异常）" 0 "$rc"
+has "$out" "GitHub API（api.github.com）→ 不可达" "报出 API 不可达"
+has "$out" "GitHub 不可达：版本检查将保持旧值" "写出当夜后果"
+has "$out" "发布作业将取不到主线而中止" "后果含发布中止"
+has "$out" "各段会跳过本轮构建" "后果含各段跳过"
+
+# rm -rf "$T"  # TEMP-DEBUG
+
+echo
+echo "通过 $pass 项，失败 $fail 项"
+[ "$fail" -eq 0 ]
 
 echo
 echo "通过 $pass 项，失败 $fail 项"

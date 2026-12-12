@@ -30,6 +30,26 @@ hr()    { printf '\n== %s ==\n' "$*"; }
 
 rsh() { ssh $SSH_OPTS "$LAPTOP" "$@"; }
 
+# 端点探测：超时 10 秒、最多试 2 次；输出「可达（耗时 Xs）」或「不可达」
+probe() {  # $1 = 完整 URL
+  local out rc i
+  for i in 1 2; do
+    out=$(rsh "curl -sS -o /dev/null --max-time 10 -f -w '%{time_total}' '$1' 2>/dev/null")
+    rc=$?
+    if [ "$rc" = 0 ] && [ -n "$out" ]; then echo "可达（耗时 ${out}s）"; return 0; fi
+  done
+  echo "不可达"; return 1
+}
+# 替换源主机名提取（含凭证的 URL 只留主机名）
+subst_hosts() {
+  rsh "nix config show substituters 2>/dev/null" 2>/dev/null | tr ' ' '\n' | while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    case "$u" in *"@ "*|*@*) cred="（含凭证，只显示主机名）";; *) cred="";; esac
+    host=$(printf '%s' "$u" | sed -E 's#^[a-z]+://##' | cut -d/ -f1 | sed 's/^.*@//; s/:.*//')
+    printf '%s\t%s\n' "$host" "$cred"
+  done | sort -u
+}
+
 hr "A. 今夜定时器与并行作业（窗口：$WIN_START → $WIN_END）"
 printf '  估算口径：段窗口按预算推算（段1 01:00+270–300min、段2 07:30+240min、段3 13:00+240min、heavy 周日19:00+300min）；并行作业的触发时刻落在某段窗口内即记一条注意。\n'
 TIMERS=$(rsh "systemctl list-timers --all --no-pager" 2>/dev/null) || TIMERS=""
@@ -150,6 +170,35 @@ if rsh "grep -q 'telegram' /srv/unstable-build-heavy/queue.jsonl 2>/dev/null"; t
 else anom "重包队列缺 telegram（应恰含 telegram 条目）"; fi
 hv_state=$(rsh "test -d /srv/unstable-build-heavy && echo yes || echo no" 2>/dev/null)
 [ "$hv_state" = "yes" ] && ok "重包状态目录存在（/srv/unstable-build-heavy）" || anom "重包状态目录不存在"
+
+hr "E2. 外部依赖可达性（在构建机上探测，超时 10 秒、每端点最多试 2 次）"
+gh_api=$(probe "https://api.github.com")
+printf '  GitHub API（api.github.com）→ %s\n' "$gh_api"
+gh_git=$(probe "https://github.com/loongson-community/nixpkgs/info/refs?service=git-upload-pack")
+printf '  GitHub git 端点（github.com）→ %s\n' "$gh_git"
+gh_bad=0
+case "$gh_api$gh_git" in *不可达*) gh_bad=1 ;; esac
+if [ "$gh_bad" = 1 ]; then
+  note "GitHub 不可达：版本检查将保持旧值；发布作业将取不到主线而中止；各段会跳过本轮构建（当夜无运行数据）"
+fi
+cache=$(probe "https://cache.nixos.org/nix-cache-info")
+printf '  cache.nixos.org → %s\n' "$cache"
+cache_bad=0
+case "$cache" in *不可达*) cache_bad=1 ;; esac
+subst_bad=0
+subst_hosts | while IFS=$'\t' read -r host cred; do
+  [ -n "$host" ] || continue
+  [ "$host" = "cache.nixos.org" ] && continue
+  st=$(probe "https://$host/nix-cache-info")
+  printf '  替换源 %s → %s %s\n' "$host" "$st" "$cred"
+done > /tmp/.pf_s.$$ 2>/dev/null
+cat /tmp/.pf_s.$$
+if grep -q '不可达' /tmp/.pf_s.$$ 2>/dev/null; then subst_bad=1; fi
+rm -f /tmp/.pf_s.$$ 2>/dev/null || true
+if [ "$cache_bad" = 1 ] || [ "$subst_bad" = 1 ]; then
+  note "替换源不可达：需下载的包可能构建失败（已在本地商店/缓存的不受影响）"
+fi
+[ "$gh_bad" = 0 ] && [ "$cache_bad" = 0 ] && [ "$subst_bad" = 0 ] && ok "外部依赖全部可达"
 
 hr "F. 结论"
 if [ "$ANOM" -gt 0 ]; then
