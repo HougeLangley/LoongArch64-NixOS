@@ -37,6 +37,8 @@ rsync -aW --partial /srv/loongarch64nix-cache/ root@43.132.149.98:/srv/http/cach
 nix path-info --store https://loongarch64nix.homebrewloongarch64.site/cache /nix/store/<hash>-…
 ```
 
+发布完成后在笔记本上跑 `nixos/cache-node/check-desktop-closure.sh` 校验台式机目标闭包的完整性（逐个 store 路径查分发服务器 narinfo；缺产物列出「本周因缺产物未更新」，分发服务器不通则报「无法判断」）。
+
 ## 13.3 客户端接入（台式机与任何龙芯 NixOS 用户）
 
 ```nix
