@@ -76,3 +76,4 @@
 {"pkg": "sqlite-clang23", "wave": "C1", "order": 76, "batch": "clang23-1", "expr": "(pkgs.sqlite.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
 {"pkg": "xz-clang23", "wave": "C1", "order": 77, "batch": "clang23-1", "expr": "(pkgs.xz.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
 {"pkg": "zstd-clang23", "wave": "C1", "order": 78, "batch": "clang23-1", "expr": "(pkgs.zstd.override { stdenv = pkgs.llvmPackages_23.stdenv; })"}
+{"pkg":"deepseek-harness-desktop","wave":"D1","order":79,"batch":"desktop-1","expr":"(builtins.getFlake \"path:/root/nixos80/nixos\").deepseek-harness-desktop"}
