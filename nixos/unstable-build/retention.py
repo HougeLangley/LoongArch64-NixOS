@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# 7 天保留清理（#74，按 PMO 2026-12-03 决策）
+# 7 天保留清理（按 PMO 2026-12-03 决策）
 #
 # 规则：state.jsonl 里超过 N 天的 ok 构建，其输出路径从独立缓存中删除；
 # 但**只删不被任何保留 narinfo 引用**的路径（依赖闭包完整性优先——被新包引用的旧依赖继续保留）。
 # 删除 = 删 narinfo + 它指向的 nar 文件；随后可选 rsync --delete 让 VPS 一致（带安全门槛）。
 #
-# #93：新增 --report 演练模式（只列不删）——把夜间波次与手工发布（manual.jsonl）的
+# 新增 --report 演练模式（只列不删）——把夜间波次与手工发布（manual.jsonl）的
 # 顶层产物全部列出：来源、占用、发布时间、按现行规则的判定（保留期内/可回收/被引用保留/
 # 手工默认保留/手工到期可议）。手工产物本卡一律不删；report 不影响既有 --dry-run/--rsync 行为。
 import argparse
@@ -60,7 +60,7 @@ def read_narinfo(path):
 
 
 def do_report(args, recs, narinfos, deletable, candidates, cutoff):
-    """演练报告（#93）：列出全部顶层产物（夜间波次 + 手工），只列不删。"""
+    """演练报告：列出全部顶层产物（夜间波次 + 手工），只列不删。"""
     today = utcnow().date()
     rows = []
     # 夜间波次：同一输出路径只按最新一条 ok 记录列一次（多次构建同一路径不重复计占用）
@@ -127,7 +127,7 @@ def do_report(args, recs, narinfos, deletable, candidates, cutoff):
     print("# 保留演练报告（只列不删）")
     print(f"- 生成时间：{utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')}；缓存：{args.cache}；保留期：{args.days} 天")
     print(f"- 台账：{args.state}（{len(recs)} 条）；手工台账：{manual_path}（{len(manual)} 条）")
-    # 口径说明（白砚 #93 验收建议）：表内「占用」是顶层产物的 NAR 压缩字节，不含依赖闭包；
+    # 口径说明（白砚验收建议）：表内「占用」是顶层产物的 NAR 压缩字节，不含依赖闭包；
     # 实际占盘用 du 实测缓存目录给出，拿去做配额决策请以实测值为准。
     try:
         real_bytes = int(subprocess.run(["du", "-sb", args.cache],
@@ -156,12 +156,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--state", default="/srv/unstable-build/state.jsonl")
     ap.add_argument("--manual", default="/srv/unstable-build/manual.jsonl",
-                    help="手工发布台账（publish-artifact.sh 写入；#93）")
+                    help="手工发布台账（publish-artifact.sh 写入）")
     ap.add_argument("--cache", default="/srv/loongarch64nix-cache-unstable")
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--report", action="store_true",
-                    help="演练报告：列出全部顶层产物（夜间+手工）与判定，只列不删（#93）")
+                    help="演练报告：列出全部顶层产物（夜间+手工）与判定，只列不删")
     ap.add_argument("--rsync", action="store_true", help="清理后 rsync --delete 到 VPS（保留策略生效）")
     ap.add_argument("--vps", default="root@43.132.149.98")
     ap.add_argument("--vps-cache", default="/srv/http/cache-unstable/")
@@ -242,7 +242,7 @@ def main():
         if n < args.min_narinfo:
             print(f"本地仅 {n} 条 narinfo（< {args.min_narinfo}），跳过对 VPS 的 --delete（安全门槛）")
             return 0
-        # #116：删除传播先删索引、后删数据（与 #94 新增的「先数据后索引」方向相反才安全——
+        # 删除传播先删索引、后删数据（与「先数据后索引」方向相反才安全——
         # 先删索引：路径立刻 404，客户端当「不在缓存」处理；先删数据则会拿到索引却拉不到数据）。
         # 两遍各自仍带 --delete；narinfo 的新增落在第一遍也无窗口，因为本调用在发布之后跑、数据早已在。
         print(f"== rsync ① 先索引层（含删除）→ {args.vps}:{args.vps_cache} ==")

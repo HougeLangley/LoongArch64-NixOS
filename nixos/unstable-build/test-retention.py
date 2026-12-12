@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# retention.py --report 与 run.py expr_hash 完成判定的纯本地夹具测试（#93）。
+# retention.py --report 与 run.py expr_hash 完成判定的纯本地夹具测试。
 # 不访问网络、不需要 nix/真实缓存；全部用临时目录夹具。
 # 用法：python3 nixos/unstable-build/test-retention.py
 import datetime
@@ -79,7 +79,7 @@ chk("report 列出手工保留至日期", f"手工·保留至 {NEXTWEEK}" in out
 chk("report 列出手工已到期（可议回收，本卡不删）", "手工·已到期" in out and "本卡不删" in out)
 chk("report 夜间旧产物判可回收", "oldpkg-1.0" in out and "可回收" in out)
 chk("report 夜间新产物判保留期内", "newpkg-2.0" in out and "保留期内" in out)
-# #94 并入：同一手工产物重复发布只按最新一条计（不重复计占用）
+# 同一手工产物重复发布只按最新一条计（不重复计占用）
 DUP = os.path.join(T, "manual-dup.jsonl")
 write_jsonl(DUP, [
     {"ts": OLD, "batch": "manual", "caches": "both", "paths": ["/nix/store/cccccccccccccccccccccccccccccccc-dsh-0.34.0"], "versions": ["0.34.0"], "bytes": 1000000, "keep_until": None},
@@ -128,7 +128,7 @@ chk("老记录（无哈希）+ 默认项 → 已完成（兼容，不冤枉重�
 chk("老记录（无哈希）输出已被清 → 未完成", runmod.done_ok("hello", rev,
     [{"pkg": "hello", "rev": rev, "status": "ok", "out": ["/nonexistent-xyz"]}], None) is False)
 
-# ==================== #97：run.py 时间预算 / 段记录 / 完结判定 ====================
+# ==================== run.py 时间预算 / 段记录 / 完结判定 ====================
 # stub nix：秒级假构建——按 expr 内容哈希产出确定性的「已存在」输出路径（touch 创建）
 T2 = tempfile.mkdtemp(prefix="run97-")
 STUBBIN = os.path.join(T2, "bin")
@@ -265,7 +265,7 @@ chk("不带新参数：行为一致（rc=0，无 segments.jsonl，输出无「�
     rc == 0 and not os.path.exists(os.path.join(b5, "segments.jsonl")) and "段：" not in out, out)
 chk("不带新参数：三包全完成", runmod.queue_remaining(Q3, "r1", [json.loads(l) for l in open(os.path.join(b5, "state.jsonl"))]) == [])
 
-# ==================== #116：临到期不开大包 / 删除传播先索引后数据 ====================
+# ==================== 临到期不开大包 / 删除传播先索引后数据 ====================
 
 # ⑦ 临到期不开大包：bb 先编（processed=1），aa 历史耗时 10 分钟 > 剩余预算 → 本段不开
 b6 = os.path.join(T2, "b6")

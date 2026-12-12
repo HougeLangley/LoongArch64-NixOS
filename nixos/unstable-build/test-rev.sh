@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# R10（#78）单测：rev-resolve.sh / rev-check.sh 的七种情形（7 情形 / 10 断言）。
+# R10 单测：rev-resolve.sh / rev-check.sh 的七种情形（7 情形 / 10 断言）。
 # 用法：./test-rev.sh   （纯本地夹具，不访问外网）
 set -uo pipefail
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 失败发现与告警（#81）：构建/发布/保留失败时写失败台账、同步状态页、并按配置发 webhook。
-# #91 扩展：台账记录新增 delivery（ok/fail/skipped）与 http 字段——「告警发出后有没有被接口接受」要有据可查。
+# 失败发现与告警：构建/发布/保留失败时写失败台账、同步状态页、并按配置发 webhook。
+# 台账记录新增 delivery（ok/fail/skipped）与 http 字段——「告警发出后有没有被接口接受」要有据可查。
 #
 # 用法：
 #   notify-failure.sh --stage build|publish|retention|service --pkg <名> --error "<首行>" \

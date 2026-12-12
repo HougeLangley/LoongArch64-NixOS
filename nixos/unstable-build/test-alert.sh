@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# notify-failure.sh 的离线夹具测试（#91）：
+# notify-failure.sh 的离线夹具测试：
 # 用 stub curl 模拟 webhook 接口的三种结果，验证台账记录里的 delivery/http 字段
 # 与「webhook 地址不外泄」的约定；全程不访问真实 webhook。
 #

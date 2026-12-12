@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# R10（#78）：查 loong-master head 并更新 rev 文件（观澜方案 A）。
+# R10：查 loong-master head 并更新 rev 文件（观澜方案 A）。
 # 规则：
 #   * 只接受 40 位小写十六进制 sha；否则视为非法，保持旧值 + 告警（绝不写空）；
 #   * 与文件内容相同 → 不动；不同 → 原子写入（0600）+ status 记录 rev bump；

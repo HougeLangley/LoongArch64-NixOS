@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# LoongArch64 NixOS unstable 批构管线（#73 M1；设计见 docs/15-unstable.md §15.6）
+# LoongArch64 NixOS unstable 批构管线（设计见 docs/15-unstable.md §15.6）
 #
 # 职责：读 queue.jsonl → 逐包构建（断点续跑）→ 每包追加 state.jsonl → 刷新 progress.md/status.json
 # 用法：
@@ -35,14 +35,14 @@ KEYS = " ".join([
     "cache.nix4loong.cn-2:ezZrinY0iBgG5wY+KJOATVPjtNQnQI3skCWrur4rnPk=",
     "loongarch64nix-cache-1:dyh4+oDJs84HY7t3oK6erXfg1BSZtdQORzBTeFDgs5I=",
 ])
-# 增量化发布（#74）：每包构建成功后立刻签名写入独立缓存；UNSTABLE_NO_SIGN=1 可关闭（测试用）
+# 增量化发布：每包构建成功后立刻签名写入独立缓存；UNSTABLE_NO_SIGN=1 可关闭（测试用）
 CACHE = os.environ.get("UNSTABLE_CACHE", "/srv/loongarch64nix-cache-unstable")
 KEY = os.environ.get("UNSTABLE_KEY", "/etc/nix/loongarch64nix-unstable.secret")
 NO_SIGN = os.environ.get("UNSTABLE_NO_SIGN", "0") == "1"
 # 输出路径前缀（夹具测试可覆盖；真实运行勿改）
 STORE_PREFIX = os.environ.get("UNSTABLE_STORE_PREFIX", "/nix/store")
 
-# 发布纪律（#77）：这些错误重试也不会好，记为 permanent，默认不再重试
+# 发布纪律：这些错误重试也不会好，记为 permanent，默认不再重试
 PERMANENT_PATTERNS = [
     "not available on the requested hostPlatform",
     "has been removed",
@@ -98,7 +98,7 @@ def store_paths_alive(paths):
 
 def done_ok(pkg, rev, state, expr_hash=None):
     # 只看非 dry 的 ok 记录：同 (pkg, rev) 任一 ok 且输出路径仍在 store 即视为完成。
-    # #93：完成判定认表达式——记录带 expr_hash 时必须与当前队列表达式的哈希一致；
+    # 完成判定认表达式——记录带 expr_hash 时必须与当前队列表达式的哈希一致；
     # 老记录（无 expr_hash 字段）只在 expr_hash=None（队列项无自定义 expr，表达式恒为
     # pkgs.<pkg> 天然不变）时匹配；带 expr 的老记录无法证明表达式未变，判为未完成（重建）。
     for r in state:
@@ -121,7 +121,7 @@ def expr_hash_of(item):
 
 
 def queue_remaining(queue, rev, state, max_attempts=2):
-    """队列里「还没编完」的包名列表（#97）：未完成且未尽力（未达尝试上限、非永久失败）。
+    """队列里「还没编完」的包名列表：未完成且未尽力（未达尝试上限、非永久失败）。
     只读，不写任何东西。"""
     rem = []
     for item in queue:
@@ -138,14 +138,14 @@ def queue_remaining(queue, rev, state, max_attempts=2):
 
 
 def last_duration_s(pkg, state):
-    """该包最近一次成功构建的耗时（秒）；没有历史则 None（#116 临到期不开大包用）。"""
+    """该包最近一次成功构建的耗时（秒）；没有历史则 None（临到期不开大包用）。"""
     durs = [r.get("duration_s") for r in state
             if r.get("pkg") == pkg and r.get("status") == "ok" and r.get("duration_s")]
     return durs[-1] if durs else None
 
 
 def write_segment(segment, rev, seg_t0, attempted, ok_count, fail_count, remaining, final_alerted=False):
-    """段记录（#97）：段号、起止时间、本段尝试数、完成数、失败数、剩余数。"""
+    """段记录：段号、起止时间、本段尝试数、完成数、失败数、剩余数。"""
     rec = {
         "segment": segment, "rev": rev,
         "ts_start": datetime.datetime.fromtimestamp(seg_t0, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -224,7 +224,7 @@ def refresh_reports(rev, state, queue, segment=None):
         "| 包 | 状态 | 耗时(s) | 输出 | 备注 |",
         "|---|---|---|---|---|",
     ]
-    # #97：分段模式下在状态页标明「第几段、还剩几个、下一段几点」（体面收尾不是出事）
+    # 分段模式下在状态页标明「第几段、还剩几个、下一段几点」（体面收尾不是出事）
     if segment is not None:
         rem = queue_remaining(queue, rev, state)
         next_note = os.environ.get("UNSTABLE_NEXT_SEGMENT", "")
@@ -271,7 +271,7 @@ def main():
     ap.add_argument("--retry-permanent", action="store_true", help="永久失败项也重试")
     ap.add_argument("--only", default="", help="只处理逗号分隔的包名（按队列内名字）")
     ap.add_argument("--force", action="store_true", help="即使已有 ok 记录也重新构建（配合 --only 做定向更新）")
-    # #97 自动接续：时间预算 + 段号 + 完结判定。不带这些参数时行为与旧版完全一致。
+    # 自动接续：时间预算 + 段号 + 完结判定。不带这些参数时行为与旧版完全一致。
     ap.add_argument("--budget-minutes", type=float, default=0,
                     help="时间预算（分钟）；每开始一个新包之前检查已用时间，超预算就不再开始新包，"
                          "当前在编包跑完后体面停止（退出码 0）。0=不限（默认）")
@@ -283,7 +283,7 @@ def main():
     args = ap.parse_args()
     rev = args.rev
 
-    # #97 缺陷 B 修复：--queue-complete 必须真只读——只读队列与台账，不建目录、
+    # 缺陷 B 修复：--queue-complete 必须真只读——只读队列与台账，不建目录、
     # 不碰锁文件；任何环境下退出码都只有 0（完结）/1（未完结），绝不混用。
     if args.queue_complete:
         rem = queue_remaining(load_queue(), rev, load_state(), args.max_attempts)
@@ -311,7 +311,7 @@ def main():
             print(f"未知包名：{', '.join(sorted(unknown))}")
             return 2
     processed = 0
-    # #97 缺陷 A 修复：段计时用独立变量 seg_t0（只在段开始赋值一次）；
+    # 缺陷 A 修复：段计时用独立变量 seg_t0（只在段开始赋值一次）；
     # 单包计时仍用 t0（每个包开始时重置）——两者不混。
     seg_t0 = time.time()
     ok_seg = 0
@@ -343,17 +343,17 @@ def main():
         if n >= args.max_attempts:
             print(f"[skip] {pkg} 达到尝试上限 {args.max_attempts}")
             continue
-        # #97：时间预算检查在「开始一个新包之前」——超预算就不再开新包，体面收尾（exit 0）
+        # 时间预算检查在「开始一个新包之前」——超预算就不再开新包，体面收尾（exit 0）
         if args.budget_minutes > 0 and processed > 0 \
                 and (time.time() - seg_t0) / 60 > args.budget_minutes:
             stopped_by_budget = True
-            # 预算小于 1 分钟时多给两位小数，避免「0.0 > 0.03」的读感（白砚 #99 复核非阻塞建议）
+            # 预算小于 1 分钟时多给两位小数，避免「0.0 > 0.03」的读感（白砚复核非阻塞建议）
             used_min = (time.time() - seg_t0) / 60
             used_s = f"{used_min:.3f}" if args.budget_minutes < 1 else f"{used_min:.1f}"
             print(f"[预算] 本段已用 {used_s} 分钟 > 预算 {args.budget_minutes} 分钟，"
                   f"段 {seg_no} 体面收尾（未完成的包交给后续段）")
             break
-        # #116：临到期不开大包——该包上次耗时超过本段剩余预算就不在本段开工（留给下一段；
+        # 临到期不开大包——该包上次耗时超过本段剩余预算就不在本段开工（留给下一段；
         # 不写记录、不算尝试）；没有历史耗时则照常开（无法预知）。只在有预算的分段模式下生效。
         if args.budget_minutes > 0 and processed > 0:
             remain_min = args.budget_minutes - (time.time() - seg_t0) / 60
@@ -407,7 +407,7 @@ def main():
         }
         append_state(rec)
         state.append(rec)
-        # 失败告警（#81）：调用部署的 notify-failure.sh（经 UNSTABLE_NOTIFY 指定；未配置则跳过）
+        # 失败告警：调用部署的 notify-failure.sh（经 UNSTABLE_NOTIFY 指定；未配置则跳过）
         if status == "fail":
             notify = os.environ.get("UNSTABLE_NOTIFY", "")
             if notify and os.path.exists(notify):
@@ -431,7 +431,7 @@ def main():
         refresh_reports(rev, state, queue, segment=seg_no if segment_active else None)
 
     refresh_reports(rev, state, queue, segment=seg_no if segment_active else None)
-    # #97：段记录 + 最后一段未完结告警
+    # 段记录 + 最后一段未完结告警
     if segment_active:
         rem = queue_remaining(queue, rev, state, args.max_attempts)
         alerted = False

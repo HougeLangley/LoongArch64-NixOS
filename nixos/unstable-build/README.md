@@ -1,4 +1,4 @@
-# unstable 批构管线（#73 M1 / #74 P3）
+# unstable 批构管线
 
 `docs/15-unstable.md` §15.6 设计的落地实现：在龙芯笔记本上批量构建、签名、发布 NixOS-Unstable 包的
 独立源。与 stable 源完全隔离（独立目录 / 独立签名键 / 独立 URL），不混用。
@@ -8,17 +8,17 @@
 | 文件 | 作用 |
 |---|---|
 | `queue.jsonl` | 待构建队列，一行一个 JSON：`{"pkg":"hello","wave":"W0","order":1}`（W0 八包 + W1 六包） |
-| `run.py` | 构建驱动：断点续跑（同 pkg+rev 已有 ok 且输出仍在 store 就跳过）、**每包构建成功后立刻签名写入独立缓存（#74 增量化）**、state.jsonl 台账、progress.md/status.json、flock 单实例、失败计数与 `--retry` |
-| `publish.sh` | **只做 rsync 增量 + 状态页**（#74；签名由 run.py 负责）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` |
-| `retention.py` | 7 天保留清理（#74）：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛）。`--report` 演练报告（#93）：列出全部顶层产物（夜间波次 + manual.jsonl 手工发布）的来源/占用/判定，**只列不删**；手工产物默认长期保留（`keep_until` 到期才标「可议回收」，删除需主理人另派） |
+| `run.py` | 构建驱动：断点续跑（同 pkg+rev 已有 ok 且输出仍在 store 就跳过）、**每包构建成功后立刻签名写入独立缓存（增量化）**、state.jsonl 台账、progress.md/status.json、flock 单实例、失败计数与 `--retry` |
+| `publish.sh` | **只做 rsync 增量 + 状态页**（签名由 run.py 负责）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` |
+| `retention.py` | 7 天保留清理：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛）。`--report` 演练报告：列出全部顶层产物（夜间波次 + manual.jsonl 手工发布）的来源/占用/判定，**只列不删**；手工产物默认长期保留（`keep_until` 到期才标「可议回收」，删除需主理人另派） |
 | `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」 |
-| `classify_eval.py` | 全量评估分类（#76）：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |
-| `notify-failure.sh` | 失败告警（#81）：写 `failures.jsonl/md` + journal + 可选 webhook；构建/发布/保留失败统一入口 |
-| `RUNBOOK.md` | 失败处理标准流程（#81）：发现→诊断→修复→switch→定向重跑→验证→发布 + 常见错误速查 |
-| `rollback.sh` | 回退预案（#77）：`--batch <name> [--dry-run] [--yes] [--sync]`，按 batch 撤销发布；引用保护（References 归一为裸哈希）+ VPS 删除安全门槛。注意：回退后 `run.py` 仍视为已完成（看 store 路径），需 `--retry`（或 `--retry-permanent`）重新构建签名 |
-| `test-retention.py` | retention --report 与 run.py expr_hash 完成判定的夹具测试（#93，纯本地） |
+| `classify_eval.py` | 全量评估分类：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |
+| `notify-failure.sh` | 失败告警：写 `failures.jsonl/md` + journal + 可选 webhook；构建/发布/保留失败统一入口 |
+| `RUNBOOK.md` | 失败处理标准流程：发现→诊断→修复→switch→定向重跑→验证→发布 + 常见错误速查 |
+| `rollback.sh` | 回退预案：`--batch <name> [--dry-run] [--yes] [--sync]`，按 batch 撤销发布；引用保护（References 归一为裸哈希）+ VPS 删除安全门槛。注意：回退后 `run.py` 仍视为已完成（看 store 路径），需 `--retry`（或 `--retry-permanent`）重新构建签名 |
+| `test-retention.py` | retention --report 与 run.py expr_hash 完成判定的夹具测试（纯本地） |
 
-## 手工产物台账与保留标记（#93）
+## 手工产物台账与保留标记
 
 `cache-node/publish-artifact.sh` 每次完整成功发布后，往 `/srv/unstable-build/manual.jsonl` 追加一条：
 `{ts, batch:"manual", caches, paths, versions, bytes, keep_until}`（版本自动从 store 路径名解析，`--version` 可覆盖；
@@ -29,10 +29,10 @@
 python3 retention.py --report
 ```
 
-`run.py` 的已完成判定认表达式内容（#93）：每条构建记录带 `expr_hash`（队列项自定义 expr 的 sha256 前 16 位；
+`run.py` 的已完成判定认表达式内容：每条构建记录带 `expr_hash`（队列项自定义 expr 的 sha256 前 16 位；
 默认项为 None，其表达式恒为 `pkgs.<pkg>`）。同版本号下 expr 变了会重建，没变仍跳过；无 expr_hash 的老记录
 对带 expr 的队列项一律判未完成（无法证明表达式未变）。测试：`python3 test-retention.py`。
-| `rev-check.sh` | rev 自动跟随（#78）：查 GitHub loong-master head → 校验 40 hex → 原子写 `/etc/nix/loongarch64nix-unstable-rev`（0600）+ `rev.json`；失败保持旧值 |
+| `rev-check.sh` | rev 自动跟随：查 GitHub loong-master head → 校验 40 hex → 原子写 `/etc/nix/loongarch64nix-unstable-rev`（0600）+ `rev.json`；失败保持旧值 |
 | `rev-resolve.sh` | 打印生效 rev（合法文件值，否则钉死 `0ff1aae…` 回退） |
 | `test-rev.sh` | rev 单测（7 情形 / 10 断言，纯本地夹具） |
 | `README.md` | 本文件 |
@@ -94,27 +94,27 @@ location /cache-unstable/ {
 
 ## 执行记录
 
-- **M1（#73，2026-12-03）**：W0 八包 8/8（合计 3m11s），101 narinfo / 154 MB，VPS 独立通道 200，
+- **M1（2026-12-03）**：W0 八包 8/8（合计 3m11s），101 narinfo / 154 MB，VPS 独立通道 200，
   台式机客户端 COPY_EXIT=0。详见 `docs/15-unstable.md` §15.12。
-- **W1（#74，2026-12-03）**：python3 / nodejs / go / rustc / cmake / neovim 六包构建成功并签名入
+- **W1（2026-12-03）**：python3 / nodejs / go / rustc / cmake / neovim 六包构建成功并签名入
   独立缓存；publish 改为增量 rsync；retention.py 与定时器模块落地。详见 `docs/15-unstable.md` §15.13。
-- **W2（#75，2026-12-03）**：ffmpeg / mpv（关 youtubeSupport）/ gimp（27 派生真编）/ qemu / firefox /
+- **W2（2026-12-03）**：ffmpeg / mpv（关 youtubeSupport）/ gimp（27 派生真编）/ qemu / firefox /
   telegram-desktop 六包构建成功并签名；telegram 首跑因 tlottie 时序敏感测试失败，用队列 `expr`
   局部关 `doCheck` 后重试通过（整包约 2h38m）；独立缓存 1.93GB / 628 narinfo，VPS 同步完成；
   firefox 客户端命中 COPY_EXIT=0。**注意：telegram/mpv 缓存里是 override 变体，stock 客户端会 cache miss——**
   命中所需的同款 override（tlottie 关 doCheck / mpv 关 youtubeSupport）见 `docs/15-unstable.md` §15.14.1
   末段「对客户端的含义」。
-- **W3（#76，2026-12-03）**：`nix-eval-jobs` 全量实例化分级（loong-master 0ff1aae）：顶层 28,207 条目 →
+- **W3（2026-12-03）**：`nix-eval-jobs` 全量实例化分级（loong-master 0ff1aae）：顶层 28,207 条目 →
   A 候选 21,053（74.6%）/ B 2,863 / E 1,255 / D 2,167 / 其他 869；build 抽样说明 eval-OK 不保证可构建
   （A 小包 9/10；7 个 eval 层拒绝的大包 nix build 复核原因一致；唯二 eval-OK 大包探测超时未定性）；
   容量按 ~96 MB/包（偏高估计）⇒ 20G 约 100–200 包、全量约 2.0 TB 不可行。
   详见 `docs/15-unstable.md` §15.15。
-- **P4（#77，2026-12-03）**：curated 首批 50 包（batch `p4-curated1`）批量构建 → **49/50 成功签名**（仅 uv 0.13.10
+- **P4（2026-12-03）**：curated 首批 50 包（batch `p4-curated1`）批量构建 → **49/50 成功签名**（仅 uv 0.13.10
   因 Rust 编译错误失败，C 类样本）；独立缓存 1.93GB/628 narinfo → **2,139,618,105 B/732 narinfo**，VPS 逐字节一致；
   发布纪律四项落地（`run.py` 的 permanent/batch + `publish.sh` 20G 配额闸门 + `rollback.sh` 回退预案 + retention 7 天），
   配额闸门/回退 dry-run（引用保护 1：less 被 bat 引用）/保留均已实测；`--retry-permanent` 单独即可强试（三种组合夹具实测）；
   rclone 客户端命中 COPY_EXIT=0。详见 `docs/15-unstable.md` §15.16。
-- **首个更新周期（#79，2026-12-03/04）**：巡检（nvchecker）唯一新版本 telegram-desktop **v7.4.7** → 本地 uplift 构建
+- **首个更新周期（2026-12-03/04）**：巡检（nvchecker）唯一新版本 telegram-desktop **v7.4.7** → 本地 uplift 构建
   （2h24m，需 Rust widget helper 的 cargo vendor + 7.4.7 版 wallet-engine 补丁）→ 签名 → VPS 同步
   （2,245,163,357 B / 735 narinfo）→ **台式机**按路径拉取 COPY_EXIT=0（07:16 补测；笔记本等价验证亦成功）。
   管线新增 `run.py --only <pkg>` / `--force` 做定向更新。详见 `docs/15-unstable.md` §15.18。
@@ -128,7 +128,7 @@ location /cache-unstable/ {
 GitHub API 用匿名调用（60 次/小时）每天 1 次足够，**不需要 token**。想临时钉住某 rev：直接改该文件
 （rev-check 次日会再按 head 更新，属设计行为）。测试：`./test-rev.sh`（7 情形/10 断言）。
 
-## 时间预算与分段接续（#97/#99）
+## 时间预算与分段接续
 
 夜间窗口装不下全量重建时（如 rev 大 bump 之夜），run.py 支持「预算内体面收尾、后续段接着编」：
 
@@ -146,13 +146,13 @@ python3 run.py --rev <rev> --queue-complete
 - `--final-segment`：当天最后一段——结束时队列仍未完结则写台账并调用告警（`--stage incomplete`，剩余包清单）。
 - 状态页：分段模式下 progress.md 多一行「第几段、剩余几个、下一段几点」（下一段文字由服务用
   `UNSTABLE_NEXT_SEGMENT` 环境变量传入）；不带这些参数时输出与旧版逐字一致。
-- 「完结」的定义：每个队列项要么已完成（done_ok，含 #93 的表达式哈希判定），要么失败已达尝试上限或属永久失败。
+- 「完结」的定义：每个队列项要么已完成（done_ok，含表达式哈希判定），要么失败已达尝试上限或属永久失败。
 - **临到期不开大包**：某包上次耗时超过本段剩余预算就不在本段开工（留给下一段，不写记录不算尝试；
   无历史耗时则照常开）。只在有预算的分段模式下生效。
 - **无新编不重复发布**：本段一个包都没新编、且本段开始前队列就已完结时，跳过发布与同步
   （不多跑一次到分发服务器的同步）；段前未完结（哪怕本段没新编也照常发布——发布前几段的成果）。
 - **删除传播先索引后数据**：保留脚本的 `--rsync` 拆成两遍——先同步索引层（含删除，排除 nar/），
-  再同步数据层（nar/）。方向与新增的「先数据后索引」（#94）相反，两种顺序各自安全。
+  再同步数据层（nar/）。方向与新增的「先数据后索引」相反，两种顺序各自安全。
 - 测试：`python3 test-retention.py`（含预算体面停止/跨段不重复/完结判定/最后一段告警等用例）。
 
 ## 运行前预检清单（列全机器定时器与并行作业）
@@ -197,7 +197,7 @@ flock -n /srv/unstable-build/lock -c 'echo 空闲' || echo 被占用   # 直接�
 **原则**：发现并行作业时把它记为混杂因素，**不擅自停掉生产作业**（loongarch64nix-publish 是对外
 发布，停它等于停服务）；新管线的失败处理见下节。
 
-## 失败告警与处理（#81，重要）
+## 失败告警与处理（重要）
 - 构建失败：`run.py` 每包 `status=fail` 后调用 `notify-failure.sh` → `/srv/unstable-build/failures.jsonl|md` + journal `ALERT`
   +（若配置）webhook；发布/保留/服务失败由服务脚本 `trap ERR` 走同一入口。
 - 状态页：`https://loongarch64nix.homebrewloongarch64.site/status/unstable-failures.md`（`publish.sh` 同步）。

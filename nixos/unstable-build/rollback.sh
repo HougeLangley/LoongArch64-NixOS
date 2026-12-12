@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 回退预案（#77）：按批次撤销一次坏发布的产物（本地独立缓存 + 可选 VPS）。
+# 回退预案：按批次撤销一次坏发布的产物（本地独立缓存 + 可选 VPS）。
 #
 # 用法：
 #   ./rollback.sh --batch p4-curated1 [--dry-run] [--yes] [--sync]

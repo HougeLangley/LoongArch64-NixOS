@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 全量评估结果分类（#76 W3）：把 nix-eval-jobs 的 JSONL 输出归类为 A/B/E/D 与错误细类。
+# 全量评估结果分类：把 nix-eval-jobs 的 JSONL 输出归类为 A/B/E/D 与错误细类。
 #
 # 用法：
 #   nix-eval-jobs --impure --no-instantiate --workers 3 --max-memory-size 3000 --meta \

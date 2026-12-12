@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# W0 台账 signed 字段补记（#75，白砚观察 2）
+# W0 台账 signed 字段补记（白砚观察 2）
 #
-# 背景：`signed` 字段是 #74 增量化改造才引入的；W0 八包（#73）在 M1 时是收尾一次性签名，
+# 背景：`signed` 字段是增量化改造才引入的；W0 八包在 M1 时是收尾一次性签名，
 # 缓存里的 narinfo 本来就有 `loongarch64nix-unstable-cache-1` 签名，只是 state.jsonl 没记。
 # 本脚本核对缓存里每条 ok 输出的 narinfo 签名，把 signed=True/sign_s=0.0/sign_backfill 写回台账；
 # 先备份 state.jsonl，再原地更新（保持记录顺序与条数）。
