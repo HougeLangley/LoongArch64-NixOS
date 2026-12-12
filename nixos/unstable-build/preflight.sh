@@ -9,6 +9,13 @@ LAPTOP="${LAPTOP:-root@192.168.50.244}"
 SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=10"
 # 阈值（脚本顶部集中写明）：磁盘可用低于此 GB 数记异常
 DISK_MIN_GB="${DISK_MIN_GB:-5}"
+# heavy 闭包需要联网下载的第三方安装包主机（发布作业用）。
+# 清单口径：优先从对齐源码树静态扫出「安装包类下载地址」的主机（.exe/.zip/.dmg/.deb/.rpm/.AppImage），
+# 扫描为空时回退到此固定清单；heavy 闭包新增或更换下载源时两者择一更新（可环境变量 HEAVY_DOWNLOAD_HOSTS 覆盖）。
+HEAVY_DOWNLOAD_HOSTS="${HEAVY_DOWNLOAD_HOSTS-github.com dldir1v6.qq.com qqdl.gtimg.cn repo.aosc.io pubwps-wps365-obs.wpscdn.cn}"
+# 分发服务器（发布作业 rsync 的目标）：优先取本目录 publish.sh 的 UNSTABLE_VPS 默认值，
+# 可环境变量 DIST_HOST 覆盖；只显示主机：端口，不显示用户名。
+DIST_HOST="${DIST_HOST-}"
 # 夜间窗口：当天 18:00 至次日 20:00
 # 段窗口估算口径（预算来自首夜实测与运行时目录的核实值）：段1 01:00 起约 270–300 分钟（约至 05:30–06:00）、
 # 段2 07:30 起约 240 分钟（约至 11:30）、段3 13:00 起约 240 分钟（约至 17:00）、heavy 周日 19:00 起约 300 分钟（约至 24:00）。
@@ -39,6 +46,26 @@ probe() {  # $1 = 完整 URL
     if [ "$rc" = 0 ] && [ -n "$out" ]; then echo "可达（耗时 ${out}s）"; return 0; fi
   done
   echo "不可达"; return 1
+}
+# 下载主机探测：对主机根路径发起请求，任何 HTTP 响应都算可达
+# （只有连接失败/超时/对端中断才算不可达——下载站根路径常见 403/404 不算失败）
+probe_host() {  # $1 = 主机名
+  local out rc i
+  for i in 1 2; do
+    out=$(rsh "curl -sS -o /dev/null --max-time 10 -w '%{http_code} %{time_total}' 'https://$1/' 2>/dev/null")
+    rc=$?
+    if [ "$rc" = 0 ] && [ -n "$out" ]; then echo "可达（HTTP ${out%% *}，耗时 ${out#* }s）"; return 0; fi
+  done
+  echo "不可达"; return 1
+}
+# 分发服务器探测：连 TCP 22 并读 SSH 横幅（纯只读，不认证不写远端）
+ssh_banner() {  # $1 = 主机
+  local banner rc i
+  for i in 1 2; do
+    banner=$(rsh "timeout 10 bash -c 'exec 3<>/dev/tcp/$1/22 && head -c 16 <&3' 2>/dev/null" 2>/dev/null)
+    case "$banner" in SSH-*) echo "可达（拿到 SSH 横幅）"; return 0 ;; esac
+  done
+  echo "不可达（TCP 22 可连但拿不到 SSH 横幅，通路在抖）"; return 1
 }
 # 替换源主机名提取（含凭证的 URL 只留主机名）
 subst_hosts() {
@@ -199,6 +226,48 @@ if [ "$cache_bad" = 1 ] || [ "$subst_bad" = 1 ]; then
   note "替换源不可达：需下载的包可能构建失败（已在本地商店/缓存的不受影响）"
 fi
 [ "$gh_bad" = 0 ] && [ "$cache_bad" = 0 ] && [ "$subst_bad" = 0 ] && ok "外部依赖全部可达"
+
+hr "E3. 发布作业的第三方安装包下载主机（heavy 闭包）"
+dl_hosts=$(rsh "grep -rhoE 'https?://[^\" ]+[.](exe|zip|dmg|deb|rpm|AppImage)' /srv/loongarch64nix-src/nixos/ 2>/dev/null" 2>/dev/null \
+  | sed -E 's#^[a-z]+://([^/ ]*@)?##' | cut -d/ -f1 | sort -u)
+if [ -n "$dl_hosts" ]; then
+  list_src="从对齐源码树静态扫出的安装包下载地址主机（/srv/loongarch64nix-src/nixos）"
+else
+  dl_hosts="$HEAVY_DOWNLOAD_HOSTS"
+  list_src="固定清单（脚本顶部 HEAVY_DOWNLOAD_HOSTS；对齐树扫描为空时回退）"
+fi
+printf '  清单口径：%s\n' "$list_src"
+dl_bad=0; dl_n=0
+for h in $dl_hosts; do
+  dl_n=$((dl_n+1))
+  st=$(probe_host "$h")
+  printf '  下载主机 %s → %s\n' "$h" "$st"
+  case "$st" in
+    *不可达*)
+      note "发布作业将在 $h 的下载处失败：系统闭包不构建、不签名、不发布（夜间各段的包构建不受影响）"
+      dl_bad=1 ;;
+  esac
+done
+if [ "$dl_n" = 0 ]; then
+  note "无法列出第三方下载派生（清单为空），无法预判发布作业的下载可达性"
+  dl_bad=1
+fi
+[ "$dl_bad" = 0 ] && [ "$dl_n" -gt 0 ] && ok "第三方安装包下载主机全部可达（$dl_n 个）"
+
+hr "E4. 分发服务器（发布作业 rsync 目标，端口 22）"
+if [ -z "$DIST_HOST" ]; then
+  DIST_HOST=$(grep -oE 'UNSTABLE_VPS:-[^}]+' "$(dirname "$0")/publish.sh" 2>/dev/null | head -1 | sed 's/UNSTABLE_VPS:-//; s/^root@//')
+fi
+if [ -z "$DIST_HOST" ]; then
+  note "无法确定分发服务器（publish.sh 不可读），无法预判分发步骤可达性"
+else
+  printf '  来源：publish.sh 的 UNSTABLE_VPS；探测对象：%s:22（只显示主机，不含用户名）\n' "$DIST_HOST"
+  st=$(ssh_banner "$DIST_HOST")
+  printf '  分发服务器 %s:22 → %s\n' "$DIST_HOST" "$st"
+  case "$st" in
+    *不可达*) note "发布作业将在分发步骤失败：已构建已签名的系统闭包留在本机，不会同步到分发服务器（夜间各段不受影响）" ;;
+  esac
+fi
 
 hr "F. 结论"
 if [ "$ANOM" -gt 0 ]; then

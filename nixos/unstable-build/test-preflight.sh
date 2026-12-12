@@ -51,10 +51,14 @@ case "$*" in
   *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
   *"lslocks"*) cat "__T__/lock-state"; exit 0 ;;
   *"nix config show substituters"*) printf 'https://cache.nixos.org https://%s@mirror.example.com\n' 'user:tok'; exit 0 ;;
+  *"grep -rhoE"*) printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
   *api.github.com*) echo "0.2"; exit 0 ;;
   *"info/refs"*) echo "0.3"; exit 0 ;;
   *cache.nixos.org*) echo "0.1"; exit 0 ;;
   *mirror.example.com*) echo "0.4"; exit 0 ;;
+  *dldir1v6.qq.com*) echo "200 0.3"; exit 0 ;;
+  *dldir1.qq.com*) echo "200 0.3"; exit 0 ;;
+  */dev/tcp/*) echo "SSH-2.0-OpenSSH_9.6"; exit 0 ;;
   *queue-heavy*head*) echo ""; exit 0 ;;
   *heavy/queue.jsonl*) echo "telegram-here"; exit 0 ;;
   *"test -d /srv/unstable-build-heavy"*) echo "yes"; exit 0 ;;
@@ -161,7 +165,11 @@ case "$*" in
   *"info/refs"*) echo "0.3"; exit 0 ;;
   *cache.nixos.org*) echo "0.1"; exit 0 ;;
   *mirror.example.com*) echo "0.4"; exit 0 ;;
+  *dldir1v6.qq.com*) echo "200 0.3"; exit 0 ;;
+  *dldir1.qq.com*) echo "200 0.3"; exit 0 ;;
+  */dev/tcp/*) echo "SSH-2.0-OpenSSH_9.6"; exit 0 ;;
   *"nix config show substituters"*) printf 'https://cache.nixos.org https://%s@mirror.example.com\n' 'user:tok'; exit 0 ;;
+  *"grep -rhoE"*) printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
   *webhook*stat*) echo "missing"; exit 0 ;;
   *UNSTABLE_NOTIFY*) echo "0"; exit 0 ;;
   *"-oE '/nix/store"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
@@ -245,10 +253,14 @@ case "$*" in
   *"diff -q"*) echo diff; exit 0 ;;
   *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
   *"nix config show substituters"*) printf 'https://cache.nixos.org https://%s@mirror.example.com\n' 'user:tok'; exit 0 ;;
+  *"grep -rhoE"*) printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
   *api.github.com*) echo "0.2"; exit 0 ;;
   *"info/refs"*) echo "0.3"; exit 0 ;;
   *cache.nixos.org*) echo "0.1"; exit 0 ;;
   *mirror.example.com*) echo "0.4"; exit 0 ;;
+  *dldir1v6.qq.com*) echo "200 0.3"; exit 0 ;;
+  *dldir1.qq.com*) echo "200 0.3"; exit 0 ;;
+  */dev/tcp/*) echo "SSH-2.0-OpenSSH_9.6"; exit 0 ;;
 esac
 exit 0
 OKSH
@@ -288,6 +300,7 @@ case "$*" in
   *"diff -q"*) echo diff; exit 0 ;;
   *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
   *"nix config show substituters"*) printf 'https://cache.nixos.org\n'; exit 0 ;;
+  *"grep -rhoE"*) printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
   *api.github.com*) exit 1 ;;
   *"info/refs"*) echo "0.3"; exit 0 ;;
   *cache.nixos.org*) echo "0.1"; exit 0 ;;
@@ -303,6 +316,205 @@ has "$out" "发布作业将取不到主线而中止" "后果含发布中止"
 has "$out" "各段会跳过本轮构建" "后果含各段跳过"
 
 # rm -rf "$T"  # TEMP-DEBUG
+
+echo "== P9 第三方下载主机：可达正例与反例 =="
+cat > "$T/bin/ssh" <<'DL9OK'
+#!/usr/bin/env bash
+shift 2
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"lslocks"*) echo "free"; exit 0 ;;
+  *is-active*) echo inactive; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "20G"; exit 0 ;;
+  *"free -m"*) case "$*" in *"NR==2"*) echo "700";; *"NR==3"*) echo "0";; esac; exit 0 ;;
+  *"journalctl"*) echo "0"; exit 0 ;;
+  *"--failed"*) echo "0"; exit 0 ;;
+  *webhook*) echo "600"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
+  *"-oE"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*) exit 0 ;;
+  *"grep -q 'telegram' /srv/unstable-build-heavy"*) exit 0 ;;
+  *"grep -q 'telegram'"*) exit 1 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+  *"nix config show substituters"*) printf 'https://cache.nixos.org\n'; exit 0 ;;
+  *"grep -rhoE"*) printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
+  *api.github.com*) echo "0.2"; exit 0 ;;
+  *"info/refs"*) echo "0.3"; exit 0 ;;
+  *cache.nixos.org*) echo "0.1"; exit 0 ;;
+  *github.com*) echo "200 0.2"; exit 0 ;;
+  *dldir1v6.qq.com*) echo "200 0.3"; exit 0 ;;
+  *dldir1.qq.com*) echo "200 0.3"; exit 0 ;;
+  */dev/tcp/*) echo "SSH-2.0-OpenSSH_9.6"; exit 0 ;;
+esac
+exit 0
+DL9OK
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "E3. 发布作业的第三方安装包下载主机" "输出含下载主机段"
+has "$out" "下载主机 github.com → 可达" "github 主机可达"
+has "$out" "下载主机 dldir1v6.qq.com → 可达" "dldir1v6 主机可达"
+has "$out" "第三方安装包下载主机全部可达" "全部可达结论"
+body_notes=$(printf '%s\n' "$out" | grep -c '\[注意\]')
+concl_notes=$(printf '%s\n' "$out" | grep -oE '有 [0-9]+ 项需注意' | grep -oE '[0-9]+')
+check "P9 结论计数与正文一致" "$body_notes" "${concl_notes:-}"
+# 反例：dldir1 不可达
+cat > "$T/bin/ssh" <<'DLSSH'
+#!/usr/bin/env bash
+shift 2
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"lslocks"*) echo "free"; exit 0 ;;
+  *is-active*) echo inactive; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "20G"; exit 0 ;;
+  *"free -m"*) case "$*" in *"NR==2"*) echo "700";; *"NR==3"*) echo "0";; esac; exit 0 ;;
+  *"journalctl"*) echo "0"; exit 0 ;;
+  *"--failed"*) echo "0"; exit 0 ;;
+  *webhook*) echo "600"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
+  *"-oE"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*) exit 0 ;;
+  *"grep -q 'telegram' /srv/unstable-build-heavy"*) exit 0 ;;
+  *"grep -q 'telegram'"*) exit 1 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+  *"nix config show substituters"*) printf 'https://cache.nixos.org\n'; exit 0 ;;
+  *"grep -rhoE"*) printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
+  *api.github.com*) echo "0.2"; exit 0 ;;
+  *"info/refs"*) echo "0.3"; exit 0 ;;
+  *cache.nixos.org*) echo "0.1"; exit 0 ;;
+  *mirror.example.com*) echo "0.4"; exit 0 ;;
+  *github.com*) echo "200 0.2"; exit 0 ;;
+  *dldir1v6.qq.com*) exit 1 ;;
+esac
+exit 0
+DLSSH
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+out="$(run_pf "$TIMERS_BASE")"; rc=$?
+has "$out" "发布作业将在 dldir1v6.qq.com 的下载处失败" "反例：下载主机不可达报出后果"
+has "$out" "系统闭包不构建、不签名、不发布" "后果三项写明"
+has "$out" "夜间各段的包构建不受影响" "界定夜间各段不受影响"
+# 空清单：无法列出
+cat > "$T/bin/ssh" <<'NOSCAN'
+#!/usr/bin/env bash
+shift 2
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"lslocks"*) echo "free"; exit 0 ;;
+  *is-active*) echo inactive; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "20G"; exit 0 ;;
+  *"free -m"*) case "$*" in *"NR==2"*) echo "700";; *"NR==3"*) echo "0";; esac; exit 0 ;;
+  *"journalctl"*) echo "0"; exit 0 ;;
+  *"--failed"*) echo "0"; exit 0 ;;
+  *webhook*) echo "600"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
+  *"-oE"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*) exit 0 ;;
+  *"grep -q 'telegram' /srv/unstable-build-heavy"*) exit 0 ;;
+  *"grep -q 'telegram'"*) exit 1 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+  *"nix config show substituters"*) printf 'https://cache.nixos.org\n'; exit 0 ;;
+  *"grep -rhoE"*) printf ''; exit 0 ;;
+  *api.github.com*) echo "0.2"; exit 0 ;;
+  *"info/refs"*) echo "0.3"; exit 0 ;;
+  *cache.nixos.org*) echo "0.1"; exit 0 ;;
+esac
+exit 0
+NOSCAN
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+out="$(HEAVY_DOWNLOAD_HOSTS="" LAPTOP="fake@fake" PATH="$T/bin:$PATH" PREFLIGHT_NOW="$FIX_NOW" DISK_MIN_GB=5 bash "$GATE" 2>&1)"
+has "$out" "无法列出第三方下载派生" "空清单如实说明"
+printf '%s\n' "$out" | grep -qF "第三方安装包下载主机全部可达" && bad "空清单却报全部可达" || ok "空清单不报全部可达"
+
+echo "== P10 分发服务器：横幅可达正例与不可达反例 =="
+cat > "$T/bin/ssh" <<'BANSH'
+#!/usr/bin/env bash
+shift 2
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"lslocks"*) echo "free"; exit 0 ;;
+  *is-active*) echo inactive; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "20G"; exit 0 ;;
+  *"free -m"*) case "$*" in *"NR==2"*) echo "700";; *"NR==3"*) echo "0";; esac; exit 0 ;;
+  *"journalctl"*) echo "0"; exit 0 ;;
+  *"--failed"*) echo "0"; exit 0 ;;
+  *webhook*) echo "600"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
+  *"-oE"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*) exit 0 ;;
+  *"grep -q 'telegram' /srv/unstable-build-heavy"*) exit 0 ;;
+  *"grep -q 'telegram'"*) exit 1 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+  *"nix config show substituters"*) printf 'https://cache.nixos.org\n'; exit 0 ;;
+  *"grep -rhoE"*) printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
+  *api.github.com*) echo "0.2"; exit 0 ;;
+  *"info/refs"*) echo "0.3"; exit 0 ;;
+  *cache.nixos.org*) echo "0.1"; exit 0 ;;
+  *github.com*) echo "200 0.2"; exit 0 ;;
+  *dldir1v6.qq.com*) echo "200 0.3"; exit 0 ;;
+  */dev/tcp/*) echo "SSH-2.0-OpenSSH_9.6"; exit 0 ;;
+esac
+exit 0
+BANSH
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "E4. 分发服务器" "输出含分发服务器段"
+has "$out" "43.132.149.98:22" "只显示主机不含用户名"
+has "$out" "拿到 SSH 横幅" "横幅可达"
+lacks "$out" "root@" "不回显用户名"
+body_notes=$(printf '%s\n' "$out" | grep -c '\[注意\]')
+concl_notes=$(printf '%s\n' "$out" | grep -oE '有 [0-9]+ 项需注意' | grep -oE '[0-9]+')
+check "P10 结论计数与正文一致" "$body_notes" "${concl_notes:-}"
+# 反例：TCP 通但拿不到横幅（替身输出空）
+cat > "$T/bin/ssh" <<'TCPSSH'
+#!/usr/bin/env bash
+shift 2
+case "$*" in
+  *list-timers*) cat "__T__/timers.txt"; exit 0 ;;
+  *"lslocks"*) echo "free"; exit 0 ;;
+  *is-active*) echo inactive; exit 0 ;;
+  *"pgrep"*) echo "0"; exit 0 ;;
+  *"df -BG --output=avail /nix"*) echo "20G"; exit 0 ;;
+  *"df -BG --output=avail /"*) echo "20G"; exit 0 ;;
+  *"free -m"*) case "$*" in *"NR==2"*) echo "700";; *"NR==3"*) echo "0";; esac; exit 0 ;;
+  *"journalctl"*) echo "0"; exit 0 ;;
+  *"--failed"*) echo "0"; exit 0 ;;
+  *webhook*) echo "600"; exit 0 ;;
+  *UNSTABLE_NOTIFY*) echo "3"; exit 0 ;;
+  *"-oE"*) echo "/nix/store/qqq-loongarch64nix-unstable-queue.jsonl"; exit 0 ;;
+  *"grep -q 'packages"*) exit 0 ;;
+  *"grep -q 'telegram' /srv/unstable-build-heavy"*) exit 0 ;;
+  *"grep -q 'telegram'"*) exit 1 ;;
+  *"diff -q"*) echo diff; exit 0 ;;
+  *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
+  *"nix config show substituters"*) printf 'https://cache.nixos.org\n'; exit 0 ;;
+  *"grep -rhoE"*) printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
+  *api.github.com*) echo "0.2"; exit 0 ;;
+  *"info/refs"*) echo "0.3"; exit 0 ;;
+  *cache.nixos.org*) echo "0.1"; exit 0 ;;
+  *github.com*) echo "200 0.2"; exit 0 ;;
+  *dldir1v6.qq.com*) echo "200 0.3"; exit 0 ;;
+  *dldir1.qq.com*) echo "200 0.3"; exit 0 ;;
+  */dev/tcp/*) echo ""; exit 0 ;;
+esac
+exit 0
+TCPSSH
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+out="$(run_pf "$TIMERS_BASE")"; rc=$?
+has "$out" "通路在抖" "反例：横幅超时报通路在抖"
+has "$out" "发布作业将在分发步骤失败" "反例：分发失败后果写明"
+has "$out" "已构建已签名的系统闭包留在本机" "后果含闭包留在本机"
+has "$out" "夜间各段不受影响" "后果界定夜间各段不受影响"
 
 echo
 echo "通过 $pass 项，失败 $fail 项"
