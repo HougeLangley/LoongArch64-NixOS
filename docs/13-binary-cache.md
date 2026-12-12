@@ -78,7 +78,7 @@ nix.settings = {
 |---|---|---|
 | 定时构建 | `loongarch64nix-publish.timer`（每日，Persistent）→ `cache-node/publish.sh`：跟随公开仓库 main（**不自动 `nix flake update`**，版本以仓库锁定的 nixpkgs 为准）→ 身份回填 → 构建台式机 heavy 与笔记本两套闭包 → 签名写入文件缓存 → rsync 到 VPS | 已上线（笔记本，2026-12-01 22:50） |
 | 垃圾回收 | `loongarch64nix-gc.timer`（每周日 05:00）→ `gc.sh`：store `--delete-older-than 30d`；缓存盘 > 35G 时按时间删最旧的 narinfo 与只被它引用的 NAR，再 `rsync --delete` 让 VPS 一致 | 已上线 |
-| 更新 / 重启 | `loongarch64nix-update.timer`（每周日 18:00，2026-12-12 由 04:00 改，避开夜间构建窗口）→ `update.sh`：`nixos-rebuild switch` 本机（源码即 publish 拉下来的仓库 + 身份回填），**只有内核变了才重启**；重启后 Wi-Fi（iwd）自动重连（docs/12 已验证） | **已停用（2026-12-12）**：周日 04:00 会与夜间构建第 1 段相撞（切换会重载单元、可能打断正在跑的构建段）；恢复办法见 `nixos/modules/cache-node.nix` 配置注释（注意 Persistent=true：错过触发时刻后重新启用会立刻补跑一次）；长期时段待定。机制描述保留（恢复后即为此行为） |
+| 更新 / 重启 | `loongarch64nix-update.timer`（每周日 18:00，2026-12-12 由 04:00 改，避开夜间构建窗口）→ `update.sh`：`nixos-rebuild switch` 本机；切换失败经 OnFailure 接告警链路（2026-12-12 起，见 12-06 退出 4 教训）（源码即 publish 拉下来的仓库 + 身份回填），**只有内核变了才重启**；重启后 Wi-Fi（iwd）自动重连（docs/12 已验证） | **已停用（2026-12-12）**：周日 04:00 会与夜间构建第 1 段相撞（切换会重载单元、可能打断正在跑的构建段）；恢复办法见 `nixos/modules/cache-node.nix` 配置注释（注意 Persistent=true：错过触发时刻后重新启用会立刻补跑一次）；长期时段待定。机制描述保留（恢复后即为此行为） |
 | 安全门槛 | publish 在 `git reset --hard origin/main` 之前用 `git cat-file` 确认远端已含 `modules/laptop.nix` 等文件，update 在切换前做同样检查——公开仓库未推送笔记本模块前，两者都会中止（exit 2），避免切到没有 Wi-Fi 的系统 | 已上线；**公开仓库推送前夜间 publish 会安全中止** |
 | 依赖完整性 | 发布永远以闭包为单位（`nix copy` 自动带上依赖），`nix path-info --store https://… --all` 可抽检 | 由流程保证 |
 | unfree 包 | QQ / 微信 / WPS 全部发布（Human 2026-12-01 拍板）；再分发许可以厂商条款为准，落地页与本文如实标注 | 已发布（首批 3 条） |

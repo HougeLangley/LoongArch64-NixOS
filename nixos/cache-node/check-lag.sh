@@ -80,6 +80,10 @@ if [ -n "$ALERT_CMD" ]; then
   eval "$ALERT_CMD \"$msg\""
 else
   dir=$(dirname "$0")
-  "$dir/notify-failure.sh" --summary "$msg" || echo "告警链路调用失败（notify-failure 非零退出），告警内容已打印在上文" >&2
+  if [ -z "${UNSTABLE_NOTIFY:-}" ]; then
+  echo "告警链路未配置（UNSTABLE_NOTIFY 未设置）——本次失败将无人知晓，需要人工处理" >&2
+  exit 1
+fi
+"$UNSTABLE_NOTIFY" --stage service --pkg check-lag --error "$msg" || echo "告警链路调用失败（notify-failure 非零退出），告警内容已打印在上文" >&2
 fi
 exit 0

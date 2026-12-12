@@ -8,11 +8,17 @@
 let
   tools = with pkgs; [ git python3 rsync openssh nix nvchecker util-linux ];
   # 脚本内联进 store 而不是引用源码树里的路径：flask 的 git 复制对未提交/意向添加的文件不稳定
+  # 通知脚本（unstable-build 的 notify-failure.sh）打包进 store，经 UNSTABLE_NOTIFY
+  # 提供给 cache-node 侧的告警脚本——部署后是 store 顶层单文件，不能按源码树相对路径找。
+  notifyScript = pkgs.writeShellScript "loongarch64nix-unstable-notify-failure" (
+    builtins.readFile ../unstable-build/notify-failure.sh
+  );
   mk =
     name:
     pkgs.writeShellScript "loongarch64nix-${name}" ''
       export PATH=${lib.makeBinPath tools}:/run/current-system/sw/bin
       set -euo pipefail
+      export UNSTABLE_NOTIFY=${notifyScript}
       ${builtins.readFile (../cache-node + "/${name}.sh")}
     '';
 in
@@ -72,7 +78,17 @@ in
   systemd.services.loongarch64nix-update = {
     description = "LoongArch64 NixOS binary cache: switch this node to the freshly built system (reboot only if kernel changed)";
     serviceConfig = { Type = "oneshot"; };
+    # 失败告警（2026-12-12 起）：切换失败时 OnFailure 触发告警单元（12-06 曾以退出 4
+    # 失败且无人知晓，事后翻日志才发现）；文案点明失败与退出状态，与「落后主线」告警可区分。
+    unitConfig.OnFailure = [ "loongarch64nix-update-alert.service" ];
     script = "${mk "update"}";
+  };
+
+  # 切换失败的告警单元（由上面的 OnFailure= 触发；无独立定时器）。
+  systemd.services.loongarch64nix-update-alert = {
+    description = "LoongArch64 NixOS binary cache: alert when the weekly self-update fails";
+    serviceConfig = { Type = "oneshot"; };
+    script = "${mk "alert-update-failure"}";
   };
   systemd.timers.loongarch64nix-update = {
     description = "Weekly: self-update, reboot only when the kernel changed";
