@@ -3,7 +3,7 @@
 # 台账记录新增 delivery（ok/fail/skipped）与 http 字段——「告警发出后有没有被接口接受」要有据可查。
 #
 # 用法：
-#   notify-failure.sh --stage build|publish|retention|service --pkg <名> --error "<首行>" \
+#   notify-failure.sh --stage build|publish|publish-status|retention|service --pkg <名> --error "<首行>" \
 #                     [--exit N] [--rev <rev>] [--log <路径>]
 # 行为：
 #   1. 若配置了 webhook（UNSTABLE_ALERT_WEBHOOK 或 UNSTABLE_ALERT_WEBHOOK_FILE 文件），
@@ -56,6 +56,7 @@ SHORT=${ERR:0:220}
 DETAIL=""
 case "${STAGE:-service}" in
   build) CLASS="build"; TITLE="[unstable 构建失败]" ;;
+  publish-status) CLASS="publish-status"; TITLE="[unstable 状态页未更新]"; DETAIL="包已分发，仅状态页未更新；下一次成功的发布会补上" ;;
   publish)
     if [ "${EXITCODE:-}" = "3" ]; then CLASS="publish"; TITLE="[unstable 分发失败]"; DETAIL="构建已完成、已签名，仅分发未成；下一次成功的发布会补上"; else CLASS="publish-precheck"; TITLE="[unstable 发布失败]"; DETAIL="发布前检查未通过，产物未分发；这不是构建失败"; fi ;;
   *) CLASS="${STAGE:-service}"; TITLE="[unstable ${STAGE:-service} 失败]" ;;

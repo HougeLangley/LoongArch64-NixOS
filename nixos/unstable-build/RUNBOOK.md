@@ -13,7 +13,7 @@
 - 服务端：systemd 服务失败时由 `notify-failure.sh` 写失败台账并（若配置）发 webhook；
   告警内容固定包含：**阶段（build/publish/retention/service）、包名、错误首行、退出码、rev、日志路径、状态页链接**。
 
-阶段要分清（2026-12-13 起）：`build` 是构建失败，要查构建；`publish` 且退出码 3 是**段末分发失败**——构建和签名都完成了，只是同步到分发服务器没成，下一次成功发布会补上，别按构建失败去查；`publish` 其它退出码是发布前检查未通过（缓存为空/超配额/拒绝名单等）。
+阶段要分清（2026-12-13 起）：`build` 是构建失败，要查构建；`publish` 且退出码 3 是**段末分发失败**——构建和签名都完成了，只是同步到分发服务器没成，下一次成功发布会补上，别按构建失败去查；`publish` 其它退出码是发布前检查未通过（缓存为空/超配额/拒绝名单等）；`publish-status` 是**状态页未更新**——包已分发，只有 progress/status/台账文件没同步成，无需紧急处理，看分发服务器通路即可，下一次成功发布会补上。
 - **超时/被信号杀掉的服务级失败**：build 服务的 `ExecStopPost` 读取 systemd 服务结果
   （`$SERVICE_RESULT`），只在 `trap ERR` 覆盖不到的结果（`timeout`/`signal` 等）时记账，例如：
   `stage=service`、`error=构建服务以 timeout 结束（trap ERR 覆盖不到，经 ExecStopPost 记账）`。

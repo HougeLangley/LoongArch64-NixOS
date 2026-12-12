@@ -15,11 +15,11 @@
 > 文件末尾（order 取当前最大值 +1），不要在文件中间乱序插入——打乱行序会静默改变构建顺序。
 > 该约束由 test-run.py 的 T6/T7 用例守门（真实文件单调性 + 故意打乱的夹具必须被判失败）。
 | `run.py` | 构建驱动：断点续跑（同 pkg+rev 已有 ok 且输出仍在 store 就跳过）、**每包构建成功后立刻签名写入独立缓存（增量化）**、state.jsonl 台账、progress.md/status.json、flock 单实例、失败计数与 `--retry` |
-| `publish.sh` | **只做 rsync 增量 + 状态页**（签名由 run.py 负责；每段 rsync 带有限次重试与指数退避，数据步耗尽则留下「已构建已签名、未分发」事实日志并中止）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}`；同步耗尽的退出码 3 被收尾告警分类为「发布失败」而非「构建失败」 |
+| `publish.sh` | **只做 rsync 增量 + 状态页**（签名由 run.py 负责；每段 rsync 带有限次重试与指数退避，数据/索引步耗尽则留下「已构建已签名、未分发」事实日志并按退出码 3 中止=分发失败；状态页四文件同步失败只发说明性告警 `publish-status`「包已分发，仅状态页未更新」，不影响发布成功）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` 等 |
 | `retention.py` | 7 天保留清理：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛）。`--report` 演练报告：列出全部顶层产物（夜间波次 + manual.jsonl 手工发布）的来源/占用/判定，**只列不删**；手工产物默认长期保留（`keep_until` 到期才标「可议回收」，删除需主理人另派） |
 | `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建 → 发布 → 保留清理」；另有重包段 `loongarch64nix-unstable-build-heavy.timer` 每周日 19:00（独立状态目录 /srv/unstable-build-heavy，跳过发布、保留用自己的台账） |
 | `classify_eval.py` | 全量评估分类：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |
-| `notify-failure.sh` | 失败告警：写 `failures.jsonl/md` + journal + 可选 webhook；按 stage/退出码分类——`build`=构建失败，`publish` 且退出码 3=**段末分发失败**（构建已完成、已签名、仅未分发），发布前检查失败单独文案；构建/发布/保留失败统一入口 |
+| `notify-failure.sh` | 失败告警：写 `failures.jsonl/md` + journal + 可选 webhook；按 stage/退出码分类——`build`=构建失败，`publish` 且退出码 3=**段末分发失败**（构建已完成、已签名、仅未分发），发布前检查失败单独文案，`publish-status`=状态页未更新（包已分发，无需紧急处理）；构建/发布/保留失败统一入口 |
 | `RUNBOOK.md` | 失败处理标准流程：发现→诊断→修复→switch→定向重跑→验证→发布 + 常见错误速查 |
 | `rollback.sh` | 回退预案：`--batch <name> [--dry-run] [--yes] [--sync]`，按 batch 撤销发布；引用保护（References 归一为裸哈希）+ VPS 删除安全门槛。注意：回退后 `run.py` 仍视为已完成（看 store 路径），需 `--retry`（或 `--retry-permanent`）重新构建签名 |
 | `test-retention.py` | retention --report 与 run.py expr_hash 完成判定的夹具测试（纯本地） |

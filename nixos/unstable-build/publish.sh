@@ -87,17 +87,27 @@ rsync_with_retry -aW --partial --bwlimit="$BW" --exclude 'nar/' "$CACHE/" "$VPS:
   exit 3
 }
 
-# 状态页与失败台账（与 stable 的 /status/ 同目录，文件名区分）：逐个同步，各自带重试；
-# 重试耗尽同样按「分发失败」处理（退出码 3 + 事实日志），让段单元告警能按退出码分类。
+# 状态页与失败台账（与 stable 的 /status/ 同目录，文件名区分）：逐个同步，各自带重试。
+# 同步失败不再让整段失败：此时包已构建、已签名、已分发，只是状态页没更新——按说明性告警
+# （class=publish-status）处理，脚本仍以 0 退出；下一次成功的发布会补上。
+# 数据步与索引步的失败语义不变（重试耗尽仍退出 3，按「分发失败」处理）。
+failed_status=""
 for pair in "progress.md:unstable-build.md" "status.json:unstable-build.json" \
             "failures.md:unstable-failures.md" "failures.jsonl:unstable-failures.jsonl"; do
   src="$BASE/${pair%%:*}"
   dst="$VPS:$VPS_STATUS/${pair##*:}"
   [ -f "$src" ] || continue
   rsync_with_retry -a "$src" "$dst" || {
-    echo "!! 状态文件分发失败（重试 $RSYNC_MAX_TRIES 次后仍失败）：$src 未分发" >&2
-    echo "[$(date -u +%FT%TZ)] 状态文件 rsync 耗尽重试：$src 未分发" >> "$BASE/undistributed.log" 2>/dev/null || true
-    exit 3
+    echo "!! 状态文件同步失败（重试 $RSYNC_MAX_TRIES 次后仍失败）：${pair##*:}（包已分发，仅状态页未更新）" >&2
+    echo "[$(date -u +%FT%TZ)] 状态文件 rsync 耗尽重试：${pair##*:} 未分发（包已分发，仅状态页未更新）" >> "$BASE/undistributed.log" 2>/dev/null || true
+    failed_status="$failed_status ${pair##*:}"
   }
 done
+if [ -n "$failed_status" ]; then
+  echo "!! 包已分发，仅状态页未更新：$failed_status（说明性告警，不影响本次发布成功；下一次成功的发布会补上）" >&2
+  if [ -n "${UNSTABLE_NOTIFY:-}" ] && [ -x "${UNSTABLE_NOTIFY:-}" ]; then
+    "$UNSTABLE_NOTIFY" --stage publish-status --exit 0 \
+      --error "包已分发，仅状态页未更新：$failed_status" >/dev/null 2>&1 || true
+  fi
+fi
 echo "== 完成 =="

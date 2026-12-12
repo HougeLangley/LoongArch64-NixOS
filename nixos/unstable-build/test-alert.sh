@@ -134,6 +134,20 @@ r=json.loads(open(sys.argv[1]).readlines()[-1])
 assert r["stage"]=="publish" and r["class"]=="publish", r
 assert "仅分发未成" in r["detail"] and "下一次成功的发布会补上" in r["detail"], r
 PY
+
+# F5 状态页同步失败降级（publish-status，退出 0）：独立类别，不与分发失败/构建失败混淆
+base="$T/base-F5"; mkdir -p "$base"
+UNSTABLE_BASE="$base" UNSTABLE_ALERT_WEBHOOK="" UNSTABLE_ALERT_WEBHOOK_FILE="/nonexistent" \
+  bash "$NOTIFY" --stage publish-status --pkg "夹具F5" --error "包已分发，仅状态页未更新：unstable-build.md" --exit 0 >/dev/null 2>"$T/stderr-F5.log"
+grep -q '\[unstable 状态页未更新\]' "$T/stderr-F5.log" && grep -q '包已分发，仅状态页未更新；下一次成功的发布会补上' "$T/stderr-F5.log" \
+  && ! grep -q '\[unstable 分发失败\]' "$T/stderr-F5.log" && ! grep -q '\[unstable 构建失败\]' "$T/stderr-F5.log" \
+  && ok "F5 状态页未更新：独立类别标题与正文，不冒充分发失败/构建失败" || bad "F5 状态页未更新：标题/正文不符"
+python3 - "$base/failures.jsonl" <<'PY' && ok "F5 台账 class=publish-status 且 detail 正确" || bad "F5 台账 class/detail 不符"
+import json,sys
+r=json.loads(open(sys.argv[1]).readlines()[-1])
+assert r["stage"]=="publish-status" and r["class"]=="publish-status" and r["exit"]=="0", r
+assert "包已分发，仅状态页未更新" in r["detail"] and "下一次成功的发布会补上" in r["detail"], r
+PY
 # F3 发布前检查失败（publish 退出码非 3）：发布类，不是构建失败
 base="$T/base-F3"; mkdir -p "$base"
 UNSTABLE_BASE="$base" UNSTABLE_ALERT_WEBHOOK="" UNSTABLE_ALERT_WEBHOOK_FILE="/nonexistent" \

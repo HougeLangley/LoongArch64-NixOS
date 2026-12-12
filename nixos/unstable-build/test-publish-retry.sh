@@ -16,7 +16,10 @@ mkdir -p "$T/bin"
 cat > "$T/bin/rsync" <<'EOF'
 #!/usr/bin/env bash
 echo "rsync $*" >> "$CALLS"
-fails=$(cat "$FAILCOUNT" 2>/dev/null || echo 0)
+if [ -n "${FAILMATCH:-}" ]; then
+  case "$*" in *"$FAILMATCH"*) ;; *) exit 0;; esac
+fi
+fails=$(cat "$FAILCOUNT" 2>/dev/null || echo 0); fails=${fails:-0}
 if [ "$fails" -lt "${REMAIN_FAIL:-0}" ]; then
   echo $((fails + 1)) > "$FAILCOUNT"
   exit 1
@@ -24,6 +27,12 @@ fi
 exit 0
 EOF
 chmod +x "$T/bin/rsync"
+cat > "$T/bin/notify-stub" <<'EOF'
+#!/usr/bin/env bash
+echo "notify $*" >> "$NOTIFY_CALLS"
+exit 0
+EOF
+chmod +x "$T/bin/notify-stub"
 
 setup_cache() { # 每个用例重建缓存与状态文件
   rm -rf "$T/cache" "$T/base" "$T/vpcache" "$T/vpstatus" "$T/calls.log" "$T/failcount"
@@ -32,6 +41,7 @@ setup_cache() { # 每个用例重建缓存与状态文件
   echo data > "$T/cache/nar/x.nar"
   printf '# progress\n' > "$T/base/progress.md"
   printf '{}\n' > "$T/base/status.json"
+  printf '# 台账\n' > "$T/base/failures.md"
 }
 
 run_pub() { # 透传 REMAIN_FAIL；退避基数 0（sleep 立即返回）
@@ -41,6 +51,8 @@ run_pub() { # 透传 REMAIN_FAIL；退避基数 0（sleep 立即返回）
            UNSTABLE_VPS_CACHE="$T/vpcache/" UNSTABLE_VPS_STATUS="$T/vpstatus/" \
            UNSTABLE_BW=1 UNSTABLE_RSYNC_BACKOFF_BASE=0 UNSTABLE_RSYNC_MAX_TRIES="${TRIES:-4}" \
            CALLS="$T/calls.log" FAILCOUNT="$T/failcount" REMAIN_FAIL="${REMAIN_FAIL:-0}" \
+           FAILMATCH="${FAILMATCH:-}" NOTIFY_CALLS="${NOTIFY_CALLS:-/dev/null}" \
+           UNSTABLE_NOTIFY="${UNSTABLE_NOTIFY_STUB:-}" \
            PATH="$T/bin:$PATH"
     bash "$PUB" 2>&1 )
 }
@@ -75,6 +87,28 @@ det=$(grep -c "仅分发未成" "$NOTIFY_SH" 2>/dev/null || true)
 if [ "$cls" -ge 1 ] && [ "$det" -ge 1 ]; then
   ok "TR4 告警接线分类实证：notify-failure 按 stage+退出码区分分发失败与构建失败"
 else bad "TR4（cls=$cls det=$det）"; fi
+
+echo "== TR5 仅状态文件同步失败：退出 0、发 publish-status 说明性告警、事实日志留痕 =="
+setup_cache
+rm -f "$T/failcount"
+: > "$T/notify.log"
+REMAIN_FAIL=99 FAILMATCH="unstable-failures.md" NOTIFY_CALLS="$T/notify.log" \
+  UNSTABLE_NOTIFY_STUB="$T/bin/notify-stub" out=$(run_pub); rc=$?
+if [ "$rc" = "0" ] && printf '%s' "$out" | grep -q "包已分发，仅状态页未更新" \
+   && grep -q -- "--stage publish-status" "$T/notify.log" \
+   && [ -f "$T/base/undistributed.log" ] \
+   && printf '%s' "$out" | grep -q "== 完成 =="; then
+  ok "TR5 状态页同步失败降级：rc=0、说明性告警发出（publish-status）、事实日志留痕"
+else bad "TR5（rc=$rc）"; fi
+
+echo "== TR6 索引步失败：非零退出（语义不变，反例） =="
+setup_cache
+rm -f "$T/failcount"
+REMAIN_FAIL=99 FAILMATCH="--exclude nar/" out=$(run_pub); rc=$?
+nar_ok=$(grep -c "^rsync.*nar/" "$T/calls.log" 2>/dev/null || echo 0)
+if [ "$rc" = "3" ] && [ "$nar_ok" -ge 1 ] && printf '%s' "$out" | grep -q "数据步已推送，但索引未分发"; then
+  ok "TR6 索引步耗尽仍按分发失败：rc=3、文案写明数据已推送仅索引未分（数据步已成功）"
+else bad "TR6（rc=$rc nar_calls=$nar_ok）"; fi
 
 echo "===== publish 重试自测结果：$PASS 过 / $FAIL 失败 ====="
 [ "$FAIL" = "0" ] && echo "RETRY_ALL_OK" || echo "RETRY_HAS_FAILURE"
