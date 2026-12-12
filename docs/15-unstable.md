@@ -407,6 +407,17 @@ done < <(jq -c 'select(…)' queue.jsonl)
 - 共用同一台笔记本与同一份源码仓（`/srv/loongarch64nix-src`），但 unstable 不修改 stable 的分支锁定
   （stable publish 跟随仓库锁定的 nixpkgs；unstable 用显式 rev，见 15.7.6）。
 
+### 15.6.6 重包单独实例与每周自动切换的新安排（2026-12-12 配置，随构建机切换生效）
+
+- **重包单独实例**：telegram-desktop 等多小时的包移入独立队列 `queue-heavy.jsonl`，每周日 19:00 起
+  在独立状态目录（`/srv/unstable-build-heavy`）用同一运行器构建（运行器零改动）。预算 280 分钟、
+  硬超时 300 分钟、错过不补跑；跳过公网发布与状态页同步；保留清理只用它自己的台账。重包名单的
+  维护办法：当前仅 telegram-desktop；新增 4 小时级包时加入 `queue-heavy.jsonl`。
+- **每周自动切换改到周日 18:00**（避开夜间构建窗口）：切换前检查夜间构建单元在跑则拒绝切换，
+  失败会告警。另有每日 08:30 的「构建机落后主线超 7 天」告警。
+- 生效方式：随构建机的系统切换生效（出处：`nixos/modules/unstable-build.nix`、
+  `nixos/modules/cache-node.nix`、管线 README 的定时器表；主线提交 b30352d、5e74379）。
+
 ## 15.7 GitHub 配方管理规范草案（按 NixOS 官方打包要求）
 
 ### 15.7.1 目录结构与注册（沿用现有布局）

@@ -50,7 +50,8 @@ chmod 600 /etc/nix/loongarch64nix-unstable-webhook
 见 `nixos/unstable-build/README.md` 的「运行前预检清单」一节。
 
 > 重包（telegram-desktop）走每周日 19:00 的重包实例：独立状态目录 `/srv/unstable-build-heavy`、
-> 队列 `queue-heavy.jsonl`，失败排查同本流程（台账在重包目录下）。
+> 队列 `queue-heavy.jsonl`，失败排查同本流程（台账在重包目录下）。设计说明见
+> [`../../docs/15-unstable.md`](../../docs/15-unstable.md) §15.6.6。
 
 1. **发现**：收到告警（journal/状态页/webhook）→ 打开失败台账确认阶段与包名。
 2. **诊断**：
