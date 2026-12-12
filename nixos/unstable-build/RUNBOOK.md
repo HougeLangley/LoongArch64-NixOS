@@ -56,6 +56,27 @@ chmod 600 /etc/nix/loongarch64nix-unstable-webhook
 运行前先过一遍**运行前预检清单**（列全机器定时器、并行作业、锁/磁盘/内存/告警接线，每项带只读命令）：
 见 `nixos/unstable-build/README.md` 的「运行前预检清单」一节。
 
+### 3.0.1 台式机每周日更新（首次启用 2026-12-20 窗口）
+
+- **何时发生**：每周日 00:00–08:00；错过不补跑。窗口内若笔记本当夜的发布作业还没成功，每 15 分钟
+  重试缺产物探测，等到 08:00。
+- **怎么看结果（三条只读途径）**：① 台式机的状态记录 /var/lib/loongarch64nix-weekly-update/status
+  （KEY=VALUE：state/at/commit/generation/missing_count/detail）；② 放行审计 /root/deploy/deploy.log
+  里 action=weekly-switch 的行（result=OK/FAIL/ROLLBACK）；③ 宿主机预检的「G. 台式机周更准备情况」
+  一段（下次窗口、完整性检查、上次结果、固定提醒）。
+- **六种状态与该做什么**（state= 取值）：
+  - updated——更新到 commit 所示提交与 generation 代次，正常，无需动作；
+  - skipped_in_use——有人在用（活跃图形会话，或图形会话空闲不足 15 分钟），正常，按 Human 的规定跳过本周；
+  - skipped_missing——分发服务器缺产物——看状态记录里的 missing_count 与预检列出的缺失清单，等下一
+    次成功的发布，下周自动恢复；连续两周则查发布作业；
+  - skipped_window——在窗口外被触发，正常，无需动作；
+  - failed——失败，detail 写明原因；若含「已回滚」说明健康检查（running＋显示管理器＋失败单元不增）
+    没过、系统已自动回到上一代——需要人看；
+  - running——正在跑，别动台式机。
+- **与手工切换的关系**：手工切换仍走放行脚本；周更是唯一例外（无人值守，带审计行与健康检查）。
+  不要在窗口内手工切换台式机。
+- **首次启用**：2026-12-20 的窗口内由一次性引导完成；之前的周日不会自动更新。
+
 ### 3.0 运行前预检（preflight.sh，值夜前跑一遍）
 
 - **怎么跑**：宿主机一条命令 `nixos/unstable-build/preflight.sh`（经 ssh 对构建机只读执行；目标机可用
