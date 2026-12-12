@@ -38,11 +38,12 @@
 #
 # 可用环境变量覆盖默认位置（测试夹具用）：DEPLOY_DIR（默认 /root/deploy）、DEPLOY_FLAKE（部署树路径，默认
 # /root/nixos-git/nixos）、DEPLOY_ATTR（配置名，默认 loongarch64）、DEPLOY_CURRENT_SYSTEM（默认 /run/current-system）、
-# DEPLOY_OPERATOR。
+# DEPLOY_OPERATOR、DEPLOY_IDENTITY（身份文件路径，默认 /root/identity/identity.json）。
 set -uo pipefail
 
 # gate.env（按机器的持久配置，2026-12-12 加）：KEY=VALUE，每行一个，支持注释与空行；支持的键：
-#   DEPLOY_FLAKE（部署树 flake 路径）、DEPLOY_ATTR（配置名）、DEPLOY_DIR（放行状态目录）。
+#   DEPLOY_FLAKE（部署树 flake 路径）、DEPLOY_ATTR（配置名）、DEPLOY_DIR（放行状态目录）、
+#   DEPLOY_IDENTITY（身份文件路径，sync 后自动恢复身份与 release 前检查用）。
 # 优先级：环境变量 > gate.env > 内置默认（环境变量已设时配置不覆盖）。
 # 构建机（笔记本）的 gate.env 应写 DEPLOY_FLAKE=/root/nixos/nixos；台式机不建此文件（用内置默认
 # /root/nixos-git/nixos）。两台机器各自的值见 scripts/deploy/README.md。
@@ -50,7 +51,7 @@ GATE_ENV="${DEPLOY_GATE_ENV:-${DEPLOY_DIR:-/root/deploy}/gate.env}"
 if [ -f "$GATE_ENV" ]; then
   while IFS='=' read -r cfg_key cfg_val; do
     case "$cfg_key" in
-      DEPLOY_FLAKE|DEPLOY_ATTR|DEPLOY_DIR)
+      DEPLOY_FLAKE|DEPLOY_ATTR|DEPLOY_DIR|DEPLOY_IDENTITY)
         [ -n "${!cfg_key:-}" ] || eval "$cfg_key=\$cfg_val"
         ;;
     esac
@@ -63,6 +64,9 @@ DEPLOY_FLAKE="${DEPLOY_FLAKE:-/root/nixos-git/nixos}"   # 部署树（flake）�
 # 路径相对 flake 目录（不含子目录前缀）；检查时按 git status 的仓库根相对路径动态剥掉前缀再匹配。
 LOCAL_OK_RE='^(configuration\.nix|modules/desktop/gnome\.nix|modules/home\.nix|modules/users\.nix)$'
 DEPLOY_ATTR="${DEPLOY_ATTR:-loongarch64}"                 # nixosConfigurations 里的配置名
+# 本地身份文件（不入库；apply-local-identity.sh 读它把用户名/公钥/密码哈希套到部署树）。
+# 存在时：sync 之后若部署树身份被冲掉会自动重新套用；release 前检查部署树是否已回填。
+DEPLOY_IDENTITY="${DEPLOY_IDENTITY:-/root/identity/identity.json}"
 CURRENT_SYSTEM="${DEPLOY_CURRENT_SYSTEM:-/run/current-system}"
 LOCK="$DEPLOY_DIR/deploy.lock"
 HOLDER="$DEPLOY_DIR/deploy.lock.holder"
@@ -196,7 +200,7 @@ while [ $# -gt 0 ]; do
 done
 CMDLINE="${CMD[*]-}"
 
-deploy_tree_local_check() {  # 打印部署树「只在本机的提交」与「未提交改动」清单；有则返回 1，干净返回 0
+deploy_tree_local_check() {  # 打印部署树「只在本机的提交」「预期的身份回填」「其它未提交改动」；有真漂移返回 1
   local root; root="$(git -C "$DEPLOY_FLAKE" rev-parse --show-toplevel 2>/dev/null)" || {
     echo "✗ 部署树 $DEPLOY_FLAKE 不是 git 仓库，无法核对本地状态（拒绝同步）" >&2
     echo "  （当前取值来自：$([ -f "$GATE_ENV" ] && echo "配置文件 $GATE_ENV 或环境变量" || echo "内置默认或环境变量")；两台机器的应有值见 scripts/deploy/README.md——台式机 /root/nixos-git/nixos，构建机 /root/nixos/nixos）" >&2
@@ -205,14 +209,25 @@ deploy_tree_local_check() {  # 打印部署树「只在本机的提交」与「�
   # git status 的路径相对仓库根；约定本地文件在 flake 子目录时，先算出相对前缀剥掉再匹配
   local prefix; prefix="$(realpath --relative-to="$root" "$DEPLOY_FLAKE" 2>/dev/null)"
   [ "$prefix" = "." ] && prefix=""
-  local commits violations
+  local commits expected violations l p
   commits="$(git -C "$root" log HEAD --not --remotes --oneline 2>/dev/null)"
   # 卡面只要求「已跟踪文件的未提交改动」：跳过 ??（未跟踪）行——同步命令本身不会动它们
-  violations="$(git -C "$root" status --porcelain 2>/dev/null | grep -v '^??' | while IFS= read -r l; do
+  # 身份回填产生的改动（LOCAL_OK_RE 里的 4 个文件）属预期：列出并标注，不算漂移；其余仍按原规则拦截。
+  expected=""; violations=""
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
     p="${l:3}"
     p="${p#"$prefix"/}"
-    echo "$p" | grep -qE "^(${LOCAL_OK_RE#^})$" || echo "$l"
-  done)"
+    if printf '%s' "$p" | grep -qE "^(${LOCAL_OK_RE#^})$"; then
+      expected="${expected}${l}"$'\n'
+    else
+      violations="${violations}${l}"$'\n'
+    fi
+  done < <(git -C "$root" status --porcelain 2>/dev/null | grep -v '^??')
+  if [ -n "$expected" ]; then
+    echo "以下本地修改属预期的身份回填（不算本地漂移）："
+    printf '%s' "$expected" | sed 's/^/    /'
+  fi
   [ -n "$commits" ] || [ -n "$violations" ] || return 0
   echo "✗ 部署树存在未同步到主线的本地内容：" >&2
   if [ -n "$commits" ]; then
@@ -220,11 +235,47 @@ deploy_tree_local_check() {  # 打印部署树「只在本机的提交」与「�
     echo "$commits" | sed 's/^/    /' >&2
   fi
   if [ -n "$violations" ]; then
-    echo "  已跟踪文件的未提交改动（约定本地文件除外）：$(echo "$violations" | wc -l) 项" >&2
+    echo "  其它已跟踪文件的未提交改动（预期回填文件已单列）：$(echo "$violations" | wc -l) 项" >&2
     echo "$violations" | sed 's/^/    /' >&2
   fi
   echo "  确认要丢弃或一并保留这些本地内容继续同步时，加 --discard-local 重试（清单与确认人会进审计日志）。" >&2
   return 1
+}
+
+deploy_tree_identity_state() {  # 判部署树是否已回填本地身份；输出诊断，返回 0=已回填、1=未回填
+  local f="$DEPLOY_FLAKE/modules/users.nix" name keys ok=0
+  if [ ! -f "$f" ]; then
+    echo "找不到 $f（部署树不像一份 nixos 配置副本，无法确认身份）"
+    return 1
+  fi
+  name="$(sed -nE 's/^[[:space:]]*userName[[:space:]]*=[[:space:]]*"([^"]*)";.*/\1/p' "$f" | head -1)"
+  keys="$(sed -nE '/^[[:space:]]*adminKeys[[:space:]]*=[[:space:]]*\[/,/^[[:space:]]*\];/p' "$f" | grep -cE '^[[:space:]]*"(ssh-|ecdsa-|sk-)' || true)"
+  if [ -z "$name" ]; then
+    echo "users.nix 里没解析到 userName（无法确认身份）"; ok=1
+  elif [ "$name" = "user" ]; then
+    echo "userName 仍是公开仓库的占位值 user"; ok=1
+  fi
+  if [ "${keys:-0}" -eq 0 ]; then
+    echo "adminKeys 为空（切换后 SSH 无法登录，远程部署会当场失联）"; ok=1
+  fi
+  if [ "$ok" -eq 0 ]; then
+    echo "userName=$name，authorizedKeys=$keys 条"
+  fi
+  return "$ok"
+}
+
+deploy_tree_apply_identity() {  # 用部署树里的 apply-local-identity.sh 重新套用；返回 0=已套用、2=没有身份文件、1=失败
+  local script="$DEPLOY_FLAKE/scripts/apply-local-identity.sh"
+  [ -f "$DEPLOY_IDENTITY" ] || return 2
+  if [ ! -f "$script" ]; then
+    echo "✗ 自动恢复本地身份失败：部署树里找不到 $script" >&2
+    return 1
+  fi
+  if ! bash "$script" "$DEPLOY_FLAKE" "$DEPLOY_IDENTITY"; then
+    echo "✗ 自动恢复本地身份失败：$script 执行失败（身份文件：$DEPLOY_IDENTITY）" >&2
+    return 1
+  fi
+  return 0
 }
 
 run_cmd() {  # 真正执行被包装的命令；返回它的退出码
@@ -371,6 +422,23 @@ cmd_release() {
   need_operator
   [ -n "$CLOSURE" ] || die "release 需要 --closure <系统闭包路径>"
   validate_closure_path "$CLOSURE"
+  # 身份检查（2026-12-12 加）：切换前部署树必须已经回填本机身份，否则切上去的是一套没有本机账号/公钥的配置
+  # （当天实例：sync 的强制检出把身份回填冲掉，release 没拦住，三次切换都用了不带身份的版本）。
+  local idmsg
+  if ! idmsg="$(deploy_tree_identity_state 2>&1)"; then
+    echo "✗ 拒绝放行：部署树未回填本地身份，切换后本机将没有你的登录账户与公钥。" >&2
+    printf '%s\n' "$idmsg" | sed 's/^/  /' >&2
+    echo "  部署树：$DEPLOY_FLAKE" >&2
+    if [ -f "$DEPLOY_IDENTITY" ]; then
+      echo "  身份文件存在：$DEPLOY_IDENTITY" >&2
+      echo "  恢复办法：先跑 $0 sync …（同步后会自动重新套用）；或手动 bash $DEPLOY_FLAKE/scripts/apply-local-identity.sh $DEPLOY_FLAKE $DEPLOY_IDENTITY" >&2
+    else
+      echo "  身份文件不存在：$DEPLOY_IDENTITY（可用 DEPLOY_IDENTITY 环境变量或 gate.env 指定路径）" >&2
+    fi
+    logf release refused_identity - "tree=$DEPLOY_FLAKE"
+    exit 2
+  fi
+  echo "✓ 本地身份检查通过：$idmsg"
   mkdir -p "$DEPLOY_DIR"
   # 试启动证据核验（2026-12-11 的实例：证据路径写错、应用没有从新闭包启动，备注却写了「通过」，脚本照常放行）。
   # 给了 --evidence 就必须真实存在且非空；核验结论由脚本生成并写进放行记录，不依赖手写备注。
@@ -515,9 +583,36 @@ cmd_simple() {  # sync / gc：只加锁与留痕
         logf sync refused_local_drift - "list=${drift_report//$'\n'/ ；}"
         exit 2
       fi
+    else
+      [ -n "$drift_report" ] && printf '%s\n' "$drift_report"
     fi
   fi
   run_cmd; local rc=$?
+  # sync 后本地身份保护（2026-12-12 加）：同步命令常带强制检出（reset --hard），会把部署树上的身份回填冲掉。
+  # 同步成功后先确认身份是否还在；不在就调用部署树里的 apply-local-identity.sh 自动恢复（与发布作业同一做法）。
+  if [ "$1" = sync ] && [ "$rc" -eq 0 ]; then
+    local idstate idrc
+    if idstate="$(deploy_tree_identity_state 2>&1)"; then
+      echo "✓ 部署树已回填本地身份（同步后仍在）：$idstate"
+    else
+      deploy_tree_apply_identity; idrc=$?
+      case "$idrc" in
+        0)
+          echo "✓ 已重新套用本地身份（$DEPLOY_IDENTITY）"
+          logf sync identity_applied - "identity=$DEPLOY_IDENTITY"
+          ;;
+        2)
+          echo "ℹ 未发现身份文件 $DEPLOY_IDENTITY，未套用本地身份（部署树仍未回填，release 会被拒绝）"
+          logf sync identity_missing - "identity=$DEPLOY_IDENTITY"
+          ;;
+        *)
+          echo "  （同步命令本身已执行成功，但本地身份没有恢复——先修好再继续同步其他动作；release 会再次拦截）" >&2
+          logf sync identity_apply_failed - "identity=$DEPLOY_IDENTITY"
+          exit 2
+          ;;
+      esac
+    fi
+  fi
   logf "$1" "$( [ "$rc" -eq 0 ] && echo ok || echo cmd_failed )" - "rc=$rc cmd=$CMDLINE"
   [ "$1" = sync ] && [ "$rc" -eq 0 ] && echo "提醒：同步了配方之后，切换前要重新试启动并登记放行（$0 release …）。"
   exit "$rc"

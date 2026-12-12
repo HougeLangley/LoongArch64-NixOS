@@ -44,9 +44,11 @@ echo "SHIM 尺寸: $(wc -c < "$T/bin/nix" 2>&1)" >> /tmp/nx221-sizes.txt
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH"
 # 部署树：一个真正的临时 git 仓库（带裸 origin），供部署树本地状态检查用
-mkdir -p "$T/tree/nixos"
+mkdir -p "$T/tree/nixos/modules"
 printf '{ }\n' > "$T/tree/nixos/flake.nix"
 printf '# 部署树本地的身份配置（按约定不入库）\n' > "$T/tree/nixos/configuration.nix"
+# 公开仓库里的占位身份（提交进夹具：强制检出会回到这个状态，正是「回填被冲掉」的形态）
+printf '{\n  userName = "user";\n  adminKeys = [\n  ];\n}\n' > "$T/tree/nixos/modules/users.nix"
 git -C "$T/tree" init -q -b main
 git -C "$T/tree" config user.email fixture@example.invalid
 git -C "$T/tree" config user.name fixture
@@ -56,6 +58,13 @@ git init -q --bare "$T/origin.git"
 git -C "$T/tree" remote add origin "$T/origin.git"
 git -C "$T/tree" push -q origin main
 export DEPLOY_FLAKE="$T/tree/nixos"
+# 身份文件默认指到一个不存在的路径（自测不读本机真实身份文件）；需要自动套用的用例单独覆盖
+export DEPLOY_IDENTITY="$T/no-such-identity.json"
+# 把夹具部署树回填成「已套用本地身份」（未提交的本地修改，模拟 apply-local-identity 的产物）
+fixture_identity_backfill() {
+  printf '{\n  userName = "fixture-user";\n  adminKeys = [\n    "ssh-ed25519 AAAA fixture@test"\n  ];\n}\n' > "$T/tree/nixos/modules/users.nix"
+}
+fixture_identity_backfill
 eval_is() { printf '%s\n' "$1" > "$T/eval.out"; : > "$T/eval.rc"; rm -f "$T/eval-called"; }
 A=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nixos-system-test-A
 B=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-nixos-system-test-B
@@ -230,7 +239,7 @@ echo "== T14 未带证据的登记如实标注（放在无证据登记发生之�
 grep -q "核验：未提供试启动证据文件" "$DEPLOY_DIR/smoke-ok.txt" && ok "未带证据的登记如实标注「未提供」" || bad "未带证据的登记缺「未提供」标注"
 
 echo "== T15 部署树本地状态检查（2026-12-11 加）"
-"$GATE" sync --operator 甲 -- echo clean-sync >/dev/null 2>&1; check "部署树干净时同步照常" 0 "$?"
+"$GATE" sync --operator 甲 -- echo clean-sync >/dev/null 2>&1; check "部署树只有预期回填改动时同步照常" 0 "$?"
 # 约定本地文件（真实路径带 nixos/ 前缀）有未提交改动：不加确认也放行
 printf 'local identity\n' >> "$T/tree/nixos/configuration.nix"
 "$GATE" sync --operator 甲 -- echo x >/dev/null 2>&1; check "约定文件的未提交改动不拦（带前缀路径）" 0 "$?"
@@ -287,6 +296,9 @@ check "gate.env 指向非 git 目录被拒" 2 "$rc"
 has "$out" "不是 git 仓库" "有明确拒绝输出"
 has "$out" "README.md" "提示里指向 README"
 unset DEPLOY_GATE_ENV
+# gate.env 段把树 reset 回了占位身份、也 unset 了 DEPLOY_FLAKE——给后面的 release 用例恢复夹具树与回填
+export DEPLOY_FLAKE="$T/tree/nixos"
+fixture_identity_backfill
 
 # 定时器补跑检查（本轮重写）：夹具与环境无关——用例自建闭包单元文件与 stamp 目录
 # （GATE_STAMP_DIR 注入），不读机器真实状态、不依赖 python3/nix；含反例。
@@ -400,6 +412,112 @@ printf '%s\n' "$out" | grep -qF 'a]n[b]' && bad "出现参数拆坏痕迹" || ok
 out="$(cd /tmp && DEPLOY_FLAKE="$T/tree/nixos" "$GATE" sync --operator 甲 --discard-local -- printf '%s\n' 'say "hi"' 2>&1)"; rc=$?
 check "T224c 含双引号参数 sync 走通" 0 "$rc"
 printf '%s\n' "$out" | grep -qF 'say "hi"' && ok "含双引号参数不被拆（say "hi" 原样）" || bad "含双引号参数被拆"
+
+echo "== TI 本地身份两道保护（sync 后自动恢复 / release 前检查；独立夹具）=="
+# 独立夹具：提交的是占位身份（userName=user、adminKeys 空），回填是未提交的本地修改——
+# 这正是「强制检出把回填冲掉」的形态。部署树里的 apply 脚本用桩：记录调用参数并按身份文件改写配置。
+# 前面的定时器用例把 GATE_STORE_ROOT 指到了替身目录；本段用真实形态的 /nix/store 闭包路径，恢复默认。
+unset GATE_STORE_ROOT
+IDREPO="$T/idrepo"; IDTREE="$IDREPO/nixos"
+mkdir -p "$IDTREE/modules/desktop" "$IDTREE/scripts"
+printf '{ }\n' > "$IDTREE/flake.nix"
+printf '{\n  userName = "user";\n  adminKeys = [\n  ];\n}\n' > "$IDTREE/modules/users.nix"
+printf '{\n  home-manager.users.user = { };\n}\n' > "$IDTREE/configuration.nix"
+printf '{\n  home.username = "user";\n  home.homeDirectory = "/home/user";\n}\n' > "$IDTREE/modules/home.nix"
+printf '{\n  user = "user";\n}\n' > "$IDTREE/modules/desktop/gnome.nix"
+cat > "$IDTREE/scripts/apply-local-identity.sh" <<'IDAPPLY'
+#!/usr/bin/env bash
+set -euo pipefail
+tree="$1"; ident="$2"
+echo "APPLY $tree $ident" >> "${ID_APPLY_LOG:?}"
+name="$(sed -nE 's/.*"userName"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$ident" | head -1)"
+[ -n "$name" ] || { echo "夹具 apply：身份文件缺 userName" >&2; exit 1; }
+printf '{\n  userName = "%s";\n  adminKeys = [\n    "ssh-ed25519 AAAA fixture@test"\n  ];\n}\n' "$name" > "$tree/modules/users.nix"
+sed -i "s/^\(\s*home-manager\.users\.\)[A-Za-z_][A-Za-z0-9_-]*/\1$name/" "$tree/configuration.nix"
+sed -i "s/^\(\s*home\.username\s*=\s*\)\"[^\"]*\";/\1\"$name\";/; s|^\(\s*home\.homeDirectory\s*=\s*\)\"/home/[^\"]*\";|\1\"/home/$name\";|" "$tree/modules/home.nix"
+sed -i "s/^\(\s*user\s*=\s*\)\"[^\"]*\";/\1\"$name\";/" "$tree/modules/desktop/gnome.nix"
+exit 0
+IDAPPLY
+chmod +x "$IDTREE/scripts/apply-local-identity.sh"
+git -C "$IDREPO" init -q -b main
+git -C "$IDREPO" config user.email fixture@example.invalid
+git -C "$IDREPO" config user.name fixture
+git -C "$IDREPO" add -A
+git -C "$IDREPO" commit -qm base
+git init -q --bare "$T/idorigin.git"
+git -C "$IDREPO" remote add origin "$T/idorigin.git"
+git -C "$IDREPO" push -q origin main
+export ID_APPLY_LOG="$T/id-apply-calls"; rm -f "$ID_APPLY_LOG"
+ID_GOOD="$T/id-identity-good.json"
+printf '{ "userName": "fixture-id", "authorizedKeys": ["ssh-ed25519 AAAA fixture@test"] }\n' > "$ID_GOOD"
+ID_BAD="$T/id-identity-bad.json"
+printf '{ "authorizedKeys": [] }\n' > "$ID_BAD"
+
+# TI1：部署树仍是公开占位身份 → release 必须被拒，且不写放行记录
+before="$(grep -cF "$A" "$DEPLOY_DIR/smoke-ok.txt" 2>/dev/null || true)"
+out="$(DEPLOY_FLAKE="$IDTREE" "$GATE" release --closure "$A" --operator 甲 --accept-timer-catchup 2>&1)"; rc=$?
+check "TI1 未回填身份时 release 被拒" 2 "$rc"
+has "$out" "部署树未回填本地身份" "拒绝文案点明未回填"
+has "$out" "占位值 user" "说明 userName 仍是占位值"
+after="$(grep -cF "$A" "$DEPLOY_DIR/smoke-ok.txt" 2>/dev/null || true)"
+[ "$before" = "$after" ] && ok "TI1 拒绝未写放行记录" || bad "TI1 拒绝却写了放行记录"
+
+# TI1b：用户名换了但公钥为空 → 仍算未回填
+printf '{\n  userName = "someone";\n  adminKeys = [\n  ];\n}\n' > "$IDTREE/modules/users.nix"
+out="$(DEPLOY_FLAKE="$IDTREE" "$GATE" release --closure "$A" --operator 甲 --accept-timer-catchup 2>&1)"; rc=$?
+check "TI1b 公钥为空仍被拒" 2 "$rc"
+has "$out" "adminKeys 为空" "说明公钥为空"
+git -C "$IDREPO" checkout -q -- nixos/modules/users.nix
+
+# TI2：占位树 + 身份文件 → sync 自动套用，apply 被真实调用（断言参数），之后 release 放行
+out="$(DEPLOY_FLAKE="$IDTREE" DEPLOY_IDENTITY="$ID_GOOD" "$GATE" sync --operator 甲 -- true 2>&1)"; rc=$?
+check "TI2 占位树 + 身份文件 → sync 自动恢复（rc=0）" 0 "$rc"
+has "$out" "已重新套用本地身份" "打印「已重新套用本地身份」"
+grep -q 'userName = "fixture-id"' "$IDTREE/modules/users.nix" && ok "树里 userName 已按身份文件套用" || bad "树里身份没套用"
+grep -qF "APPLY $IDTREE $ID_GOOD" "$ID_APPLY_LOG" 2>/dev/null && ok "apply 脚本被真实调用且参数正确" || bad "apply 调用参数不对"
+aud "action=sync.*result=identity_applied"
+out="$(DEPLOY_FLAKE="$IDTREE" "$GATE" release --closure "$A" --operator 甲 --accept-timer-catchup 2>&1)"; rc=$?
+check "TI2b 回填后 release 放行" 0 "$rc"
+has "$out" "本地身份检查通过" "release 打印身份检查通过"
+
+# TI3：回填被强制检出冲掉后再 sync → 自动恢复（这是今天事故的形态）
+git -C "$IDREPO" checkout -q -- nixos/modules/users.nix nixos/configuration.nix nixos/modules/home.nix nixos/modules/desktop/gnome.nix
+grep -q 'userName = "user"' "$IDTREE/modules/users.nix" && ok "TI3 前置：回填已被冲掉（回到占位值）" || bad "TI3 前置：回填没被冲掉"
+rm -f "$ID_APPLY_LOG"
+out="$(DEPLOY_FLAKE="$IDTREE" DEPLOY_IDENTITY="$ID_GOOD" "$GATE" sync --operator 甲 -- true 2>&1)"; rc=$?
+check "TI3 回填被冲掉后再 sync → 自动恢复（rc=0）" 0 "$rc"
+has "$out" "已重新套用本地身份" "打印恢复提示"
+grep -q 'userName = "fixture-id"' "$IDTREE/modules/users.nix" && ok "树里身份已恢复" || bad "树里身份没恢复"
+grep -qF "APPLY $IDTREE $ID_GOOD" "$ID_APPLY_LOG" 2>/dev/null && ok "恢复时 apply 被再次调用" || bad "恢复时 apply 调用缺失"
+
+# TI4：无身份文件 → sync 不误拦（如实说明），但同步后仍未回填 → release 仍拒绝
+git -C "$IDREPO" checkout -q -- nixos/modules/users.nix nixos/configuration.nix nixos/modules/home.nix nixos/modules/desktop/gnome.nix
+out="$(DEPLOY_FLAKE="$IDTREE" DEPLOY_IDENTITY="$T/no-such-identity.json" "$GATE" sync --operator 甲 -- true 2>&1)"; rc=$?
+check "TI4 无身份文件时 sync 不误拦（rc=0）" 0 "$rc"
+has "$out" "未发现身份文件" "如实说明未套用"
+grep -q 'userName = "user"' "$IDTREE/modules/users.nix" && ok "无身份文件时没有误改树" || bad "无身份文件却改了树"
+out="$(DEPLOY_FLAKE="$IDTREE" "$GATE" release --closure "$A" --operator 甲 --accept-timer-catchup 2>&1)"; rc=$?
+check "TI4b 同步后仍未回填 → release 仍被拒" 2 "$rc"
+has "$out" "部署树未回填本地身份" "仍然拒绝并说明原因"
+
+# TI5：身份文件在但套用失败 → sync 非零退出、审计留痕（不能假装成功）
+out="$(DEPLOY_FLAKE="$IDTREE" DEPLOY_IDENTITY="$ID_BAD" "$GATE" sync --operator 甲 -- true 2>&1)"; rc=$?
+check "TI5 身份套用失败 → sync 非零退出" 2 "$rc"
+has "$out" "自动恢复本地身份失败" "说明失败原因"
+aud "action=sync.*result=identity_apply_failed"
+
+# TI6：预期回填文件列出并标注、不拦；非预期本地改动仍按原规则拦截
+out="$(DEPLOY_FLAKE="$IDTREE" DEPLOY_IDENTITY="$ID_GOOD" "$GATE" sync --operator 甲 -- true 2>&1)"; rc=$?
+check "TI6 恢复回填后 sync 正常（rc=0）" 0 "$rc"
+printf 'local home-manager tweak\n' >> "$IDTREE/configuration.nix"
+out="$(DEPLOY_FLAKE="$IDTREE" DEPLOY_IDENTITY="$T/no-such-identity.json" "$GATE" sync --operator 甲 -- true 2>&1)"; rc=$?
+check "TI6b 预期回填改动不拦（rc=0）" 0 "$rc"
+has "$out" "预期的身份回填" "列出并标注预期改动"
+has "$out" "modules/users.nix" "列出回填文件名"
+printf 'local flake tweak\n' >> "$IDTREE/flake.nix"
+out="$(DEPLOY_FLAKE="$IDTREE" DEPLOY_IDENTITY="$T/no-such-identity.json" "$GATE" sync --operator 甲 -- true 2>&1)"; rc=$?
+check "TI6c 非预期本地改动仍被拦" 2 "$rc"
+has "$out" "未同步到主线的本地内容" "给出漂移清单"
 
 
 echo

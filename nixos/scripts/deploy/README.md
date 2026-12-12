@@ -13,7 +13,7 @@
 
 两台机器共用同一份脚本，但部署树在不同位置——脚本启动时读一个按机器的配置文件，避免「靠人记得 export」：
 
-- 位置与格式：`/root/deploy/gate.env`，`KEY=VALUE` 每行一个，支持注释与空行。支持的键：`DEPLOY_FLAKE`（部署树 flake 路径）、`DEPLOY_ATTR`（配置名）、`DEPLOY_DIR`（放行状态目录）。
+- 位置与格式：`/root/deploy/gate.env`，`KEY=VALUE` 每行一个，支持注释与空行。支持的键：`DEPLOY_FLAKE`（部署树 flake 路径）、`DEPLOY_ATTR`（配置名）、`DEPLOY_DIR`（放行状态目录）、`DEPLOY_IDENTITY`（本地身份文件路径，默认 `/root/identity/identity.json`）。
 - 优先级：**环境变量 > gate.env > 内置默认**（环境变量已设时配置不覆盖；测试可用 `DEPLOY_GATE_ENV` 改配置文件位置）。
 - **两台机器各自的值**：台式机 `/root/nixos-git/nixos`（不建 gate.env，用内置默认即可）；构建机（笔记本）`/root/nixos/nixos`（需建 gate.env 写入 `DEPLOY_FLAKE=/root/nixos/nixos`，由执行卡落地）。
 - 配置文件里的 `DEPLOY_FLAKE` 若不是 git 仓库（或其父目录不是），脚本会明确拒绝并提示当前取值、配置文件路径与 README 位置。
@@ -61,6 +61,8 @@ $G release --closure /nix/store/<哈希>-nixos-system-… --operator 你的名�
 这些文件带着本机才有的内容（Human 身份与桌面偏好），按约定不提交回主线。清单里的路径相对
 flake 目录；核对时脚本会按 git status 的仓库根相对路径动态剥掉 flake 子目录前缀再匹配，新增
 约定条目时改 `LOCAL_OK_RE` 并同步本段。
+sync 前的检查会把这几类改动单列为「预期的身份回填（不算本地漂移）」并列出文件名；除此之外的
+已跟踪文件改动与「只在本机的提交」仍按原规则拦截。
 
 ```bash
 # 2) 切换系统（先拿锁 → 对部署树求值 → 核对放行记录 → 执行原有的 nixos-rebuild switch；成功后这条放行自动作废）
@@ -87,6 +89,37 @@ bash nixos/scripts/deploy/test-deploy-gate.sh      # 退出码 0 = 全部通过�
 
 夹具用环境变量 `DEPLOY_DIR` 把所有文件指到临时目录，并在 PATH 最前面放了替身的 `nix` 和 `nixos-rebuild`；
 其中「不带 -- 时选用原有切换命令」只用演练模式验证，所以夹具在有 nixos-rebuild 的机器上跑也不会切换系统。
+
+## 本地身份的两道保护（sync 后自动恢复 / release 前检查，2026-12-12 加）
+
+**为什么有**：2026-12-12 构建机上 Human 的登录账户丢失——`sync` 的强制检出（`reset --hard`）把部署树上的
+本地身份回填（4 个文件的未提交改动）冲掉了，而 `release` 之前没有身份检查，三次切换都用了不带身份的版本。
+放行脚本是切换前的最后一道闸，所以补上两道：
+
+**第一道：sync 之后自动恢复身份**
+
+- 身份文件路径：`DEPLOY_IDENTITY`，默认 `/root/identity/identity.json`；可用环境变量或 `gate.env` 里的
+  `DEPLOY_IDENTITY=` 按机器指定。
+- sync 成功执行后，脚本检查部署树是否已回填（看 `modules/users.nix` 的 `userName` 是否还是占位值 `user`、
+  `adminKeys` 是否为空）：
+  - 已回填 → 打印「✓ 部署树已回填本地身份（同步后仍在）」，不再动文件；
+  - 没回填且身份文件存在 → 调用部署树里的 `scripts/apply-local-identity.sh` 重新套用，打印
+    「✓ 已重新套用本地身份（<身份文件>）」；套用失败 → 同步以退出码 2 结束、审计记 `sync identity_apply_failed`，
+    不假装成功；
+  - 没回填且身份文件不存在 → 只如实说明「未发现身份文件…未套用」（不影响同步本身），release 时仍会被第二道拦住。
+- 为什么先检查再套用：套用脚本需要 python3，台式机没有 python3；但台式机的部署树平时已回填，正常 sync 不会触发
+  套用。只有身份真被冲掉时才需要套用——此时失败并停下是对的，不要带着丢失身份的状态继续。
+
+**第二道：release 之前检查**
+
+- `release` 在登记放行前检查部署树：`userName` 仍是公开占位值 `user`、或 `adminKeys` 为空 → 拒绝放行（退出码 2），
+  打印「✗ 拒绝放行：部署树未回填本地身份，切换后本机将没有你的登录账户与公钥。」并指出是用户名还是公钥的问题，
+  审计记 `release refused_identity`。`release --dry-run` 也走这道检查（可用来只读确认部署树的身份状态）。
+- 恢复：先跑 `sync`（会自动重新套用），或手动
+  `bash <部署树>/scripts/apply-local-identity.sh <部署树> <身份文件>`。
+- 两台机器当前布局：台式机部署树 `/root/nixos-git/nixos`、身份文件 `/root/identity/identity.json`；
+  构建机部署树 `/root/nixos/nixos`（由 `gate.env` 指定）、身份文件 `/root/identity/identity.json`。
+
 ## 定时器补跑检查（release/switch 之前，2026-12-12 加）
 
 **为什么有这道检查**：2026-12-12 17:50 的实例——手工切换到的新代次重新激活了一个
