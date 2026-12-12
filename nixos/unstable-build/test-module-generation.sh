@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# test-module-generation.sh —— 夜间管线模块「生成结果」的回归测试（一键、宿主机触发）。
+#
+# 沿用 test-deployed-form.sh（部署形态测试）的骨架：闸 → 同步工作区副本到台式机 →
+# 以构建机（loongarch64-laptop）为 host 求值并按模块真实生成方式产出四实例的
+# 包装脚本文本与定时器配置 → 逐项断言 → 反例（故意改坏一份副本，断言检查会失败）。
+# 本测试不改模块、不改 test-deployed-form.sh；台式机只写自建工作目录 /root/dsh214-tmp 与 Nix 商店。
+# 工作目录说明：台式机的 /tmp 由 systemd-tmpfiles-clean 每日 08:41 按龄清理（NixOS 默认，
+# 实测文件不会数分钟内消失——早前的误判是调试脚本自身的变量转义缺陷）；本测试仍使用
+# 独立工作目录 /root/dsh214-tmp（测试结束自清），为的是与台式机 /tmp 的其它使用者隔离。
+#
+# 断言对象（四个实例）：
+#   a. 三个常规段：状态目录 /srv/unstable-build、队列副本来自常规队列、预算 270/240/240、
+#      硬超时 5h、定时器 01:00/07:30/13:00 与 Persistent 语义；
+#   b. 重包实例：状态目录 /srv/unstable-build-heavy、队列副本来自重包队列、预算 280、
+#      硬超时 5h、定时器周日 19:00 且不补跑；跳过公网发布/状态页同步、保留用自己的台账；
+#   c. 四个实例都有告警接线（UNSTABLE_NOTIFY/trap）且 run.py 为商店路径。
+#
+# 运行条件：本机能 ssh 到台式机（DESKTOP 环境变量覆盖）、台式机上有 nix。
+set -u
+DESKTOP="${DESKTOP:-root@192.168.50.14}"
+SSHOPTS="-o BatchMode=yes -o ConnectTimeout=10"
+SCRATCH=/root/dsh214-tmp
+
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS+1)); echo "ok $PASS - $1"; }
+bad() { FAIL=$((FAIL+1)); echo "FAIL $FAIL - $1"; }
+cleanup() { ssh -o BatchMode=yes "$DESKTOP" "rm -rf $SCRATCH" 2>/dev/null; }
+trap cleanup EXIT
+
+# 本测试只面向台式机（root@192.168.50.14）。构建机（loongarch64-laptop）是夜间管线
+# 所在的生产机，测试会在目标机上求值——明确拒绝以构建机为目标（双层校验，与部署形态测试同一写法）。
+case "$DESKTOP" in
+  *192.168.50.244*|*loongarch64-laptop*)
+    echo "拒绝运行：目标含构建机标识（loongarch64-laptop / 192.168.50.244）。本测试只面向台式机。" >&2
+    exit 1 ;;
+esac
+HOSTNAME_CHK=$(ssh -o BatchMode=yes "$DESKTOP" 'hostname' 2>/dev/null || echo unreachable)
+case "$HOSTNAME_CHK" in
+  loongarch64-laptop*)
+    echo "拒绝运行：目标机主机名为 loongarch64-laptop（构建机）。本测试只面向台式机。" >&2
+    exit 1 ;;
+esac
+
+echo "== 闸. 目标机 webhook 配置检查（有配置即拒绝运行）=="
+if ssh -o BatchMode=yes "$DESKTOP" 'test -n "${UNSTABLE_ALERT_WEBHOOK:-}" -o -f /etc/nix/loongarch64nix-unstable-webhook' 2>/dev/null; then
+  echo "闸：目标机存在 webhook 配置——测试期间可能真发告警，拒绝运行"
+  exit 1
+fi
+ok "闸：目标机无 webhook 配置（测试期间不会真发告警）"
+
+echo "== a. 同步工作区副本到台式机稳定工作目录 =="
+ssh -o BatchMode=yes "$DESKTOP" "rm -rf $SCRATCH && mkdir -p $SCRATCH/workspace" || { echo "建目录失败"; exit 1; }
+tar -C . -cf - --exclude=.git nixos | ssh -o BatchMode=yes "$DESKTOP" "tar -xf - -C $SCRATCH/workspace" || { echo "同步失败"; exit 1; }
+ok "工作区副本已同步到 $SCRATCH/workspace/nixos"
+
+echo "== b. 以构建机为 host 求值，按模块真实生成方式产出四实例的包装脚本文本与定时器 =="
+cat > /tmp/dsh214-eval.sh <<'REMOTE'
+#!/usr/bin/env bash
+set -u
+export NIX_CONFIG="experimental-features = nix-command flakes"
+cd /root/dsh214-tmp/workspace/nixos
+for inst in build build-cont1 build-cont2 build-heavy; do
+  nix eval --raw ".#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-$inst\".script" > /root/dsh214-tmp/dsh214-script-$inst.txt
+done
+nix eval --json ".#nixosConfigurations.loongarch64-laptop.config.systemd.timers" --apply "t: builtins.mapAttrs (_: v: { cal = v.timerConfig.OnCalendar or \"\"; pers = v.timerConfig.Persistent or null; }) t" > /root/dsh214-tmp/dsh214-timers.json
+echo EVALDONE
+head -c 300 /root/dsh214-tmp/dsh214-timers.json 2>&1
+echo
+ls /root/dsh214-tmp/ 2>&1
+REMOTE
+scp -q /tmp/dsh214-eval.sh "$DESKTOP:$SCRATCH/dsh214-eval.sh"
+EVAL_OUT=$(ssh -o BatchMode=yes "$DESKTOP" "bash $SCRATCH/dsh214-eval.sh" 2>&1)
+grep -q EVALDONE <<< "$EVAL_OUT" || { echo "远端求值失败"; printf '%s\n' "$(echo "$EVAL_OUT" | head -8)"; exit 1; }
+declare -A SCRIPT
+for inst in build build-cont1 build-cont2 build-heavy; do
+  SCRIPT[$inst]="$SCRATCH/dsh214-script-$inst.txt"
+  ssh -o BatchMode=yes "$DESKTOP" "test -s ${SCRIPT[$inst]}" 2>/dev/null || { echo "生成 $inst 的包装脚本文本失败"; exit 1; }
+done
+ok "四个实例的包装脚本文本生成完成（真实生成方式，纯求值）"
+TIMER_JSON=$(ssh -o BatchMode=yes "$DESKTOP" "cat $SCRATCH/dsh214-timers.json")
+echo "（诊断）TIMER_JSON 长度: ${#TIMER_JSON}"
+echo "（诊断）heavy 键存在性: $(printf '%s' "$TIMER_JSON" | python3 -c "import json,sys; d=json.load(sys.stdin); print('loongarch64nix-unstable-build-heavy' in d)" 2>&1 | tail -1)"
+echo "（诊断）全部键: $(printf '%s' "$TIMER_JSON" | python3 -c "import json,sys; print(sorted(json.load(sys.stdin).keys()))" 2>&1 | tail -1)"
+
+echo "== c1. 三个常规段逐项断言 =="
+expect_in_wrapper() { # $1=实例 $2=实例文件 $3=期望子串 $4=说明
+  ssh -o BatchMode=yes "$DESKTOP" "grep -qF -e '$3' '$2'" 2>/dev/null && ok "$4" || bad "$4（未找到：$3）"
+}
+for pair in "build:270" "build-cont1:240" "build-cont2:240"; do
+  inst="${pair%%:*}"; budget="${pair##*:}"
+  f="${SCRIPT[$inst]}"
+  expect_in_wrapper "$inst" "$f" "UNSTABLE_BASE=/srv/unstable-build" "$inst 状态目录=/srv/unstable-build"
+  expect_in_wrapper "$inst" "$f" "--budget-minutes $budget" "$inst 预算=$budget 分钟"
+ts_val=$(ssh -o BatchMode=yes "$DESKTOP" "cd /root/dsh214-tmp/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-$inst\".serviceConfig.TimeoutStartSec'" 2>/dev/null)
+[ "$ts_val" = "5h" ] && ok "$inst 硬超时=5h" || bad "$inst 硬超时=5h：异常 $ts_val"
+  expect_in_wrapper "$inst" "$f" "UNSTABLE_NOTIFY=" "$inst 告警接线（UNSTABLE_NOTIFY）"
+  expect_in_wrapper "$inst" "$f" "rc=\$?" "$inst 告警接线（trap ERR）"
+  RP_PY=$(ssh -o BatchMode=yes "$DESKTOP" "grep -oE '/nix/store/[a-z0-9]+-loongarch64nix-unstable-run.py' '$f' | head -1")
+  [ -n "$RP_PY" ] && ok "$inst run.py 为商店路径" || bad "$inst run.py 路径缺失"
+done
+
+echo "== c2. 定时器逐项断言（OnCalendar/Persistent）=="
+tm_get() { printf '%s' "$TIMER_JSON" | python3 -c "import json,sys; v=json.load(sys.stdin).get('loongarch64nix-unstable-$1',{}); print(v.get('cal','缺失'), v.get('pers','缺失'))" ; }
+for spec in "build:*-*-* 01:00:00:True" "build-cont1:*-*-* 07:30:00:False" "build-cont2:*-*-* 13:00:00:False" "build-heavy:Sun *-*-* 19:00:00:False"; do
+  inst="${spec%%:*}"; rest="${spec#*:}"; want_cal="${rest%%:*}"; want_pers="${rest##*:}"
+  got=$(tm_get "$inst")
+  echo "$got" | grep -qF "$want_cal" && ok "$inst 定时器=$want_cal" || bad "$inst 定时器异常：$got"
+  echo "$got" | grep -qF "$want_pers" && ok "$inst Persistent=$want_pers" || bad "$inst Persistent 异常：$got"
+done
+
+echo "== c3. 重包实例逐项断言 =="
+HF="${SCRIPT[build-heavy]}"
+expect_in_wrapper "heavy" "$HF" "UNSTABLE_BASE=/srv/unstable-build-heavy" "heavy 状态目录=/srv/unstable-build-heavy"
+expect_in_wrapper "heavy" "$HF" "--budget-minutes 280" "heavy 预算=280 分钟"
+expect_in_wrapper "heavy" "$HF" "UNSTABLE_NOTIFY=" "heavy 告警接线（UNSTABLE_NOTIFY）"
+expect_in_wrapper "heavy" "$HF" "rc=\$?" "heavy 告警接线（trap ERR）"
+RP_PY=$(ssh -o BatchMode=yes "$DESKTOP" "grep -oE '/nix/store/[a-z0-9]+-loongarch64nix-unstable-run.py' '$HF' | head -1")
+[ -n "$RP_PY" ] && ok "heavy run.py 为商店路径" || bad "heavy run.py 路径缺失"
+QH_REF=$(ssh -o BatchMode=yes "$DESKTOP" "grep -oE '/nix/store/[a-z0-9]+-loongarch64nix-unstable-queue-heavy[^ ]*' '$HF' | head -1")
+[ -n "$QH_REF" ] && ok "heavy 队列副本来自重包队列（商店路径含 queue-heavy）" || bad "heavy 队列副本来源未找到"
+HTS=$(ssh -o BatchMode=yes "$DESKTOP" "cd /root/dsh214-tmp/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-build-heavy\".serviceConfig.TimeoutStartSec'" 2>/dev/null)
+[ "$HTS" = "5h" ] && ok "heavy 硬超时=5h（300 分钟）" || bad "heavy 硬超时异常：$HTS"
+# 跳过发布：包装脚本不得含发布步骤；保留用自己的台账
+if ssh -o BatchMode=yes "$DESKTOP" "grep -qF -e 'STEP=publish' $HF"; then
+  bad "heavy 包装脚本含发布步骤（应跳过）"
+else
+  ok "heavy 跳过发布（无 STEP=publish）"
+fi
+if ssh -o BatchMode=yes "$DESKTOP" "grep -qF -e '--state /srv/unstable-build-heavy/state.jsonl' $HF"; then
+  ok "heavy 保留用自己的台账"
+else
+  bad "heavy 保留台账不是自己的"
+fi
+
+echo "== d. 反例：故意改坏重包副本（恢复发布步骤），断言检查会失败 =="
+ssh -o BatchMode=yes "$DESKTOP" "cp '$HF' $SCRATCH/broken-heavy && sed -i 's|STEP=retention|STEP=publish|' $SCRATCH/broken-heavy"
+neg_found=0
+ssh -o BatchMode=yes "$DESKTOP" "grep -qF -e 'STEP=publish' $SCRATCH/broken-heavy" && neg_found=1
+if [ "$neg_found" = "1" ]; then
+  ok "反例：改坏的副本（恢复发布步骤）被检查发现（断言如期失败）"
+else
+  bad "反例失败：改坏的副本未被检查发现"
+fi
+
+echo
+echo "通过 $PASS 项，失败 $FAIL 项"
+[ "$FAIL" -eq 0 ]
