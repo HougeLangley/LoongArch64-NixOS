@@ -114,3 +114,11 @@ systemctl list-units --all | grep loongarch64nix-weekly-bootstrap   # 一次性�
 
 ⑤ 没有副本需要清理；一次性单元结束后由 `--collect` 自行移除。⑥ 状态为 `skipped_*` 或 `failed` 时按运维手册处置，
 并在下一个周日窗口内重做；**不要在窗口外手工切换台式机**。
+
+### 27.6.2 按部署形态演练（首次启用前必须做；上传主线副本到台式机 /tmp 后以 root 执行）
+
+```bash
+SRC_ROOT=/tmp/rehearse-src bash /tmp/rehearse-first-run.sh    # 场景：齐全→切换→updated；健康检查失败→回滚→failed
+```
+期望：两场景全部 ✓、结尾「通过 15 / 失败 0」、前后对照表显示代次与真实审计日志行数不变（真实系统零触碰）。
+何时做：首次启用前一周内一次，窗口开始前当天再各一次（脚本可重复执行、自带清理）。
