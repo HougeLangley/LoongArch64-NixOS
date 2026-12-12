@@ -76,12 +76,30 @@ in
   };
   systemd.timers.loongarch64nix-update = {
     description = "Weekly: self-update, reboot only when the kernel changed";
-    # 停用（2026-12-12）：每周日 04:00 的触发正落在夜间构建第 1 段（01:07–05:47）中间，
-    # 切换会重载单元定义、可能打断构建段并覆盖队列副本，故先停用；运行时已 stop。
-    # 恢复：把下面 wantedBy 改回 [ "timers.target" ] 即可。注意 Persistent = true：
-    # 若在错过触发时刻之后重新启用，会立刻补跑一次。
-    # 长期方案待定：错开时段后再启用。
-    wantedBy = [ ];
-    timerConfig = { OnCalendar = "Sun *-*-* 04:00:00"; Persistent = true; };
+    # 每周日 18:00 自动切换（2026-12-12 起）：原周日 04:00 与夜间构建第 1 段相撞
+    # （切换会重载单元定义、可能打断构建段并覆盖队列副本，当日已临时停用），
+    # 改到白天时点——夜间构建约 17:05 结束之后、00:00 的每日发布作业之前。
+    # 注意 Persistent = true：若在错过触发时刻之后才重新启用，会立刻补跑一次；
+    # 启用/切换的时机应避开夜间构建窗口（00:30–约 17:05）。
+    # 停用办法：把下面 wantedBy 改回 [ ]（如 2026-12-12 临时停用那样）。
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "Sun *-*-* 18:00:00"; Persistent = true; };
+  };
+
+  # 落后主线告警（2026-12-12 起）：每日 08:30 检查「运行系统对应的主线提交」落后
+  # /srv/loongarch64nix-src（每日对齐的主线检出树）HEAD 是否超过 7 天；超过则走
+  # 既有告警链路（notify-failure.sh 同口径 webhook）发告警，不超则静默退出 0。
+  # 判据离线可复算：src 树 HEAD 的提交时间 vs 代次档链接
+  # /nix/var/nix/profiles/system 的修改时间（最近一次切换时间；不用 /run/current-system——
+  # 它随开机重建，mtime 等于开机时间，重启过的机器会误判为「刚切的」）。
+  systemd.services.loongarch64nix-check-lag = {
+    description = "LoongArch64 NixOS binary cache: alert if the running system lags origin/main by more than 7 days";
+    serviceConfig = { Type = "oneshot"; };
+    script = "${mk "check-lag"}";
+  };
+  systemd.timers.loongarch64nix-check-lag = {
+    description = "Daily: alert when the running system lags the pinned mainline checkout too long";
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "*-*-* 08:30:00"; Persistent = true; };
   };
 }
