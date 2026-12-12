@@ -126,6 +126,66 @@ echo "$OUT" | grep -q "逐个检查没有跑完（已得结果 0 / 应有 3）" 
 echo "$OUT" | grep -q "✓ 通过" && bad "C8 整体没跑却报通过" || ok "C8 没有假通过"
 echo "$OUT" | grep -q "可取到：0" && ok "C8 如实显示已得结果为 0" || bad "C8 计数不对"
 
+
+echo "== C9 从源码树求值：按台式机身份求值、求值后恢复笔记本身份（2026-12-13 加） =="
+mkdir -p "$T/src/nixos/scripts" "$T/toplevel"
+touch "$T/narinfo/$H1.narinfo" "$T/narinfo/$H2.narinfo" "$T/narinfo/$H3.narinfo"  # C2 删过 H2，这里补齐
+printf '{"userName":"desktopuser","authorizedKeys":["ssh-ed25519 AAAADesktopKey"]}\n' > "$T/desk-id.json"
+printf '{"userName":"laptopuser","authorizedKeys":["ssh-ed25519 AAAALaptopKey"]}\n' > "$T/lap-id.json"
+printf '#!/usr/bin/env bash\necho "APPLY $2" >> "$FAKE_ID_CALLS"\n[ "${FIXTURE_APPLY_FAIL:-0}" = 1 ] && exit 1\nexit 0\n' > "$T/src/nixos/scripts/apply-local-identity.sh"
+chmod +x "$T/src/nixos/scripts/apply-local-identity.sh"
+cat > "$T/bin/git" <<'EOF'
+#!/usr/bin/env bash
+echo "GIT $*" >> "$FAKE_ID_CALLS"
+exit 0
+EOF
+cat > "$T/bin/nix" <<'EOF'
+#!/usr/bin/env bash
+echo "NIX $*" >> "$FAKE_ID_CALLS"
+printf '%s\n' "$FAKE_TOPLEVEL"
+EOF
+cat > "$T/bin/nix-store" <<'EOF'
+#!/usr/bin/env bash
+echo "NIXSTORE $*" >> "$FAKE_ID_CALLS"
+cat "$FAKE_PATHS_FILE"
+EOF
+chmod +x "$T/bin/git" "$T/bin/nix" "$T/bin/nix-store"
+: > "$T/idcalls.log"
+export FAKE_ID_CALLS="$T/idcalls.log" FAKE_TOPLEVEL="$T/toplevel" FAKE_PATHS_FILE="$T/paths.txt"
+OUT="$(env DESKTOP_CHECK_IDENTITY="$T/desk-id.json" DESKTOP_CHECK_RESTORE_IDENTITY="$T/lap-id.json" \
+      bash "$UNDER_TEST" --src "$T/src" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && ok "C9 身份求值路径 rc=0（闭包 3 条全部可取到）" || bad "C9 rc=$RC"
+echo "$OUT" | grep -q "求值身份：台式机身份文件 $T/desk-id.json" && ok "C9 输出写明用的是台式机身份" || bad "C9 输出没写求值身份"
+python3 - "$T/idcalls.log" "$T/desk-id.json" "$T/lap-id.json" <<'PY' && ok "C9 顺序：恢复主线→套台式机身份→求值→恢复主线→套笔记本身份" || bad "C9 身份顺序不对"
+import sys
+calls = [l.rstrip("\n") for l in open(sys.argv[1]) if l.strip()]
+def idx(pred):
+    for i, l in enumerate(calls):
+        if pred(l): return i
+    return -1
+desk = idx(lambda l: l.startswith("APPLY ") and sys.argv[2] in l)
+lapt = idx(lambda l: l.startswith("APPLY ") and sys.argv[3] in l)
+nix = idx(lambda l: l.startswith("NIX eval"))
+gits = [i for i, l in enumerate(calls) if l.startswith("GIT ")]
+assert desk != -1 and nix > desk, (desk, nix)
+assert lapt > nix, (nix, lapt)
+assert any(g < desk for g in gits) and any(g > nix and g < lapt for g in gits), gits
+PY
+
+echo "== C10 台式机身份文件缺失 → rc=3（不静默按笔记本身份求值） =="
+: > "$T/idcalls.log"
+OUT="$(env DESKTOP_CHECK_IDENTITY="$T/no-such-id.json" bash "$UNDER_TEST" --src "$T/src" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && ok "C10 rc=3" || bad "C10 rc=$RC"
+echo "$OUT" | grep -q "台式机身份文件缺失" && ok "C10 明确报身份文件缺失" || bad "C10 文案不对"
+grep -q "^NIX eval" "$T/idcalls.log" && bad "C10 身份缺失却仍求值（会按错误身份算闭包）" || ok "C10 身份缺失时没有求值"
+
+echo "== C11 套用台式机身份失败 → rc=3（不求值、不冒充成功） =="
+OUT="$(env DESKTOP_CHECK_IDENTITY="$T/desk-id.json" DESKTOP_CHECK_RESTORE_IDENTITY="$T/lap-id.json" FIXTURE_APPLY_FAIL=1 \
+      bash "$UNDER_TEST" --src "$T/src" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && ok "C11 rc=3" || bad "C11 rc=$RC"
+echo "$OUT" | grep -q "套用台式机身份失败" && ok "C11 明确报套用失败" || bad "C11 文案不对"
+
+
 echo
 echo "===== 自测结果：$PASS 过 / $FAIL 失败 ====="
 [ "$FAIL" = "0" ] && echo "SELFTEST_ALL_OK" || echo "SELFTEST_HAS_FAILURE"

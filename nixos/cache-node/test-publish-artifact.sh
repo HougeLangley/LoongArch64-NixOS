@@ -6,7 +6,7 @@ REPO=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 PUB=$REPO/nixos/cache-node/publish-artifact.sh
 VER=$REPO/nixos/cache-node/verify-pull.sh
 T=$(mktemp -d /tmp/pubart-test.XXXXXX)
-trap 'rm -rf "$T"' EXIT
+# trap-TEMP
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "ok $((PASS+FAIL)) - $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL - $1"; }
@@ -189,21 +189,82 @@ EOF
 cat > "$T/bin/git" <<'EOF'
 #!/usr/bin/env bash
 echo "GIT $*" >> "$FIXTURE_CALLS"
+# 夹具用替身 git：checkout 用于把身份回填文件恢复到主线版本（复制基线），diff --quiet 恒成功。
+args=("$@"); i=0
+while [ "$i" -lt "${#args[@]}" ]; do
+  case "${args[$i]}" in -C) i=$((i + 2)) ;; *) break ;; esac
+done
+cmd="${args[$i]:-}"
+case "$cmd" in
+  checkout)
+    if [ -n "${FIXTURE_USERS_MAIN:-}" ] && [ -n "${FIXTURE_USERS_TARGET:-}" ] && [ -f "$FIXTURE_USERS_MAIN" ]; then
+      cp "$FIXTURE_USERS_MAIN" "$FIXTURE_USERS_TARGET" 2>/dev/null || true
+    fi
+    exit 0 ;;
+  diff) exit 0 ;;
+esac
 exit 0
 EOF
 chmod +x "$T/bin/mountpoint" "$T/bin/git"
 CP=$T/publish-cn.sh; C=$T/cncache; mkdir -p "$C/nar" "$T/cnsrc"
 sed -e "s#^CACHE=/srv/loongarch64nix-cache\$#CACHE=$C#" -e "s#^SRC=/srv/loongarch64nix-src\$#SRC=$T/cnsrc#" \
-    -e "s#^KEY=/etc/nix/loongarch64nix.secret\$#KEY=$T/stable.secret#" -e "s#^IDENTITY=/root/identity/identity.json\$#IDENTITY=$T/stable.secret#" \
+    -e "s#^KEY=/etc/nix/loongarch64nix.secret\$#KEY=$T/stable.secret#" -e "s#^IDENTITY=/root/identity/identity.json\$#IDENTITY=$T/laptop-identity.json#" \
     "$DENB" > "$CP"
 grep -q "^CACHE=$C\$" "$CP" && grep -q "^SRC=$T/cnsrc\$" "$CP" || bad "cache-node/publish.sh 临时副本的路径替换没生效"
 printf 'StorePath: /nix/store/x\n' > "$C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"
+# 身份夹具先就位（publish.sh 在拒绝名单检查之前会先查身份文件存在）
+printf '{"userName":"laptopuser","authorizedKeys":["ssh-ed25519 AAAAlaptopFixtKey laptop@fixture"]}\n' > "$T/laptop-identity.json"
+printf '{"userName":"desktopuser","authorizedKeys":["ssh-ed25519 AAAADesktopFixtureKey01 desktop@fixture"]}\n' > "$T/desktop-identity.json"
 CPENV="PATH=$T/bin:/usr/bin:/bin FIXTURE_CALLS=$T/calls.log"
 chk "cache-node/publish.sh：缓存源目录里有名单 narinfo → rc=1、报拒绝、未到 git/nix" ": > $FIXTURE_CALLS; cp $C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; env $CPENV bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn1.out 2>&1; [ \$? = 1 ] && grep -q '拒绝发布' $T/cn1.out && ! grep -qE '^(GIT|NIX|RSYNC)' $FIXTURE_CALLS"
 # 签名之后、同步之前的第二道闸：让 nix 桩在 copy 时把名单里的 narinfo 写进缓存源目录（模拟某个闭包把它带了进来），
 # 脚本必须在 rsync 前拒绝。要让临时副本走到 nix copy，还需补上身份脚本的桩与 nix-cache-info。
 mkdir -p "$T/cnsrc/nixos/scripts" "$T/cnsrc/nixos/modules" "$T/cnsrc/nixos/cache-node"
-for f in apply-local-identity.sh check-identity-before-switch.sh; do printf '#!/usr/bin/env bash\nexit 0\n' > "$T/cnsrc/nixos/scripts/$f"; chmod +x "$T/cnsrc/nixos/scripts/$f"; done
+# 两份身份夹具（台式机 9 条公钥、笔记本 1 条；Content 是夹具，不含真实身份）
+printf '{"userName":"laptopuser","authorizedKeys":["ssh-ed25519 AAAAlaptopFixtKey laptop@fixture"]}\n' > "$T/laptop-identity.json"
+python3 - "$T/desktop-identity.json" <<'PY'
+import json, sys
+keys = ["ssh-ed25519 AAAADesktopFixtureKey%02d desktop@fixture" % i for i in range(1, 10)]
+json.dump({"userName": "desktopuser", "authorizedKeys": keys}, open(sys.argv[1], "w"))
+PY
+# 身份回填桩：按身份文件写 users.nix（模拟 apply-local-identity.sh 的改动）；FIXTURE_APPLY_RESIDUE=1 时故意残留一条别的公钥
+cat > "$T/cnsrc/nixos/scripts/apply-local-identity.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "APPLY $2" >> "$FIXTURE_CALLS"
+python3 - "$2" "$1/modules/users.nix" <<'PY'
+import json, sys
+idf, out = sys.argv[1:3]
+d = json.load(open(idf))
+lines = ['{ ... }:', '{', '  userName = "%s";' % d["userName"], '  adminKeys = [']
+lines += ['    "%s"' % k for k in d.get("authorizedKeys", [])]
+lines += ['  ];', '}', '']
+open(out, "w").write("\n".join(lines))
+PY
+if [ "${FIXTURE_APPLY_RESIDUE:-0}" = 1 ]; then
+  sed -i '/^  \];/i\    "ssh-ed25519 AAAALaptopResidueKey laptop@fixture"' "$1/modules/users.nix"
+fi
+exit 0
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' > "$T/cnsrc/nixos/scripts/check-identity-before-switch.sh"
+printf '#!/usr/bin/env bash\necho "CHECK $*" >> "$FIXTURE_CALLS"\nexit "${FIXTURE_CHECK_RC:-0}"\n' > "$T/cnsrc/nixos/cache-node/check-desktop-closure.sh"
+chmod +x "$T/cnsrc/nixos/scripts/"*.sh "$T/cnsrc/nixos/cache-node/check-desktop-closure.sh"
+# users.nix 主线基线（替身 git 的 checkout 用它恢复）；发布结束后应回到这条基线再套回笔记本身份
+printf '{ ... }:\n{\n  userName = "user";\n  adminKeys = [ ];\n}\n' > "$T/users-mainline.nix"
+cp "$T/users-mainline.nix" "$T/cnsrc/nixos/modules/users.nix"
+# 台式机构建产物夹具（按真实闭包布局）：etc/ssh/authorized_keys.d/<用户> 存在；**没有 etc/passwd**
+#（真实闭包里 /etc/passwd 由激活脚本生成，不在系统闭包里；夹具也不造，防止旧写法被误放回）。
+for variant in good bad nouser placeholder; do
+  mkdir -p "$T/heavy-$variant/etc/ssh/authorized_keys.d"
+done
+for i in $(seq 1 9); do echo "ssh-ed25519 AAAADesktopFixtureKey$(printf '%02d' "$i") desktop@fixture" >> "$T/heavy-good/etc/ssh/authorized_keys.d/desktopuser"; done
+echo "ssh-ed25519 AAAADesktopFixtureKey01 desktop@fixture" > "$T/heavy-bad/etc/ssh/authorized_keys.d/desktopuser"
+# 真实格式：NixOS 生成的 authorized_keys 在密钥后面带一个空行——夹具照造，否则用 wc -l 数行数的旧写法测不出错
+for f in "$T/heavy-good/etc/ssh/authorized_keys.d/desktopuser" "$T/heavy-bad/etc/ssh/authorized_keys.d/desktopuser" "$T/heavy-placeholder/etc/ssh/authorized_keys.d/user"; do echo >> "$f"; done
+echo >> "$T/heavy-placeholder/etc/ssh/authorized_keys.d/desktopuser"
+# nouser：没有 desktopuser 的公钥文件（应判失败）；placeholder：多一个占位用户 user 的文件（应判失败）
+cp -a "$T/heavy-good/etc" "$T/heavy-placeholder/"
+echo "ssh-ed25519 AAAAPlaceholderKey user@fixture" > "$T/heavy-placeholder/etc/ssh/authorized_keys.d/user"
+mkdir -p "$T/laptop-result"
 # cnsrc 构造为含笔记本模块的 git 仓库 + 本地裸仓库 origin（共享对齐逻辑 align_src 可对齐成功）
 for f in nixos/modules/laptop.nix nixos/modules/cache-node.nix nixos/cache-node/publish.sh; do echo fixture > "$T/cnsrc/$f"; done
 git -C "$T/cnsrc" init -q
@@ -221,7 +282,10 @@ fi
 exit 0
 EOF
 chmod +x "$T/bin/nix"
-CPENV2="PATH=$T/bin:/usr/bin:/bin FIXTURE_CALLS=$T/calls.log CP_CACHE_DIR=$C"
+CPENV2="PATH=$T/bin:/usr/bin:/bin FIXTURE_CALLS=$T/calls.log CP_CACHE_DIR=$C \
+PUBLISH_DESKTOP_IDENTITY=$T/desktop-identity.json PUBLISH_HEAVY_LINK=$T/heavy-good \
+PUBLISH_LAPTOP_LINK=$T/laptop-result FIXTURE_USERS_MAIN=$T/users-mainline.nix \
+FIXTURE_USERS_TARGET=$T/cnsrc/nixos/modules/users.nix"
 chk "cache-node/publish.sh：签名后缓存源目录出现名单 narinfo（闭包带进来的）→ rsync 前拒绝 rc=1、未 rsync" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn4.out 2>&1; [ \$? = 1 ] && grep -q '签名后缓存源目录里出现拒绝名单' $T/cn4.out && ! grep -q '^RSYNC' $FIXTURE_CALLS && grep -q '^NIX copy' $FIXTURE_CALLS"
 chk "cache-node/publish.sh：签名后没有名单 narinfo → 走到 rsync（名单未误拦）" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$T/never-planted.narinfo bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn5.out 2>&1; ! grep -q '拒绝发布' $T/cn5.out && grep -q '^RSYNC' $FIXTURE_CALLS"
 chk "cache-node/publish.sh：名单里的 sandbox 路径同样被拦" "rm $C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; cp $C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $C/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v.narinfo; env $CPENV bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn2.out 2>&1; [ \$? = 1 ] && grep -q 'rzvfq9fz' $T/cn2.out"
@@ -230,6 +294,82 @@ chk "cache-node/publish.sh：没有名单 narinfo 时放行到后续步骤（走
 chk "cache-node/publish.sh：rsync 前两次失败第三次成功 → 最终成功且恰好重试 2 次" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo $T/rsync-count; env $CPENV2 RSYNC_MAX_ATTEMPTS=4 RSYNC_BACKOFF_START=0 FIXTURE_RSYNC_FAIL_UNTIL=2 FIXTURE_RSYNC_COUNT=$T/rsync-count bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn6.out 2>&1; [ \$? = 0 ] && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 4 ] && grep -q '第 1 次失败，0 秒后重试' $T/cn6.out && grep -q '第 2 次失败，0 秒后重试' $T/cn6.out && grep -q 'published:' $T/cn6.out"
 chk "cache-node/publish.sh：rsync 一直失败 → 重试到上限后非零退出、不执行索引步、留「已构建并签名、未分发」" ": > $FIXTURE_CALLS; rm -f $T/rsync-count; env $CPENV2 RSYNC_MAX_ATTEMPTS=4 RSYNC_BACKOFF_START=0 FIXTURE_RSYNC_FAIL_MATCH=nar/ FIXTURE_RSYNC_COUNT=$T/rsync-count bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn7.out 2>&1; [ \$? != 0 ] && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 4 ] && ! grep -q 'exclude nar/' $FIXTURE_CALLS && grep -q '第 3 次失败，0 秒后重试' $T/cn7.out && grep -q '已构建并签名、未分发' $T/cn7.out"
 chk "cache-node/publish.sh：数据步成功、索引步一直失败 → 索引重试到上限后非零、留「索引未分发」" ": > $FIXTURE_CALLS; rm -f $T/rsync-count; env $CPENV2 RSYNC_MAX_ATTEMPTS=3 RSYNC_BACKOFF_START=0 FIXTURE_RSYNC_FAIL_MATCH=--exclude FIXTURE_RSYNC_COUNT=$T/rsync-count bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn8.out 2>&1; [ \$? != 0 ] && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 4 ] && [ \$(grep -c 'exclude nar/' $FIXTURE_CALLS) -eq 3 ] && grep -q '索引未分发' $T/cn8.out"
+
+# == G 段（2026-12-13 加）：台式机身份回填、闭包产物断言、发布后完整性断言 ==
+echo "== G 段：两份身份回填与台式机闭包断言 =="
+run_cn() { # $1=输出文件；其余为额外环境变量
+  local out="$1"; shift
+  : > "$FIXTURE_CALLS"; rm -f "$T/rsync-count"
+  env $CPENV2 "$@" bash -c "source '$REPO/nixos/cache-node/align-common.sh'; export -f align_src; export REPO_URL='$T/cnorigin.git'; bash '$CP'" >"$out" 2>&1
+}
+
+run_cn "$T/g1.out"; rc=$?
+[ "$rc" = 0 ] && ok "G1 正常发布成功（rc=0，台式机身份构建 + 笔记本身份构建 + 发布后检查）" || bad "G1 rc=$rc（$(tail -2 "$T/g1.out" | tr '\n' '|')）"
+python3 - "$FIXTURE_CALLS" "$T/desktop-identity.json" "$T/laptop-identity.json" <<'PY' && ok "G1 顺序：恢复主线 → 套台式机身份 → build heavy → 恢复主线 → 套笔记本身份 → build laptop，且发布后检查在同步之后" || bad "G1 身份顺序/检查顺序不对"
+import sys
+calls = [l.rstrip("\n") for l in open(sys.argv[1]) if l.strip()]
+def first(pred, start=0):
+    for i in range(start, len(calls)):
+        if pred(calls[i]): return i
+    return -1
+desk = first(lambda l: l.startswith("APPLY ") and sys.argv[2] in l)
+lapt = first(lambda l: l.startswith("APPLY ") and sys.argv[3] in l)
+heavy = first(lambda l: l.startswith("NIX build ") and "loongarch64-heavy" in l)
+laptop = first(lambda l: l.startswith("NIX build ") and "loongarch64-laptop" in l)
+check = first(lambda l: l.startswith("CHECK "))
+rsync = max(i for i, l in enumerate(calls) if l.startswith("RSYNC"))
+git_before_desk = any(l.startswith("GIT ") and "checkout" in l for l in calls[:desk])
+git_before_lapt = any(l.startswith("GIT ") and "checkout" in l for l in calls[heavy:lapt])
+assert desk != -1 and heavy > desk, (desk, heavy)
+assert lapt > heavy and laptop > lapt, (heavy, lapt, laptop)
+assert git_before_desk and git_before_lapt, "缺少套用前的恢复"
+assert check > rsync, (rsync, check)
+PY
+grep -q "identity residue check：源码树为笔记本身份" "$T/g1.out" && ok "G1 发布结束断言源码树为笔记本身份（无残留）" || bad "G1 缺残留检查日志"
+
+run_cn "$T/g2.out" PUBLISH_DESKTOP_IDENTITY="$T/no-such-desktop-identity.json"; rc=$?
+[ "$rc" = 3 ] && ok "G2 台式机身份文件缺失 → rc=3（不构建、非零退出）" || bad "G2 rc=$rc"
+grep -q "缺少desktop身份文件" "$T/g2.out" && ok "G2 说明性告警写明缺台式机身份文件" || bad "G2 告警文案不对"
+grep -q "^NIX build .*loongarch64-heavy" "$FIXTURE_CALLS" && bad "G2 身份缺失却仍构建了台式机闭包" || ok "G2 身份缺失时没有构建台式机闭包"
+
+run_cn "$T/g3.out" PUBLISH_HEAVY_LINK="$T/heavy-bad"; rc=$?
+[ "$rc" = 3 ] && ok "G3 台式机闭包公钥条数不符（1≠9）→ rc=3、不发布" || bad "G3 rc=$rc"
+grep -q "台式机闭包身份断言失败" "$T/g3.out" && ok "G3 报「台式机闭包身份断言失败」" || bad "G3 缺产物断言文案"
+grep -q "^NIX copy --to" "$FIXTURE_CALLS" && bad "G3 断言失败却仍签名发布" || ok "G3 断言失败时没有签名发布"
+
+run_cn "$T/g4.out" FIXTURE_APPLY_RESIDUE=1; rc=$?
+[ "$rc" = 3 ] && ok "G4 套身份后残留别的公钥 → rc=3（两份身份互不残留）" || bad "G4 rc=$rc"
+grep -q "身份断言失败" "$T/g4.out" && ok "G4 残留断言命中" || bad "G4 缺残留断言文案"
+
+run_cn "$T/g5.out" FIXTURE_CHECK_RC=1; rc=$?
+[ "$rc" = 4 ] && ok "G5 发布后完整性断言失败 → rc=4（单元以「台式机闭包不完整」失败）" || bad "G5 rc=$rc"
+grep -q "台式机闭包不完整" "$T/g5.out" && ok "G5 文案明确「台式机闭包不完整」" || bad "G5 缺文案"
+python3 - "$FIXTURE_CALLS" <<'PY' && ok "G5 检查在同步之后执行（不是跳过发布后检查）" || bad "G5 检查顺序不对"
+import sys
+calls = [l.rstrip("\n") for l in open(sys.argv[1]) if l.strip()]
+rsync = [i for i, l in enumerate(calls) if l.startswith("RSYNC")]
+check = [i for i, l in enumerate(calls) if l.startswith("CHECK ")]
+assert rsync and check and check[0] > rsync[-1], (rsync, check)
+PY
+
+# G1b：夹具按真实闭包布局造（没有 etc/passwd）；旧写法读 etc/passwd 会在这里误判失败
+[ ! -e "$T/heavy-good/etc/passwd" ] && ok "G1b 夹具按真实布局：heavy 闭包没有 etc/passwd（旧写法会误判，本卡已不用它）" || bad "G1b 夹具又造了 etc/passwd，测试无法防止旧写法回归"
+# G1c：夹具按真实格式造——1 条密钥后面带一个空行；用 wc -l 数行数的旧写法会把它数成 2（反例：防旧写法回归）
+[ "$(grep -cE '^(ssh-|ecdsa-|sk-)' "$T/heavy-bad/etc/ssh/authorized_keys.d/desktopuser")" = 1 ] && [ "$(wc -l < "$T/heavy-bad/etc/ssh/authorized_keys.d/desktopuser")" = 2 ] && ok "G1c 夹具按真实格式：1 条密钥带尾随空行（wc -l 会数成 2，本卡不用它）" || bad "G1c 夹具的 authorized_keys 格式与真实闭包不一致（应 1 条密钥 + 1 个空行）"
+
+run_cn "$T/g7.out" PUBLISH_HEAVY_LINK="$T/heavy-nouser"; rc=$?
+[ "$rc" = 3 ] && ok "G7 闭包里没有该用户的 authorized_keys 文件（真实缺失）→ rc=3、不发布" || bad "G7 rc=$rc"
+grep -q "台式机闭包身份断言失败" "$T/g7.out" && ok "G7 报产物断言失败" || bad "G7 缺文案"
+
+run_cn "$T/g8.out" PUBLISH_HEAVY_LINK="$T/heavy-placeholder"; rc=$?
+[ "$rc" = 3 ] && ok "G8 闭包里残留占位用户 user 的公钥文件 → rc=3、不发布" || bad "G8 rc=$rc"
+grep -q "占位用户 user" "$T/g8.out" && ok "G8 文案指出占位用户残留" || bad "G8 缺占位用户文案"
+
+run_cn "$T/g6.out" FIXTURE_CHECK_RC=2; rc=$?
+[ "$rc" = 0 ] && ok "G6 发布后完整性「无法判断」（退出码 2，通路抖动）→ 发布仍算成功（不误判为不完整）" || bad "G6 rc=$rc"
+grep -q "完整性无法判断" "$T/g6.out" && ok "G6 告警写明「无法判断」而非「不完整」" || bad "G6 文案不对"
+grep -q "台式机闭包不完整" "$T/g6.out" && bad "G6 把通路问题误报成「不完整」" || ok "G6 没有把通路问题误报成不完整"
+
 
 echo
 echo "===== 夹具结果：$PASS 过 / $FAIL 失败 ====="

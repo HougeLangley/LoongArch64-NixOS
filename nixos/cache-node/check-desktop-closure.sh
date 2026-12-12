@@ -11,7 +11,9 @@
 #   bash check-desktop-closure.sh                    # 从源码树求值台式机闭包并检查
 #   bash check-desktop-closure.sh --toplevel PATH    # 直接检查已构建好的系统闭包
 #   bash check-desktop-closure.sh --paths-file FILE  # 只检查文件里列出的 store 路径（自测用）
-#   可选参数：--cache-url URL、--concurrency N、--timeout 秒、--attempts N、--src DIR、--help
+#   可选参数：--cache-url URL、--concurrency N、--timeout 秒、--attempts N、--src DIR、
+#            --identity FILE（台式机身份文件，默认 /root/identity/desktop-identity.json）、
+#            --restore-identity FILE（求值后恢复的笔记本身份，默认 /root/identity/identity.json）、--help
 #
 # 退出码：0 全部可取到；1 有缺失；2 无法判断（查询失败/分发服务器不可达，或既有缺失又有查询失败）；
 #         3 用法或环境错误（求值失败、闭包不在本机、参数不对）。
@@ -25,6 +27,13 @@ CONCURRENCY="${DESKTOP_CHECK_CONCURRENCY:-8}"
 TIMEOUT="${DESKTOP_CHECK_TIMEOUT:-10}"
 ATTEMPTS="${DESKTOP_CHECK_ATTEMPTS:-2}"
 RETRY_DELAY="${DESKTOP_CHECK_RETRY_DELAY:-2}"
+# 台式机身份文件（2026-12-13 加）：台式机闭包的哈希随身份变化，求值前必须临时套用台式机身份；
+# 求值后恢复笔记本身份。两份文件都只读、内容不打印。
+DESKTOP_IDENTITY="${DESKTOP_CHECK_IDENTITY:-/root/identity/desktop-identity.json}"
+RESTORE_IDENTITY="${DESKTOP_CHECK_RESTORE_IDENTITY:-/root/identity/identity.json}"
+RESTORED_DESC=""
+# apply-local-identity.sh 会改写的文件；求值前后用它恢复/切换身份。
+IDENTITY_FILES=(nixos/modules/users.nix nixos/configuration.nix nixos/modules/home.nix nixos/modules/desktop/gnome.nix)
 TOPLEVEL=""
 PATHS_FILE=""
 
@@ -39,6 +48,8 @@ while [ $# -gt 0 ]; do
     --timeout) TIMEOUT="${2:?--timeout 需要值}"; shift 2 ;;
     --attempts) ATTEMPTS="${2:?--attempts 需要值}"; shift 2 ;;
     --src) SRC="${2:?--src 需要值}"; shift 2 ;;
+    --identity) DESKTOP_IDENTITY="${2:?--identity 需要值}"; shift 2 ;;
+    --restore-identity) RESTORE_IDENTITY="${2:?--restore-identity 需要值}"; shift 2 ;;
     -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "不认识的参数：$1（用 --help 看用法）" ;;
   esac
@@ -56,6 +67,33 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/check-desktop-closure.XXXXXX")" || die "建不
 trap 'rm -rf "$TMP"' EXIT
 RESULTS="$TMP/results"; mkdir -p "$RESULTS"
 
+# 身份切换（只用于「从源码树求值」这一路；--toplevel/--paths-file 不碰源码树身份）：
+#   ① 恢复主线 → ② 套台式机身份 → ③ 求值 → ④ 恢复主线 → ⑤ 有笔记本身份文件就套回并校验。
+restore_identity_files() {
+  git -C "$SRC" checkout -- "${IDENTITY_FILES[@]}" 2>/dev/null || return 1
+  git -C "$SRC" diff --quiet -- "${IDENTITY_FILES[@]}" 2>/dev/null || return 1
+}
+restore_source_identity() {
+  restore_identity_files || true
+  if [ -s "$RESTORE_IDENTITY" ] && [ -f "$SRC/nixos/scripts/apply-local-identity.sh" ]; then
+    if bash "$SRC/nixos/scripts/apply-local-identity.sh" "$SRC/nixos" "$RESTORE_IDENTITY" >/dev/null 2>&1; then
+      RESTORED_DESC="已套回笔记本身份（$RESTORE_IDENTITY）"
+    else
+      RESTORED_DESC="恢复笔记本身份失败（$RESTORE_IDENTITY），源码树可能仍是台式机身份，请手动恢复"
+      echo "WARN：$RESTORED_DESC" >&2
+    fi
+  else
+    RESTORED_DESC="已恢复主线版本（未找到笔记本身份文件 $RESTORE_IDENTITY）"
+  fi
+}
+apply_desktop_identity() {
+  [ -f "$SRC/nixos/scripts/apply-local-identity.sh" ] || die "源码树里没有 apply-local-identity.sh，无法套用台式机身份求值"
+  [ -s "$DESKTOP_IDENTITY" ] || die "台式机身份文件缺失：$DESKTOP_IDENTITY（无法按台式机身份求值台式机闭包；请让执行卡把台式机身份文件放到笔记本，或用 --identity 指定）"
+  restore_identity_files || die "把身份回填文件恢复到主线版本失败（源码树 $SRC）"
+  bash "$SRC/nixos/scripts/apply-local-identity.sh" "$SRC/nixos" "$DESKTOP_IDENTITY" >/dev/null \
+    || die "套用台式机身份失败：$DESKTOP_IDENTITY"
+}
+
 DESKTOP_ATTR=""
 if [ -z "$PATHS_FILE" ] && [ -z "$TOPLEVEL" ]; then
   # 求值口径与发布作业一致：属性从 publish.sh 里取（不复制第二份），从对齐后的源码树求值。
@@ -64,7 +102,11 @@ if [ -z "$PATHS_FILE" ] && [ -z "$TOPLEVEL" ]; then
   [ -n "$DESKTOP_ATTR" ] || die "无法从 publish.sh 取到台式机系统闭包属性（期望形如 nixosConfigurations.<名字含 heavy>.config.system.build.toplevel）"
   command -v nix >/dev/null 2>&1 || die "找不到 nix，无法求值台式机目标闭包"
   [ -d "$SRC/nixos" ] || die "源码树不可读：$SRC/nixos（发布作业会先对齐源码树；也可用 --src 指定）"
+  apply_desktop_identity
   TOPLEVEL="$(NIX_CONFIG="${NIX_CONFIG:-} experimental-features = nix-command flakes" nix eval --raw "$SRC/nixos#$DESKTOP_ATTR" 2>"$TMP/nix-eval.err")"
+  eval_rc=$?
+  restore_source_identity
+  [ "$eval_rc" -eq 0 ] || true   # 求值失败在下面统一处理
   if [ -z "$TOPLEVEL" ] || [ ! -e "$TOPLEVEL" ]; then
     echo "---- 求值报错 ----" >&2
     grep -vE '^warning: Git tree' "$TMP/nix-eval.err" 2>/dev/null | tail -n 5 >&2
@@ -91,6 +133,7 @@ echo "== 台式机目标闭包完整性检查 =="
 echo "时间：$(date '+%F %T %Z')"
 [ -n "$SRC_HEAD" ] && echo "源码树 HEAD：$SRC_HEAD"
 [ -n "${DESKTOP_ATTR:-}" ] && echo "求值口径：$SRC/nixos#$DESKTOP_ATTR"
+[ -n "${DESKTOP_ATTR:-}" ] && echo "求值身份：台式机身份文件 $DESKTOP_IDENTITY（求值前临时回填；求值后：${RESTORED_DESC:-未执行恢复}）"
 echo "检查对象：$SOURCE_DESC"
 echo "分发服务器：$CACHE_URL"
 echo "store 路径总数：$TOTAL"
