@@ -49,6 +49,19 @@ EOF
 cat > "$T/bin/rsync" <<'EOF'
 #!/usr/bin/env bash
 echo "RSYNC $*" >> "$FIXTURE_CALLS"
+n=1
+if [ -n "${FIXTURE_RSYNC_COUNT:-}" ]; then
+  n=$(( $(cat "$FIXTURE_RSYNC_COUNT" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$FIXTURE_RSYNC_COUNT"
+fi
+if [ -n "${FIXTURE_RSYNC_FAIL_UNTIL:-}" ] && [ "$n" -le "$FIXTURE_RSYNC_FAIL_UNTIL" ]; then
+  echo "rsync: connection unexpectedly closed (fixture failure $n)" >&2
+  exit 255
+fi
+if [ -n "${FIXTURE_RSYNC_FAIL_MATCH:-}" ] && [[ "$*" == *"$FIXTURE_RSYNC_FAIL_MATCH"* ]]; then
+  echo "rsync: connection unexpectedly closed (fixture match failure)" >&2
+  exit 255
+fi
 exit 0
 EOF
 cat > "$T/bin/curl" <<'EOF'
@@ -213,6 +226,10 @@ chk "cache-node/publish.sh：签名后缓存源目录出现名单 narinfo（闭�
 chk "cache-node/publish.sh：签名后没有名单 narinfo → 走到 rsync（名单未误拦）" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo; env $CPENV2 CP_CACHE_PLANT=$T/never-planted.narinfo bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn5.out 2>&1; ! grep -q '拒绝发布' $T/cn5.out && grep -q '^RSYNC' $FIXTURE_CALLS"
 chk "cache-node/publish.sh：名单里的 sandbox 路径同样被拦" "rm $C/qf3px2hywhi0gdfldvljwpdz1ssby134.narinfo; cp $C/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo $C/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v.narinfo; env $CPENV bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn2.out 2>&1; [ \$? = 1 ] && grep -q 'rzvfq9fz' $T/cn2.out"
 chk "cache-node/publish.sh：没有名单 narinfo 时放行到后续步骤（走到 git 即证名单未误拦）" "rm $C/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v.narinfo; : > $FIXTURE_CALLS; env $CPENV bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn3.out 2>&1; ! grep -q '拒绝发布' $T/cn3.out && grep -q '^GIT' $FIXTURE_CALLS"
+# rsync 有限次重试与退避（2026-12-12 加）：替身 rsync 记调用次数，可按次数/参数模拟失败。
+chk "cache-node/publish.sh：rsync 前两次失败第三次成功 → 最终成功且恰好重试 2 次" ": > $FIXTURE_CALLS; rm -f $C/qf3px2hy*.narinfo $C/rzvfq9fz*.narinfo $T/rsync-count; env $CPENV2 RSYNC_MAX_ATTEMPTS=4 RSYNC_BACKOFF_START=0 FIXTURE_RSYNC_FAIL_UNTIL=2 FIXTURE_RSYNC_COUNT=$T/rsync-count bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn6.out 2>&1; [ \$? = 0 ] && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 4 ] && grep -q '第 1 次失败，0 秒后重试' $T/cn6.out && grep -q '第 2 次失败，0 秒后重试' $T/cn6.out && grep -q 'published:' $T/cn6.out"
+chk "cache-node/publish.sh：rsync 一直失败 → 重试到上限后非零退出、不执行索引步、留「已构建并签名、未分发」" ": > $FIXTURE_CALLS; rm -f $T/rsync-count; env $CPENV2 RSYNC_MAX_ATTEMPTS=4 RSYNC_BACKOFF_START=0 FIXTURE_RSYNC_FAIL_MATCH=nar/ FIXTURE_RSYNC_COUNT=$T/rsync-count bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn7.out 2>&1; [ \$? != 0 ] && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 4 ] && ! grep -q 'exclude nar/' $FIXTURE_CALLS && grep -q '第 3 次失败，0 秒后重试' $T/cn7.out && grep -q '已构建并签名、未分发' $T/cn7.out"
+chk "cache-node/publish.sh：数据步成功、索引步一直失败 → 索引重试到上限后非零、留「索引未分发」" ": > $FIXTURE_CALLS; rm -f $T/rsync-count; env $CPENV2 RSYNC_MAX_ATTEMPTS=3 RSYNC_BACKOFF_START=0 FIXTURE_RSYNC_FAIL_MATCH=--exclude FIXTURE_RSYNC_COUNT=$T/rsync-count bash -c 'source "$REPO/nixos/cache-node/align-common.sh"; export -f align_src; export REPO_URL="$T/cnorigin.git"; bash "$CP"' > $T/cn8.out 2>&1; [ \$? != 0 ] && [ \$(grep -c '^RSYNC' $FIXTURE_CALLS) -eq 4 ] && [ \$(grep -c 'exclude nar/' $FIXTURE_CALLS) -eq 3 ] && grep -q '索引未分发' $T/cn8.out"
 
 echo
 echo "===== 夹具结果：$PASS 过 / $FAIL 失败 ====="

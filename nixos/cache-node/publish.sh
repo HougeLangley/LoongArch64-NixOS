@@ -11,6 +11,12 @@ KEY=/etc/nix/loongarch64nix.secret
 IDENTITY=/root/identity/identity.json
 VPS=root@43.132.149.98:/srv/http/cache/
 REPO=https://github.com/HougeLangley/LoongArch64-NixOS.git
+# rsync 到分发服务器的有限重试与退避（2026-12-12 加）：到境外 VPS 的通路会瞬时抖动
+# （TCP 能连上但拿不到 SSH 横幅，rsync 以 255 断开）——一次抖动不该让整晚的发布失败。
+# 次数与等待写在脚本顶部，可用环境变量覆盖（自测把等待设成 0 秒）。
+RSYNC_MAX_ATTEMPTS="${RSYNC_MAX_ATTEMPTS:-4}"      # 最多尝试次数（含第一次）
+RSYNC_BACKOFF_START="${RSYNC_BACKOFF_START:-30}"   # 第一次重试前等多少秒，之后每次翻倍
+RSYNC_BACKOFF_MAX="${RSYNC_BACKOFF_MAX:-240}"      # 单次等待的上限（秒）
 
 # 拒绝名单（docs/13「公网缓存不得包含带个人凭证的产物」一节）：分发服务器的两套公网缓存不得包含
 # 带个人凭证的产物。名单里的 store 路径一律拒绝发布；按路径的 32 位哈希比对（narinfo 文件名就是它）。
@@ -22,6 +28,27 @@ PUBLISH_DENY=(
   "/nix/store/rzvfq9fz63jkcxp80k9mvj83vnyfqg4v-chromium-unwrapped-158.0.8127.107-sandbox"
 )
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
+
+rsync_with_retry() {  # rsync_with_retry <数据|索引> <rsync 参数…>：有限次重试+指数退避；耗尽返回非零
+  local label="$1"; shift
+  local attempt=1 delay="$RSYNC_BACKOFF_START"
+  while :; do
+    if rsync "$@"; then return 0; fi
+    if [ "$attempt" -ge "$RSYNC_MAX_ATTEMPTS" ]; then
+      if [ "$label" = "数据" ]; then
+        log "rsync to VPS（数据）失败：已尝试 $attempt 次仍失败——本地已构建并签名、未分发（数据步失败，索引步未执行）"
+      else
+        log "rsync to VPS（索引）失败：已尝试 $attempt 次仍失败——本地已构建并签名；数据步已推送，但索引未分发"
+      fi
+      return 1
+    fi
+    log "rsync to VPS（$label）第 $attempt 次失败，${delay} 秒后重试（最多 $RSYNC_MAX_ATTEMPTS 次）"
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+    [ "$delay" -gt "$RSYNC_BACKOFF_MAX" ] && delay="$RSYNC_BACKOFF_MAX"
+  done
+}
 
 [ -s "$KEY" ] || { log "缺少签名私钥 $KEY"; exit 1; }
 [ -s "$IDENTITY" ] || { log "缺少身份文件 $IDENTITY"; exit 1; }
@@ -84,7 +111,7 @@ done
 # 顺序纪律：先推 nar/ 数据文件、再推 narinfo 索引文件——消除「索引在、数据不在」的窗口。
 log "rsync to VPS（先数据后索引）"
 if [ -d "$CACHE/nar" ]; then
-  rsync -aW --partial --info=progress2 "$CACHE/nar/" "${VPS%/}/nar/"
+  rsync_with_retry 数据 -aW --partial --info=progress2 "$CACHE/nar/" "${VPS%/}/nar/"
 fi
-rsync -aW --partial --info=progress2 --exclude 'nar/' "$CACHE/" "$VPS"
+rsync_with_retry 索引 -aW --partial --info=progress2 --exclude 'nar/' "$CACHE/" "$VPS"
 log "published: $(ls "$CACHE"/*.narinfo | wc -l) narinfo, $(du -sh "$CACHE" | cut -f1)"
