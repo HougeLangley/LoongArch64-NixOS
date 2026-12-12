@@ -23,6 +23,7 @@
 #         会列出来并拒绝；确认真要丢弃/一并保留时加 --discard-local（清单与确认人进审计日志）。
 #   deploy-gate.sh gc       --operator <名字> [--dry-run] -- <回收命令…>
 #         垃圾回收。只加锁与留痕。
+#   deploy-gate.sh timers   --closure <系统闭包路径>   # 只读：单独跑定时器补跑检查（不需要 --operator）
 #   deploy-gate.sh revoke   --closure <系统闭包路径> --operator <名字> [--note 原因]
 #         撤销一条还没用掉的放行记录（登记错了、或之后又改了配方）。
 #   deploy-gate.sh status
@@ -85,8 +86,8 @@ need_operator() {
 
 validate_closure_path() {  # 检查 --closure 给的是不是系统闭包路径的样子
   case "$1" in
-    /nix/store/*-nixos-system-*) ;;
-    *) die "--closure 要填系统闭包路径（形如 /nix/store/<哈希>-nixos-system-…），收到：$1";;
+    "${GATE_STORE_ROOT:-/nix/store}"/*-nixos-system-*) ;;
+    *) die "--closure 要填系统闭包路径（形如 /nix/store/<哈希>-nixos-system-…；当前系统可用 $(readlink -f /run/current-system) 取到），收到：$1";;
   esac
   [ -e "$1" ] || echo "注意：$1 目前不在本机商店里（还没构建或已被回收）" >&2
 }
@@ -369,7 +370,7 @@ check_timer_catchup() {
 cmd_release() {
   need_operator
   [ -n "$CLOSURE" ] || die "release 需要 --closure <系统闭包路径>"
-  case "$CLOSURE" in "${GATE_STORE_ROOT:-/nix/store}"/*-nixos-system-*) ;; *) die "--closure 要填系统闭包路径，收到：$CLOSURE";; esac
+  validate_closure_path "$CLOSURE"
   mkdir -p "$DEPLOY_DIR"
   # 试启动证据核验（2026-12-11 的实例：证据路径写错、应用没有从新闭包启动，备注却写了「通过」，脚本照常放行）。
   # 给了 --evidence 就必须真实存在且非空；核验结论由脚本生成并写进放行记录，不依赖手写备注。
@@ -538,6 +539,15 @@ cmd_bypass() {
   exit "$rc"
 }
 
+cmd_timers() {  # 只读：单独运行定时器补跑检查（不写任何记录，不需要 --operator）
+  [ "${ACCEPT_TIMER_CATCHUP:-0}" = "1" ] && die "timers 是只读入口，不接受 --accept-timer-catchup（它是 release/switch 的确认参数，会写审计记录）；本子命令只报告结果"
+  [ -n "$CLOSURE" ] || die "timers 需要 --closure <系统闭包路径>（形如 /nix/store/<哈希>-nixos-system-…；当前系统可用 \$(readlink -f /run/current-system) 取到）"
+  validate_closure_path "$CLOSURE"
+  # （路径格式由 validate_closure_path 统一校验，支持 GATE_STORE_ROOT 替身根）
+  echo "== 只读定时器补跑检查：$CLOSURE =="
+  check_timer_catchup
+}
+
 cmd_status() {
   echo "== 锁：$LOCK"
   if [ -e "$LOCK" ] && command -v fuser >/dev/null 2>&1; then
@@ -575,6 +585,7 @@ case "$ACTION" in
   sync|gc) cmd_simple "$ACTION";;
   bypass) cmd_bypass;;
   status) cmd_status;;
+  timers) cmd_timers;;
   -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//';;
   *) die "不认识的子命令：$ACTION（用 --help 看用法）";;
 esac

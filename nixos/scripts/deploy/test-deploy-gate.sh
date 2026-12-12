@@ -366,6 +366,28 @@ else
 fi
 
 # 同步命令在部署树内执行（2026-12-12 加）：不依赖调用者的当前目录
+echo "== TG timers 只读子命令：单独跑补跑检查（不需要 --operator）+反例 =="
+mk_timer_unit "$A_TA" loongarch64nix-update true "Sun *-*-* 18:00:00" 1
+mk_stamp "7 days ago"
+unset ACCEPT_TIMER_CATCHUP
+out="$("$GATE" timers --closure "$A_TA" 2>&1)"; rc=$?
+check "TG1 timers 检出会补跑时 rc=1" 1 "$rc"
+has "$out" "定时器补跑检查清单" "有清单输出"
+has "$out" "会立刻补跑" "有醒目告警"
+mk_timer_unit "$A_TA" loongarch64nix-update false "Sun *-*-* 18:00:00" 1
+out="$("$GATE" timers --closure "$A_TA" 2>&1)"; rc=$?
+check "TG2 timers 无风险时 rc=0 放行" 0 "$rc"
+has "$out" "无会立刻补跑的定时器" "有无风险结论"
+out="$("$GATE" timers 2>&1)"; rc=$?
+check "TG3 缺 --closure 被拒" 2 "$rc"
+has "$out" "timers 需要 --closure" "提示用法"
+out="$("$GATE" timers --closure /run/current-system 2>&1)"; rc=$?
+check "TG4 closure 格式错被拒" 2 "$rc"
+has "$out" "要填系统闭包路径" "有明确拒绝与格式说明"
+out="$("$GATE" timers --closure "$A_TA" --accept-timer-catchup 2>&1)"; rc=$?
+check "TG5 timers 拒绝 --accept-timer-catchup（只读入口不接受确认）" 2 "$rc"
+has "$out" "不接受 --accept-timer-catchup" "提示只读入口不接受确认参数"
+
 echo "== T224 同步命令 cd 到部署树：不依赖调用者当前目录 =="
 out="$(cd /tmp && DEPLOY_FLAKE="$T/tree/nixos" "$GATE" sync --operator 甲 --discard-local -- pwd 2>&1)"; rc=$?
 check "T224 sync 带命令走通（退出码 0）" 0 "$rc"

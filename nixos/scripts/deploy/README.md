@@ -6,7 +6,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `deploy-gate.sh` | 唯一入口。子命令：`release`（登记放行）、`switch`（切换系统）、`sync`（同步部署树）、`gc`（垃圾回收）、`revoke`（撤销放行）、`bypass`（故障恢复绕过，必须写原因）、`status`（看锁、放行记录、审计） |
+| `deploy-gate.sh` | 唯一入口。子命令：`release`（登记放行）、`switch`（切换系统）、`sync`（同步部署树）、`gc`（垃圾回收）、`revoke`（撤销放行）、`bypass`（故障恢复绕过，必须写原因）、`status`（看锁、放行记录、审计）、`timers`（只读：单独跑定时器补跑检查） |
 | `test-deploy-gate.sh` | 自测夹具：在临时目录里把每种情况走一遍（拒绝、演练、锁互斥、作废、撤销、绕过、残留信息清理），不碰真的 `/root/deploy`、不碰系统 |
 
 ## 按机器的部署树路径（gate.env，2026-12-12 加）
@@ -113,3 +113,28 @@ bash nixos/scripts/deploy/test-deploy-gate.sh      # 退出码 0 = 全部通过�
 `--accept-timer-catchup` 重试——**该参数只在读过告警内容之后使用**，确认会记入审计日志
 （`action=timer_catchup result=accepted`）。
 
+## 只读单独运行补跑检查（`timers` 子命令，2026-12-12 加）
+
+想在切换前先看一眼「哪些定时器会在激活时立刻补跑」，不必走 `release --dry-run`，用只读的 `timers` 子命令：
+
+```bash
+G=/root/deploy/deploy-gate.sh
+# 检查当前运行系统的定时器；当前系统的闭包路径用 $(readlink -f /run/current-system) 取到
+$G timers --closure "$(readlink -f /run/current-system)"
+```
+
+- `--closure` 必须是 `/nix/store` 下的系统闭包路径（形如 `/nix/store/<哈希>-nixos-system-…`）。
+  `/run/current-system` 是符号链接，直接把字面路径传进去会被路径格式校验拒绝，先用 `readlink -f` 取真实路径。
+- 不需要 `--operator`，不拿锁、不写放行记录、不写审计日志——只打印结果。
+- 预期输出：先是 `== 只读定时器补跑检查：<闭包> ==`，接着是一行行定时器清单
+  （每个定时器列出 `Persistent=`、`OnCalendar=` 与「无风险 / 会补跑」的判定），最后一行结论：
+  - `✓ 无会立刻补跑的定时器`：可以直接去 release/switch；
+  - `⚠ 检出会立刻补跑的 Persistent 定时器（激活时可能覆盖刚做的切换）：…`：先处理（stop 对应 timer 或处理触发戳）。
+- 退出码：`0` 无风险；`1` 检出会补跑、或无法判断（目标闭包与当前运行系统都取不到定时器单元）；
+  `2` 用法错误（缺 `--closure`、路径格式不对、或带了本子命令不接受的参数）。
+- `timers` 只报告、不接受确认：带 `--accept-timer-catchup` 会被直接拒绝（该参数是 release/switch 的确认参数，
+  会写审计记录）。确认真要接受补跑风险时，处理定时器后走 release/switch。
+
+**为什么不要用 `release --dry-run` 来看**：`release` 在跑补跑检查之前还有两个前置校验——必须用 `--operator`
+写明操作人，`--closure` 也必须是真实闭包路径（同样要 `readlink -f`）。按直觉拼 `release --dry-run` 会先撞这两个
+校验，看不到检查输出；只想看检查结果时用 `timers`。
