@@ -13,6 +13,10 @@ DISK_MIN_GB="${DISK_MIN_GB:-5}"
 # 清单口径：优先从对齐源码树静态扫出「安装包类下载地址」的主机（.exe/.zip/.dmg/.deb/.rpm/.AppImage），
 # 扫描为空时回退到此固定清单；heavy 闭包新增或更换下载源时两者择一更新（可环境变量 HEAVY_DOWNLOAD_HOSTS 覆盖）。
 HEAVY_DOWNLOAD_HOSTS="${HEAVY_DOWNLOAD_HOSTS-github.com dldir1v6.qq.com qqdl.gtimg.cn repo.aosc.io pubwps-wps365-obs.wpscdn.cn}"
+# E3 只扫包定义（*.nix）里的下载地址；测试可覆盖扫描目录，避免把文档里的网页链接当下载主机。
+DL_SCAN_DIR="${DL_SCAN_DIR:-/srv/loongarch64nix-src/nixos}"
+# 结尾锚定：扩展名后必须是引号/空格/右括号或行尾，避免 lists.debian.org/... 被截成 lists.deb。
+DL_URL_RE='https?://[^" ]+[.](exe|zip|dmg|deb|rpm|AppImage)([" )]|$)' 
 # 分发服务器（发布作业 rsync 的目标）：优先取本目录 publish.sh 的 UNSTABLE_VPS 默认值，
 # 可环境变量 DIST_HOST 覆盖；只显示主机：端口，不显示用户名。
 DIST_HOST="${DIST_HOST-}"
@@ -232,10 +236,10 @@ fi
 [ "$gh_bad" = 0 ] && [ "$cache_bad" = 0 ] && [ "$subst_bad" = 0 ] && ok "外部依赖全部可达"
 
 hr "E3. 发布作业的第三方安装包下载主机（heavy 闭包）"
-dl_hosts=$(rsh "grep -rhoE 'https?://[^\" ]+[.](exe|zip|dmg|deb|rpm|AppImage)' /srv/loongarch64nix-src/nixos/ 2>/dev/null" 2>/dev/null \
+dl_hosts=$(rsh "grep -rhoE '$DL_URL_RE' --include='*.nix' '$DL_SCAN_DIR' 2>/dev/null" 2>/dev/null \
   | sed -E 's#^[a-z]+://([^/ ]*@)?##' | cut -d/ -f1 | sort -u)
 if [ -n "$dl_hosts" ]; then
-  list_src="从对齐源码树静态扫出的安装包下载地址主机（/srv/loongarch64nix-src/nixos）"
+  list_src="从对齐源码树静态扫出的安装包下载地址主机（$DL_SCAN_DIR，仅包定义 *.nix）"
 else
   dl_hosts="$HEAVY_DOWNLOAD_HOSTS"
   list_src="固定清单（脚本顶部 HEAVY_DOWNLOAD_HOSTS；对齐树扫描为空时回退）"

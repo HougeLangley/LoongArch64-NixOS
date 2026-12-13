@@ -374,10 +374,15 @@ case "$*" in
   *"diff -q"*) echo diff; exit 0 ;;
   *"test -d /srv/unstable-build-heavy"*) echo yes; exit 0 ;;
   *"nix config show substituters"*) printf 'https://cache.nixos.org\n'; exit 0 ;;
-  *"grep -rhoE"*) printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
+  *"grep -rhoE"*)
+    if [ -n "${DL_SCAN_DIR:-}" ] && [ -d "$DL_SCAN_DIR" ]; then
+      for a in "$@"; do case "$a" in *"grep -rhoE"*) eval "$a"; exit $? ;; esac; done
+    fi
+    printf 'https://github.com/x/QQ.exe\nhttps://dldir1v6.qq.com/wechat.zip\n'; exit 0 ;;
   *api.github.com*) echo "0.2"; exit 0 ;;
   *"info/refs"*) echo "0.3"; exit 0 ;;
   *cache.nixos.org*) echo "0.1"; exit 0 ;;
+  *example.com*) echo "200 0.2"; exit 0 ;;
   *github.com*) echo "200 0.2"; exit 0 ;;
   *dldir1v6.qq.com*) echo "200 0.3"; exit 0 ;;
   *dldir1.qq.com*) echo "200 0.3"; exit 0 ;;
@@ -386,6 +391,7 @@ esac
 exit 0
 DL9OK
 sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+cp "$T/bin/ssh" "$T/ssh-p9-ok"
 out="$(run_pf "$TIMERS_BASE")"
 has "$out" "E3. 发布作业的第三方安装包下载主机" "输出含下载主机段"
 has "$out" "下载主机 github.com → 可达" "github 主机可达"
@@ -466,6 +472,32 @@ sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
 out="$(HEAVY_DOWNLOAD_HOSTS="" LAPTOP="fake@fake" PATH="$T/bin:$PATH" PREFLIGHT_NOW="$FIX_NOW" DISK_MIN_GB=5 bash "$GATE" 2>&1)"
 has "$out" "无法列出第三方下载派生" "空清单如实说明"
 printf '%s\n' "$out" | grep -qF "第三方安装包下载主机全部可达" && bad "空清单却报全部可达" || ok "空清单不报全部可达"
+
+echo "== P9b E3 只扫 *.nix：文档网页链接不当下载主机 =="
+cp "$T/ssh-p9-ok" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+mkdir -p "$T/scan"
+cat > "$T/scan/real-package.nix" <<'NIX'
+{ fetchurl, ... }:
+{
+  qq = fetchurl { url = "https://github.com/x/QQ.exe"; };
+  wechat = fetchurl { url = "https://dldir1v6.qq.com/wechat.zip"; };
+  app = fetchurl { url = "https://example.com/app.AppImage"; };
+}
+NIX
+cat > "$T/scan/doc.md" <<'MD'
+见 https://lists.debian.org/debian-loongarch/2025/05/msg00001.html
+网页上的安装包：https://example.com/foo.deb 与 https://example.com/bar.rpm
+组织主页：https://example.org/page
+MD
+# DL9OK 的假 ssh 在 DL_SCAN_DIR 存在时会真执行 grep；复用其其余探测分支
+export DL_SCAN_DIR="$T/scan"; out="$(run_pf "$TIMERS_BASE")"; unset DL_SCAN_DIR
+has "$out" "下载主机 github.com → 可达" "P9b nix 里的 .exe 主机照常提取"
+has "$out" "下载主机 dldir1v6.qq.com → 可达" "P9b nix 里的 .zip 主机照常提取"
+has "$out" "下载主机 example.com → 可达" "P9b nix 里的 .AppImage 主机照常提取"
+has "$out" "第三方安装包下载主机全部可达（3 个）" "P9b 只列 3 个真实主机"
+lacks "$out" "lists.deb" "P9b 文档链接不被截成 lists.deb"
+lacks "$out" "lists.debian.org" "P9b 文档主机不出现"
+lacks "$out" "example.org" "P9b 文档里的 .org 网页不出现"
 
 echo "== P10 分发服务器：横幅可达正例与不可达反例 =="
 cat > "$T/bin/ssh" <<'BANSH'
