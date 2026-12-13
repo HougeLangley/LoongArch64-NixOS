@@ -340,3 +340,19 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   ① `nix store verify --repair` 或同一路径被重新实例化会把 .drv 权限改回 0444——重跑一次脚本即可；
   ② 再跑一次 `nix develop .#chromiumGoogle` 会重新生成 0444 的环境输出——脚本现在会把它列出来，`--apply` 即删；
   ③ 耐久解是轮换或撤回之后用 `nix-store --delete` 删掉旧 .drv（§18.9.3 第 5 步）——在那之前，文件还在，只是非 root 读不到。
+
+## 18.9 包装层与日常使用（2026-12-13，第一阶段）
+
+- 求值/取回：`nix build nixos/packages/chromium#chromiumLoongWrapped`——包装层只引用已发布的 out
+  （k02vl0k5…，libexec 下真身）与 sandbox 输出（ydq4zh0r…，当前为空），构建只需替代取回 sandbox
+  （7.1 KiB）加一次秒级小派生，**零 Chromium 构建**。
+- 入口：`chromium-loong-wrapped/bin/chromium`（makeWrapper 包装）；`.desktop`（Exec 已指向包装）与
+  hicolor 图标随包提供，装进配置即出现在应用菜单。
+- 沙箱验证（构建机，非 root nixbld1，headless dump-dom，2026-12-13）：
+  - **不带 `--no-sandbox`：启动即非法指令崩溃（核心已转储）**——沙箱初始化路径在龙芯 158 上不可用；
+  - 带 `--no-sandbox`：正常运行（exit 0）。
+  - 内核设置两台机器相同且无碍：user.max_user_namespaces 已启用（台式机 259930、构建机 129622），
+    无 unprivileged_userns_clone 限制；失败原因不在内核开关，疑在 loongarch 移植的沙箱/崩溃处理代码
+    （abbs 0013 沙箱补丁覆盖面），待另查。
+- **结论：沙箱验证不过 → 不启用（第二阶段暂缓）**；台式机默认浏览器仍为 Firefox。临时使用请自知
+  `--no-sandbox` 风险，不建议日常如此。

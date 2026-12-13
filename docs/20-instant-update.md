@@ -116,7 +116,7 @@ loong-master rev 的构建（与台式机锁定的 nixpkgs rev 不同 → 路径
 签名行核对、20G 配额闸门（拒绝 rc=13 + 告警台账写入 + `UNSTABLE_FORCE=1` 越过）、签名行错误拒绝 rc=14、
 verify-pull 双模式（默认带钥进隔离 store / `--system-config` 进 daemon store 且不带选项）/ 双 404 拒绝。
 
-chromium（`k02vl0k5…-chromium-unwrapped-158.0.8127.107`，台式机实测，**root 身份**）：
+chromium（`k02vl0k5…-chromium-unwrapped-158.0.8127.107`，台式机实测，root 身份 2026-12-10；2026-12-13 补普通用户实测：不带 `--no-sandbox` 启动即非法指令崩溃，带 `--no-sandbox` 可运行（headless dump-dom exit 0）——沙箱问题待解、未启用，详见 docs/18 §18.9）：
 
 ```
 [stable]   narinfo HTTP 200，签名 loongarch64nix-cache-1 ✓ / path-info 命中 ✓ / 拉取 + verify ✓

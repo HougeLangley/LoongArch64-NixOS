@@ -23,8 +23,31 @@
     # 个人凭证），台式机默认浏览器是 Firefox。本仓库不再读取任何凭证文件或环境变量。
     # 保留这个同名输出只为让旧命令（nix build .#chromiumGoogle）得到明确说明，而不是一个含糊的「属性不存在」。
     chromiumGoogle = throw "chromiumGoogle 已摒弃（2026-12-12 Human 决定）：不再维护带 Google 凭证的 chromium，也不再读取任何凭证文件/环境变量；请改用 chromiumLoong（纯 Chromium，笔记本构建、经二进制分发服务器分发）";
+    # 日常使用包装（2026-12-13 加，第一阶段）：可执行入口 + .desktop + 图标 + 沙箱接线，零 Chromium 构建。
+    # 沙箱接线：sandbox 输出里若有 chrome_sandbox（setuid）则设 CHROME_DEVEL_SANDBOX 指向它；
+    # 当前该输出为空 → chromium 走用户命名空间沙箱（内核 user.max_user_namespaces 已启用，实测见 docs/18）。
+    chromiumLoongWrapped = pkgs.runCommand "chromium-loong-wrapped-${chromiumLoong.version}" {
+      unwrapped = chromiumLoong.out;
+      sandbox = chromiumLoong.sandbox or null;
+      nativeBuildInputs = [ pkgs.makeWrapper ];
+      preferLocalBuild = true;
+      meta = { description = "chromiumLoong 的日常使用包装（.desktop、图标、沙箱接线）"; };
+    } ''
+      mkdir -p $out/bin $out/share/applications
+      if [ -n "$sandbox" ] && [ -f "$sandbox/libexec/chrome_sandbox" ]; then
+        makeWrapper $unwrapped/libexec/chromium/chromium $out/bin/chromium \
+          --set CHROME_DEVEL_SANDBOX $sandbox/libexec/chrome_sandbox
+      else
+        makeWrapper $unwrapped/libexec/chromium/chromium $out/bin/chromium
+      fi
+      sed "s|^Exec=chromium|Exec=$out/bin/chromium|g" \
+        $unwrapped/share/applications/chromium-browser.desktop \
+        > $out/share/applications/chromium-browser.desktop
+      mkdir -p $out/share
+      cp -r $unwrapped/share/icons $out/share/icons
+    '';
   in {
-    inherit chromiumLoong chromiumGoogle;
+    inherit chromiumLoong chromiumGoogle chromiumLoongWrapped;
     chromiumNoPatch = pkgs.chromium;
     chromiumLoongNoAbbs2 = pkgs.chromium.browser.overrideAttrs (o: { patches = (o.patches or []) ++ [ ./patches/llvm10-loong64-emptydeps.patch ./patches/ffmpeg-config41.patch ./patches/abbs/dawn-cipd-loongarch.patch ./patches/xnnpack-loong64-riscv-scalar.patch ]; });
   };

@@ -8,8 +8,10 @@
 #   - obs-studio：包自身 meta.platforms 不含 loongarch64
 #   - adw-gtk3：构建依赖 dart-sass（预编译二进制，龙芯无包）→ GTK 应用用默认 Adwaita 主题
 #   - steam：客户端 x86 预编译（docs/06 §1.3）
-#   - chromium（以及一切 Electron 应用）：Chromium 构建系统的 target_cpu 只认 x64/x/arm/arm64，
-#     没有 loongarch64，nixpkgs 评估阶段就报 "no chromium Rosetta Stone entry for cpu: loongarch64"
+#   - chromium（以及一切 Electron 应用）：上游 nixpkgs 不支持 loongarch64（评估阶段报
+#     "no chromium Rosetta Stone entry for cpu: loongarch64"）；现用仓库自有配方
+#     nixos/packages/chromium/ 的 chromiumLoong（158.0.8127.107，笔记本构建、经分发服务器分发；
+#     日常使用包装 chromiumLoongWrapped 见同目录 flake），台式机默认浏览器仍是 Firefox
 #   - mpv / yt-dlp：yt-dlp 的 postPatch 用 deno（龙芯无包），mpv 默认包装带 yt-dlp；
 #     这里用关掉 YouTube 支持的无脚本 mpv
 #   - hermes-agent / Firecrawl / ZeroTier：范围待 Human 定（docs/06 §7），先不进配方
