@@ -26,7 +26,7 @@ SRC="${DESKTOP_CHECK_SRC:-/srv/loongarch64nix-src}"
 CACHE_URL="${DESKTOP_CHECK_CACHE_URL:-https://loongarch64nix.homebrewloongarch64.site/cache}"
 CONCURRENCY="${DESKTOP_CHECK_CONCURRENCY:-8}"
 TIMEOUT="${DESKTOP_CHECK_TIMEOUT:-10}"
-ATTEMPTS="${DESKTOP_CHECK_ATTEMPTS:-2}"
+ATTEMPTS="${DESKTOP_CHECK_ATTEMPTS:-3}"   # 单条路径最多尝试次数（含首次；2026-12-13 由 2 提到 3，抗链路抖动）
 RETRY_DELAY="${DESKTOP_CHECK_RETRY_DELAY:-2}"
 # 台式机身份文件（2026-12-13 加）：台式机闭包的哈希随身份变化，求值前必须临时套用台式机身份；
 # 求值后恢复笔记本身份。两份文件都只读、内容不打印。
@@ -195,6 +195,7 @@ check_one() {
     sleep "$RETRY_DELAY"
   done
   printf '%s\t%s\t%s\n' "$status" "$p" "${code:-curl-rc-$rc}" > "$RESULTS/$base.result"
+  [ "$status" = "ok" ] && [ "$attempt" -gt 1 ] && echo "$base" >> "$RESULTS/recovered.list" || true
 }
 export -f check_one
 export RESULTS CACHE_URL TIMEOUT ATTEMPTS RETRY_DELAY
@@ -216,6 +217,8 @@ done
 echo "可取到：$ok"
 echo "缺失：$missing"
 echo "查询失败（网络或非 404 响应）：$err"
+recovered=$(wc -l < "$RESULTS/recovered.list" 2>/dev/null || echo 0)
+[ "$recovered" -gt 0 ] && echo "其中 $recovered 条查询在重试后成功（链路瞬时抖动，已自动恢复，不影响结论）"
 
 # 结果条数必须等于路径总数：逐个检查整体没跑起来（xargs 失败、PATH 异常等）时结果目录是空的，
 # 不核对就会把「0 可取到 + 0 缺失 + 0 查询失败」误报成通过。

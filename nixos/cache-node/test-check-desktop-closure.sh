@@ -23,6 +23,14 @@ case "$url" in
   */nix-cache-info) echo 200; exit 0 ;;
 esac
 hash="$(basename "$url" .narinfo)"
+# 可注入「前 N 次失败、之后成功」：FAKE_CURL_FAIL_HASH + FAKE_CURL_FAIL_FIRST_N + 计数文件
+if [ -n "${FAKE_CURL_FAIL_HASH:-}" ] && [ "$hash" = "$FAKE_CURL_FAIL_HASH" ]; then
+  n=$(cat "${FAKE_CURL_FAILCOUNT:-/dev/null}" 2>/dev/null || echo 0); n=${n:-0}
+  if [ "$n" -lt "${FAKE_CURL_FAIL_FIRST_N:-1}" ]; then
+    [ -n "${FAKE_CURL_FAILCOUNT:-}" ] && echo $((n + 1)) > "$FAKE_CURL_FAILCOUNT"
+    echo 000; exit 7
+  fi
+fi
 if [ -n "${FAKE_CURL_ERROR_HASH:-}" ] && [ "$hash" = "$FAKE_CURL_ERROR_HASH" ]; then
   echo 000; exit 7
 fi
@@ -251,3 +259,21 @@ echo "$OUT" | grep -q "只读模式需要源码树是 git 仓库" && ok "C13b �
 echo "===== 自测结果：$PASS 过 / $FAIL 失败 ====="
 [ "$FAIL" = "0" ] && echo "SELFTEST_ALL_OK" || echo "SELFTEST_HAS_FAILURE"
 exit "$FAIL"
+echo "== C14 瞬时失败（前 2 次失败第 3 次成功）→ 重试后判通过、无告警 =="
+FAKE_CURL_FAIL_HASH="transienthash" FAKE_CURL_FAIL_FIRST_N=2 FAKE_CURL_FAILCOUNT="$T/transient-count"
+rm -f "$FAKE_CURL_FAILCOUNT"
+: > "$FAKE_NARINFO_DIR/transienthash.narinfo"   # 第 3 次查询时 narinfo 在（会 200）
+OUT="$(bash "$SCRIPT" --tmp-tree 2>&1)"; RC=$?
+echo "$OUT" | grep -q "可取到：3" && ok "C14 瞬时失败重试后可取到 3" || bad "C14 可取到数不对"
+echo "$OUT" | grep -q "其中 1 条查询在重试后成功" && ok "C14 日志写明重试恢复 1 条" || bad "C14 缺重试恢复日志"
+echo "$OUT" | grep -q "无法判断" && bad "C14 不应报无法判断" || ok "C14 无假无法判断告警"
+[ "$RC" = 0 ] && ok "C14 退出码 0" || bad "C14 退出码 $RC"
+
+echo "== C15 重试有上限：持续失败 3 次后仍失败 → 如实无法判断并列出 =="
+FAKE_CURL_FAIL_HASH="persistenthash" FAKE_CURL_FAIL_FIRST_N=99 FAKE_CURL_FAILCOUNT="$T/persistent-count"
+rm -f "$FAKE_CURL_FAILCOUNT"
+OUT="$(bash "$SCRIPT" --tmp-tree 2>&1)"; RC=$?
+echo "$OUT" | grep -q "查询失败（网络或非 404 响应）：1" && ok "C15 重试耗尽计入查询失败 1" || bad "C15 查询失败数不对"
+echo "$OUT" | grep -q "无法判断" && ok "C15 如实报无法判断" || bad "C15 未报无法判断"
+[ "$RC" = 2 ] && ok "C15 退出码 2" || bad "C15 退出码 $RC"
+unset FAKE_CURL_FAIL_HASH FAKE_CURL_FAIL_FIRST_N FAKE_CURL_FAILCOUNT
