@@ -11,14 +11,19 @@ GATE="$HERE/deploy-gate.sh"
 # 时没有这个层级——这时按 DEPLOY_GATE_REPO_ROOT，或按 gate.env 里的 DEPLOY_FLAKE 推导（部署树是一份完整检出）。
 has_identity_script() { [ -n "${1:-}" ] && [ -f "$1/nixos/scripts/apply-local-identity.sh" ]; }
 REPO_ROOT=""
+# 只认绝对路径的候选：DEPLOY_FLAKE 为空时 dirname 给出 "."，会相对「当前目录」去匹配——
+# 从 /root 运行时曾因此选中 /root 下一份过时的目录拷贝，导致身份脚本用例成批误报。
+absolute_or_skip() { case "${1:-}" in /*) return 0 ;; *) return 1 ;; esac; }
 for cand in "${DEPLOY_GATE_REPO_ROOT:-}" \
             "$(cd "$HERE/../../.." 2>/dev/null && pwd)" \
             "$(dirname "${DEPLOY_FLAKE:-}")" \
             "$(dirname "$(sed -nE 's/^DEPLOY_FLAKE="?([^"]+)"?/\1/p' "${DEPLOY_GATE_ENV:-/root/deploy/gate.env}" 2>/dev/null | head -n1)")" \
             /root/nixos-git; do   # 最后一项与 deploy-gate.sh 的内置默认部署树一致（台式机不建 gate.env）
+  absolute_or_skip "$cand" || continue
   if has_identity_script "$cand"; then REPO_ROOT="$cand"; break; fi
 done
 [ -n "$REPO_ROOT" ] || REPO_ROOT="${DEPLOY_GATE_REPO_ROOT:-$(cd "$HERE/../../.." 2>/dev/null && pwd)}"
+case "$REPO_ROOT" in /*) ;; *) echo "仓库根不是绝对路径：'$REPO_ROOT'（自测中止）" >&2; exit 2 ;; esac
 APPLY_IDENTITY="$REPO_ROOT/nixos/scripts/apply-local-identity.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
@@ -98,6 +103,9 @@ eval_is "$A"
 pass=0; fail=0
 ok()   { pass=$((pass+1)); echo "  ✓ $1"; }
 bad()  { fail=$((fail+1)); echo "  ✗ $1"; }
+
+# 仓库根必须是绝对路径，且不随调用者的当前目录变化（从 /root 运行时曾选中 /root 下一份过时的目录拷贝）
+case "$REPO_ROOT" in /*) ok "仓库根是绝对路径：$REPO_ROOT" ;; *) bad "仓库根不是绝对路径：'$REPO_ROOT'" ;; esac
 check() { if [ "$2" = "$3" ]; then ok "$1（退出码 $3）"; else bad "$1（期望退出码 $2，实际 $3）"; fi; }
 has()  { echo "$1" | grep -q -- "$2" && ok "$3" || bad "$3"; }
 aud() { grep -q -- "$1" "$DEPLOY_DIR/deploy.log" 2>/dev/null && ok "审计里有：$1" || bad "审计里缺：$1"; }
