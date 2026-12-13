@@ -36,6 +36,18 @@
 - **预防**：放行脚本已加的两道检查（同步后自动重新回填、放行前身份检查）；切换后的核对清单必须
   包含「本人账户在位」，不能只看「有个普通用户在」。放行与身份机制见 [`22-deploy-gate.md`](22-deploy-gate.md)。
 
+**C. ed25519 密钥 SSH 登录被拒：不是服务端配置（2026-12-13 调查）**
+
+- 服务端：两台机器 OpenSSH 10.6p2；`sshd -T` 的 PubkeyAcceptedAlgorithms 含 `ssh-ed25519`、AuthorizedKeysFile 含 `/etc/ssh/authorized_keys.d/%u`；后者文件 444 root:root（构建机 1 把、台式机 9 把），目录 755；仓库 `networking.nix` 未限制算法，`users.nix` 走 `openssh.authorizedKeys.keys`，无 Match/AuthorizedKeysCommand。
+- 客户端：本地 ed25519 私钥带口令且 BatchMode 无 agent → `ssh -vvv` 显示 `Server accepts key` 后 `sign_and_send_pubkey` 无法签名（`we did not send a packet`），服务端只记 `Connection closed by authenticating user … [preauth]`——与 21.5 现象一致。台式机 journal 同时有多条 `Accepted publickey … ED25519`，说明服务端接受 ed25519。
+- 只读复现：`ssh -o IdentitiesOnly=yes -i <ed25519 私钥> -vvv root@<机器> true`，看是否停在 `sign_and_send_pubkey`；`ssh-keygen -y -P '' -f <私钥>` 可判断私钥是否带口令（报 incorrect passphrase 即带口令）。
+- 结论与建议：不改服务端配置；带口令的 ed25519 私钥先 `eval $(ssh-agent)` + `ssh-add`（或改免口令密钥）再登录；新机器接入时确认身份回填把 ed25519 公钥也写进 authorized_keys（构建机目前只有 1 把、非 ed25519）；旧 liveUSB 客户端用 OpenSSH ≥10 复测。
+- 复查条件：新机器接入、客户端 OpenSSH 变化、或私钥带口令时按上面只读命令复查；- 构建机补充核对（2026-12-13 第二轮）：构建机两处 authorized_keys（/root/.ssh/authorized_keys
+  与 /etc/ssh/authorized_keys.d/root）当时都只有 ssh-rsa——「ed25519 被拒」最直接的原因就是
+  服务器上没装这把 ed25519 公钥。装键走身份文件（authorizedKeys 加 ed25519 条目 → 重新套用），
+  不要手工改机器上的 authorized_keys。
+仍无法在不改配置前提下做端到端 ed25519 正向复现（需把测试公钥装入 authorized_keys，按规则不允许）。
+
 ## 笔记本与夜间管线：构建、缓存与告警
 
 | 看到什么现象 | 实际是什么 | 现在怎么办 | 详细位置 |

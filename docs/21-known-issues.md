@@ -13,7 +13,7 @@
 | 21.2 | Electron 只有 43.7.7，落后官方 44.7.0 | 桌面版 Electron 应用的安全修复停在移植版发布时点 | 上游发布 ≥ 44.7.0 的 loong64 版本 |
 | 21.3 | ~~Chromium Google 登录版凭证随二进制分发~~（已关闭） | 该线已彻底放弃，含凭证产物已全部删除 | 无（已关闭）；发布脚本带拒绝名单防复发 |
 | 21.4 | ~~uv 包构建确定性失败~~（已修复） | 已修复：仓库补齐缺失常量后构建、签名、发布成功，台式机可从缓存拉取运行 | 上游 linux-raw-sys 的 loongarch64 表补上这组常量后，删掉仓库修复换回上游版本 |
-| 21.5 | ed25519 密钥 SSH 登录被拒 | 新装机器上 ed25519 密钥登不上，RSA 正常 | OpenSSH 版本变更后重测 |
+| 21.5 | ed25519 密钥 SSH 登录被拒 | 已定位（2026-12-13 配置审计+只读复现）：服务端 OpenSSH 10.6 接受 ed25519（sshd -T PubkeyAcceptedAlgorithms 含 ssh-ed25519）；被拒=该机 authorized_keys 未装这把 ed25519 公钥（构建机两处 authorized_keys 均只有 ssh-rsa；把 ed25519 公钥填进身份文件 adminKeys 重新套用即可） | 新机器接入后先用 `ssh-keygen -lf` 核对 authorized_keys 里的键类型，或身份文件变更后复查 |
 | 21.6 | ~~本机 dsh 被 `npm update -g` 冲掉后桌面版起不来~~（已关闭） | 桌面应用只用随包内核，本机 dsh 与桌面版无关，`npm update -g` 不再影响桌面启动 | 无（已关闭） |
 | 21.7 | 显示器模式写死在配方里 | 换机器/换显示器照搬配方会黑屏或「无信号」 | 每台新机器接入时按文档改一行 |
 | 21.8 | 部署放行门槛拦不住绕开它的人 | 直接敲命令就能绕过；共用密钥时审计不能归因到具体的人 | 全员走脚本的要求落地后复查；一人一键待 Human 决定 |
@@ -77,13 +77,20 @@
 
 ## 21.5 ed25519 密钥 SSH 登录被拒（RSA 正常）
 
+- **状态：已定位（2026-12-13 配置审计＋只读复现）**。服务端 OpenSSH 10.6 的
+  `PubkeyAcceptedAlgorithms` 含 `ssh-ed25519`（cert 与裸键都有），算法层不受限；
+  只读复现（临时 ed25519 密钥握手，用后即删）客户端 `Offering public key: … ED25519`
+  → 服务端 `Permission denied (publickey)`、无 `no mutual`——算法被接受、被拒是因为
+  **该机 authorized_keys 里没有这把 ed25519 公钥**（构建机 `/root/.ssh/authorized_keys`
+  与 `/etc/ssh/authorized_keys.d/root` 均只有 ssh-rsa）。修复：把 ed25519 公钥填进身份
+  文件的 `authorizedKeys` 重新套用（apply-local-identity.sh → users.nix adminKeys）。
 - **现象**：新装的机器上，用 ed25519 公钥登录会被拒——服务端日志只有
   `Connection closed by authenticating user ... [preauth]`，客户端可见服务器接受了公钥、随后以
   `publickey-hostbound` 方式签名后失败；root 与普通用户都一样。RSA 密钥登录正常。
 - **临时规避**：用 RSA 密钥登录（`ssh -i ~/.ssh/id_rsa user@<机器IP>`）；想长期用 ed25519 的话，
   给账号在 `adminKeys` 里再补一把 RSA 公钥。
 - **材料位置**：[`00-overview.md`](00-overview.md) §6.1、[`03-install.md`](03-install.md)。
-- **复查条件**：OpenSSH 版本升级或服务端配置变更后重测 ed25519。
+- **复查条件**：新机器接入后核对 authorized_keys 键类型（`ssh-keygen -lf`）；OpenSSH 大版本升级或服务端算法配置变更后重测一次握手。
 - **负责人**：项目团队（根因未定位，暂未报上游）。
 
 ## 21.6 本机 dsh 被 `npm update -g` 冲掉后，DSH 桌面版起不来（已关闭）
