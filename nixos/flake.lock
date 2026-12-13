@@ -56,7 +56,38 @@
       "inputs": {
         "home-manager": "home-manager",
         "nixpkgs": "nixpkgs",
-        "nixpkgs-queue": "nixpkgs-queue"
+        "nixpkgs-queue": "nixpkgs-queue",
+        "chromium": "chromium"
+      }
+    },
+    "chromium": {
+      "inputs": {
+        "nixpkgs": "chromium-nixpkgs"
+      },
+      "locked": {
+        "path": "./packages/chromium",
+        "type": "path"
+      },
+      "original": {
+        "path": "./packages/chromium",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "chromium-nixpkgs": {
+      "locked": {
+        "lastModified": 1796337233,
+        "narHash": "sha256-2AVprdDLmPGayKLIJvS1cGaW1i9hTgHz0YJu0VnAKvE=",
+        "owner": "loongson-community",
+        "repo": "nixpkgs",
+        "rev": "09ecd41315a7cabb251976e100ae74966abcc835",
+        "type": "github"
+      },
+      "original": {
+        "owner": "loongson-community",
+        "ref": "loong-master",
+        "repo": "nixpkgs",
+        "type": "github"
       }
     }
   },

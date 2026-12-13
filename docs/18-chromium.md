@@ -343,6 +343,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 
 ## 18.9 包装层与日常使用（2026-12-13，第一阶段）
 
+- 第二阶段开关（2026-12-13 预置，默认关闭）：`desktop.chromiumLoong.enable`（nixos/modules/desktop/chromium-loong.nix）。开启后把 chromiumLoongWrapped 加进台式机系统包（入口/图标），并由 security.wrappers 提供 setuid 沙箱助手（/run/wrappers/bin/__chromium-suid-sandbox，入口经二级包装把 CHROME_DEVEL_SANDBOX 指向该路径）。默认关闭时台式机与笔记本系统闭包哈希与未加模块完全一致（构建机对照求值证实）。**由主理人在重编窗口验证通过后打开**（开启要等重编完成，当前 chromiumLoong 仍是旧输出）。
 - 求值/取回：`nix build nixos/packages/chromium#chromiumLoongWrapped`——包装层只引用已发布的 out
   （k02vl0k5…，libexec 下真身）与 sandbox 输出（ydq4zh0r…，当前为空），构建只需替代取回 sandbox
   （7.1 KiB）加一次秒级小派生，**零 Chromium 构建**。

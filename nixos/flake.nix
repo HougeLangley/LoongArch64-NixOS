@@ -22,6 +22,8 @@
   description = "NixOS 配方：LoongArch64（龙芯）基础系统 + Caelestia 桌面 + v2rayA";
 
   inputs = {
+    # Chromium 子 flake（含 0023 补丁的 chromiumLoongWrapped；按子 flake 自己的锁求值）
+    chromium.url = "path:./packages/chromium";
     # 龙芯社区维护的 nixpkgs 分支（Nix4Loong 项目）。官方 NixOS/nixpkgs 对 loongarch64-linux
     # 只是 Tier 3 平台，很多关键改动尚未上游化；loong-master 分支含 loongarch64-linux 的
     # flakes 支持与全部龙芯包。具体提交由 flake.lock 锁定。
@@ -45,6 +47,7 @@
       nixpkgs,
       nixpkgs-queue,
       home-manager,
+      chromium,
     }:
     let
       system = "loongarch64-linux";
@@ -190,9 +193,14 @@
             # unstable 缓存里发布的是同一个产物。原先这里是 null（接入位留空）。
             # 注意：部署树的这一行曾被还原成 null 并切换过一次系统，桌面上就没有图标了（22:50 发现，已恢复）。
             dsh-desktop = self.packages.${system}.deepseek-harness-desktop;
+            # Chromium 第二阶段开关用（默认关闭；关闭时本属性不被求值）。
+            # 经 flake 输入引用，子 flake 按它自己的锁求值——得到的是已构建、已测、
+            # 含 0023 补丁的 158.0.8127.107，而不是顶层 nixpkgs 锁定出的另一个版本。
+            chromiumLoongWrapped = chromium.chromiumLoongWrapped;
           };
           modules = [
             ./configuration.nix
+            ./modules/desktop/chromium-loong.nix
             # 让 NixOS 自己实例化的 pkgs 也带上同一份修补（cpptrace 关单测、v2raya yarn 缓存走代理）
             { nixpkgs.overlays = buildFixes; }
           ] ++ extraModules;
