@@ -94,7 +94,7 @@ nix.settings = {
 | 事项 | 做法 | 状态 |
 |---|---|---|
 | 定时构建 | `loongarch64nix-publish.timer`（每日，Persistent）→ `cache-node/publish.sh`：跟随公开仓库 main（**不自动 `nix flake update`**，版本以仓库锁定的 nixpkgs 为准）→ 身份回填（笔记本与台式机各自的身份文件，台式机为 `/root/identity/desktop-identity.json`）→ 构建台式机（部署属性取自 `nixos/deploy-attr.txt`，2026-12-13 起不再构建并存备选 loongarch64-heavy）与笔记本两套闭包 → 签名写入文件缓存 → rsync 到 VPS（先数据后索引；有限次重试与指数退避，瞬时抖动不再让整晚发布失败） | 已上线（笔记本，2026-12-01 22:50） |
-| 垃圾回收 | `loongarch64nix-gc.timer`（每周日 05:00）→ `gc.sh`：store `--delete-older-than 30d`；缓存盘 > 35G 时按时间删最旧的 narinfo 与只被它引用的 NAR，再 `rsync --delete` 让 VPS 一致 | 已上线 |
+| 垃圾回收 | `loongarch64nix-gc.timer`（每周日 05:00，Persistent=yes，补跑同样受守卫约束）→ `gc.sh`：store `--delete-older-than 30d`；夜间构建进行中（锁被持有或任一夜间段单元 active/activating/reloading）会跳过并留日志，回收前把最近 48 小时成功的输出注册为 GC 根；缓存盘 > 35G 时按时间删最旧的 narinfo 与只被它引用的 NAR，再 `rsync --delete` 让 VPS 一致 | 已上线 |
 | 更新 / 重启 | `loongarch64nix-update.timer`（每周日 18:00、不补跑，2026-12-12 由 04:00 改，避开夜间构建窗口）→ `update.sh`：先把源码树对齐到 origin/main（与每日发布作业共用 align_src）并重新套用本地身份（apply-local-identity）后再检查，含克隆引导、部署树领先时跳过并告警、构建在跑（含重包实例）拒绝；切换失败经 OnFailure 接告警链路（2026-12-12 起，见 12-06 退出 4 教训）（源码即 publish 拉下来的仓库 + 身份回填），**只有内核变了才重启**；重启后 Wi-Fi（iwd）自动重连（docs/12 已验证） | **已停用（2026-12-12）**：周日 04:00 会与夜间构建第 1 段相撞（切换会重载单元、可能打断正在跑的构建段）；恢复办法见 `nixos/modules/cache-node.nix` 配置注释（注意 Persistent=true：错过触发时刻后重新启用会立刻补跑一次）；长期时段待定。机制描述保留（恢复后即为此行为） |
 | 安全门槛 | publish 在 `git reset --hard origin/main` 之前用 `git cat-file` 确认远端已含 `modules/laptop.nix` 等文件，update 在切换前做同样检查——公开仓库未推送笔记本模块前，两者都会中止（exit 2），避免切到没有 Wi-Fi 的系统 | 已上线；**公开仓库推送前夜间 publish 会安全中止** |
 | 依赖完整性 | 发布永远以闭包为单位（`nix copy` 自动带上依赖），`nix path-info --store https://… --all` 可抽检 | 由流程保证 |
@@ -174,8 +174,8 @@ nixpkgs 提供的包随每日 publish 跟随分支 HEAD 自动更新。架构、
 1. 本项目的机器（台式机/笔记本）在 `nixos/modules/nix.nix` 声明式设置 `narinfo-cache-negative-ttl = 60`
    ——「查不到」只记 60 秒。不取 0 的理由：本机每次构建都会拿上游没有的路径问我们的缓存，负缓存把这些
    询问留在本地；设 0 会让每次本地构建都为这批路径付出 VPS 往返。60 秒把陈旧窗口压到一分钟以内。
-   **生效时点**：配置已入库；笔记本由主理人安排切换、台式机搭下一次计划内切换——切换前这两台也仍是
-   默认 1 小时。**其他机器（外部用户）一直是默认 1 小时**，60 秒救不到他们。
+   **生效时点**：配置已入库；两台均已切换生效并实测（独立进程与守护进程两条路径都只缓存约 60 秒）——
+   **其他机器（外部用户）一直是默认 1 小时**，60 秒救不到他们。
 2. 三个发布脚本统一改成「**先推数据文件（nar/）、最后推索引文件（narinfo）**」（cache-node/publish.sh、
    cache-node/publish-artifact.sh、unstable-build/publish.sh）。这消除的是「拿到索引却拉不到数据」的
    报错窗口；**代价是新产物的索引要等数据全部传完才出现**——按脚本限速 450 KB/s，chromium 级（约 200 MB）
