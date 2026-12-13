@@ -19,7 +19,33 @@
       ./patches/abbs/0023-loongarch-is-mmap-syscall-set.patch
       # 0022 dropped: 158 原生 v8 loong64 后端已含更优修复（code-generator-loong64.cc:1433 实测）
     ];
-    chromiumLoong = pkgs.chromium.browser.overrideAttrs (o: { patches = (o.patches or []) ++ abbsPatches ++ [ ./patches/llvm10-loong64-emptydeps.patch ./patches/ffmpeg-config41.patch ./patches/abbs/dawn-cipd-loongarch.patch ./patches/xnnpack-loong64-riscv-scalar.patch ]; });
+    # 编译缓存（ccache）：nixpkgs 的 chromium 在 common.nix 里用
+    #   overrideCC llvmPackages.stdenv (llvmPackages.stdenv.cc.override { bintools })
+    # 自建 buildPlatformLlvmStdenv（lld 链接器），且用的是 pkgsBuildBuild.rustc.llvmPackages。
+    # 这里只替换 chromium 这个包的 pkgsBuildBuild（把 rustc 的 llvmPackages.stdenv.cc 包上 ccache），
+    # 不换包集 stdenv、不影响依赖与二进制缓存；其他包求值仍走原来的 pkgs。
+    # 用包集级 overlay 改 pkgsBuildBuild（chromium/default.nix 里 common.nix 经
+    # newScope chromium 调用，pkgsBuildBuild 由这个作用域的包集供给，包级 override 传不进去）。
+    ccachePkgs = pkgs.extend (final: prev: {
+      pkgsBuildBuild = prev.pkgsBuildBuild // {
+        rustc = prev.pkgsBuildBuild.rustc // {
+          llvmPackages = let l = prev.pkgsBuildBuild.rustc.llvmPackages; in l // {
+            stdenv = final.ccacheStdenv.override { cc = l.stdenv.cc; };
+          };
+        };
+      };
+    });
+    chromiumLoong = ccachePkgs.chromium.browser.overrideAttrs (o: {
+      patches = (o.patches or []) ++ abbsPatches ++ [ ./patches/llvm10-loong64-emptydeps.patch ./patches/ffmpeg-config41.patch ./patches/abbs/dawn-cipd-loongarch.patch ./patches/xnnpack-loong64-riscv-scalar.patch ];
+      # 缓存目录在构建机本地；只有在允许写它的构建方式下才真正生效（现实中需要
+      # `nix build --option sandbox false`，见 docs/18「编译缓存」：relaxed 沙箱仍只读，
+      # 默认沙箱看不到 /srv）。默认沙箱下 ccache 会因目录不可写回退为普通编译。
+      CCACHE_DIR = "/srv/chromium-ccache";
+      CCACHE_MAXSIZE = "50G";
+      CCACHE_BASEDIR = "/srv/chromium-build";
+      CCACHE_IGNOREOPTIONS = "-frandom-seed=*";
+      CCACHE_COMPRESS = "true";
+    });
     # chromiumGoogle 已摒弃：Human 2026-12-12 决定彻底放弃「带 Google 凭证的 chromium」（带凭证也达不到
     # Chrome 的登录体验）；今后只保留纯 Chromium（chromiumLoong，笔记本构建、经分发服务器分发、不带任何
     # 个人凭证），台式机默认浏览器是 Firefox。本仓库不再读取任何凭证文件或环境变量。

@@ -405,3 +405,27 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 - 自动收窗：构建单元的 OnSuccess/OnFailure 钩子触发恢复脚本（幂等）；机器重启后 /run 单元消失需按上节重建。
 - 验证：非 root headless **不带 --no-sandbox** 运行（预期不再有 seccomp 拒绝、dump-dom 正常）；通过后按
   docs/18 既有即时发布流程签名发布到缓存。
+
+## 18.11 编译缓存（ccache，2026-12-13）
+
+- **接在哪**：nixpkgs 的 chromium 在 `common.nix` 用 `overrideCC llvmPackages.stdenv (...)` 自建
+  `buildPlatformLlvmStdenv`（lld），其中 `llvmPackages` 来自 chromium 那个包集的 `pkgsBuildBuild`。
+  子 flake 用 `pkgs.extend` 只改这个包集的 `pkgsBuildBuild.rustc.llvmPackages.stdenv`
+  （换成 `ccacheStdenv.override { cc = 原 stdenv.cc; }`），并给 chromiumLoong 设
+  `CCACHE_DIR=/srv/chromium-ccache`、`CCACHE_MAXSIZE=50G`、`CCACHE_IGNOREOPTIONS="-frandom-seed=*"`。
+  已核对 chromium 派生的输入里出现 `ccache-links-wrapper-4.14.3`；未用 `replaceStdenv`，包集 stdenv 不动。
+- **范围**：原配方 dry-run 28 个待建；接缓存后仍 28 个，drv 清单只差 chromium 自身（gnrt 同哈希仅顺序不同）
+  ——依赖全部命中二进制缓存，不会因换编译器重编依赖。
+- **为什么 IGNOREOPTIONS**：Nix stdenv 给每条编译加按派生变化的 `-frandom-seed`，ccache 默认算进 key，
+  换派生必 miss；忽略后同一编译命令可命中（实测同一套 stdenv 的两个小 C 派生：h5 miss、h6 hit，
+  `Cacheable 13→15 / Hits 4→5 / Misses 9→10`）。
+- **沙箱现实（重要）**：默认 `sandbox=true` 的构建看不到 `/srv`；`--option sandbox relaxed` 实测仍只读；
+  `__sandboxMode = "disabled"` 这个派生属性在当前 Nix 上不生效（实测写入仍失败）；`__noChroot` 在
+  sandbox=true 下被直接拒绝。**只有 `nix build --option sandbox false`（root/trusted）能写
+  `/srv/chromium-ccache`**——这是安全让步：构建脚本可读写宿主文件系统，信任边界从 Nix 沙箱退到
+  “源码+nixpkgs 可信”。只在构建机临时关沙箱跑 Chromium，跑完立即恢复；不做 daemon 级持久改动。
+- **替代**：坚持沙箱开启时缓存留不下来（Nix 无派生级 relaxed 沙箱；构建后导出也无法用于下一次预取），
+  只能放弃跨次编译缓存。
+- **怎么用（构建机，root）**：`mkdir -p /srv/chromium-ccache`（已建，1777）；`CCACHE_DIR=... ccache -z`
+  清计数；`nix build --option sandbox false .#chromiumLoong`（子 flake 目录）；构建后 `ccache -s` 看命中。
+  默认沙箱构建仍能成功，只是 ccache 因目录不可写退化成普通编译。
