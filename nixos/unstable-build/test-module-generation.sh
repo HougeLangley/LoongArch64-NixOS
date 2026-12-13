@@ -20,7 +20,7 @@
 set -u
 DESKTOP="${DESKTOP:-root@192.168.50.14}"
 SSHOPTS="-o BatchMode=yes -o ConnectTimeout=10"
-SCRATCH=/root/dsh214-tmp
+SCRATCH="/root/dsh214-tmp-$$"
 
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "ok $PASS - $1"; }
@@ -59,18 +59,18 @@ cat > /tmp/dsh214-eval.sh <<'REMOTE'
 #!/usr/bin/env bash
 set -u
 export NIX_CONFIG="experimental-features = nix-command flakes"
-cd /root/dsh214-tmp/workspace/nixos
+cd ${SCRATCH:-/root/dsh214-tmp}/workspace/nixos
 for inst in build build-cont1 build-cont2 build-heavy; do
-  nix eval --raw ".#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-$inst\".script" > /root/dsh214-tmp/dsh214-script-$inst.txt
+  nix eval --raw ".#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-$inst\".script" > ${SCRATCH:-/root/dsh214-tmp}/dsh214-script-$inst.txt
 done
-nix eval --json ".#nixosConfigurations.loongarch64-laptop.config.systemd.timers" --apply "t: builtins.mapAttrs (_: v: { cal = v.timerConfig.OnCalendar or \"\"; pers = v.timerConfig.Persistent or null; }) t" > /root/dsh214-tmp/dsh214-timers.json
+nix eval --json ".#nixosConfigurations.loongarch64-laptop.config.systemd.timers" --apply "t: builtins.mapAttrs (_: v: { cal = v.timerConfig.OnCalendar or \"\"; pers = v.timerConfig.Persistent or null; }) t" > ${SCRATCH:-/root/dsh214-tmp}/dsh214-timers.json
 echo EVALDONE
-head -c 300 /root/dsh214-tmp/dsh214-timers.json 2>&1
+head -c 300 ${SCRATCH:-/root/dsh214-tmp}/dsh214-timers.json 2>&1
 echo
-ls /root/dsh214-tmp/ 2>&1
+ls ${SCRATCH:-/root/dsh214-tmp}/ 2>&1
 REMOTE
 scp -q /tmp/dsh214-eval.sh "$DESKTOP:$SCRATCH/dsh214-eval.sh"
-EVAL_OUT=$(ssh -o BatchMode=yes "$DESKTOP" "bash $SCRATCH/dsh214-eval.sh" 2>&1)
+EVAL_OUT=$(ssh -o BatchMode=yes "$DESKTOP" "SCRATCH=$SCRATCH bash $SCRATCH/dsh214-eval.sh" 2>&1)
 grep -q EVALDONE <<< "$EVAL_OUT" || { echo "远端求值失败"; printf '%s\n' "$(echo "$EVAL_OUT" | head -8)"; exit 1; }
 declare -A SCRIPT
 for inst in build build-cont1 build-cont2 build-heavy; do
@@ -92,7 +92,7 @@ for pair in "build:270" "build-cont1:240" "build-cont2:240"; do
   f="${SCRIPT[$inst]}"
   expect_in_wrapper "$inst" "$f" "UNSTABLE_BASE=/srv/unstable-build" "$inst 状态目录=/srv/unstable-build"
   expect_in_wrapper "$inst" "$f" "--budget-minutes $budget" "$inst 预算=$budget 分钟"
-ts_val=$(ssh -o BatchMode=yes "$DESKTOP" "cd /root/dsh214-tmp/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-$inst\".serviceConfig.TimeoutStartSec'" 2>/dev/null)
+ts_val=$(ssh -o BatchMode=yes "$DESKTOP" "cd ${SCRATCH}/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-$inst\".serviceConfig.TimeoutStartSec'" 2>/dev/null)
 [ "$ts_val" = "5h" ] && ok "$inst 硬超时=5h" || bad "$inst 硬超时=5h：异常 $ts_val"
   expect_in_wrapper "$inst" "$f" "UNSTABLE_NOTIFY=" "$inst 告警接线（UNSTABLE_NOTIFY）"
   expect_in_wrapper "$inst" "$f" "rc=\$?" "$inst 告警接线（trap ERR）"
@@ -119,7 +119,7 @@ RP_PY=$(ssh -o BatchMode=yes "$DESKTOP" "grep -oE '/nix/store/[a-z0-9]+-loongarc
 [ -n "$RP_PY" ] && ok "heavy run.py 为商店路径" || bad "heavy run.py 路径缺失"
 QH_REF=$(ssh -o BatchMode=yes "$DESKTOP" "grep -oE '/nix/store/[a-z0-9]+-loongarch64nix-unstable-queue-heavy[^ ]*' '$HF' | head -1")
 [ -n "$QH_REF" ] && ok "heavy 队列副本来自重包队列（商店路径含 queue-heavy）" || bad "heavy 队列副本来源未找到"
-HTS=$(ssh -o BatchMode=yes "$DESKTOP" "cd /root/dsh214-tmp/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-build-heavy\".serviceConfig.TimeoutStartSec'" 2>/dev/null)
+HTS=$(ssh -o BatchMode=yes "$DESKTOP" "cd ${SCRATCH}/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-build-heavy\".serviceConfig.TimeoutStartSec'" 2>/dev/null)
 [ "$HTS" = "5h" ] && ok "heavy 硬超时=5h（300 分钟）" || bad "heavy 硬超时异常：$HTS"
 # 跳过发布：包装脚本不得含发布步骤；保留用自己的台账
 if ssh -o BatchMode=yes "$DESKTOP" "grep -qF -e 'STEP=publish' $HF"; then
@@ -135,7 +135,7 @@ fi
 
 echo "== c3.5 段末发布独立单元断言（2026-12-13 加）=="
 # 生成 publish-segment 的脚本文本到远端工作目录（与其他实例同一求值方式）
-ssh -o BatchMode=yes "$DESKTOP" "cd /root/dsh214-tmp/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-publish-segment\".script' > $SCRATCH/dsh214-script-publish-segment.txt" || { echo "生成 publish-segment 脚本失败"; exit 1; }
+ssh -o BatchMode=yes "$DESKTOP" "cd ${SCRATCH}/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-publish-segment\".script' > $SCRATCH/dsh214-script-publish-segment.txt" || { echo "生成 publish-segment 脚本失败"; exit 1; }
 ssh -o BatchMode=yes "$DESKTOP" "test -s $SCRATCH/dsh214-script-publish-segment.txt" || { echo "publish-segment 脚本文本为空"; exit 1; }
 ok "publish-segment 单元脚本生成完成"
 # 三个常规段：不再内联发布，改为 --no-block 触发独立单元
@@ -158,7 +158,7 @@ for want in "publish-request.flag" "--queue-complete" "STEP=publish" "--rsync --
   expect_in_wrapper "publish-segment" "$PSF" "$want" "publish-segment 含 $want"
 done
 # 上界 6h（依据：50GiB ÷ 4MB/s ≈ 3.6h + 重试余量）
-PTS=$(ssh -o BatchMode=yes "$DESKTOP" "cd /root/dsh214-tmp/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-publish-segment\".serviceConfig.TimeoutStartSec'" 2>/dev/null)
+PTS=$(ssh -o BatchMode=yes "$DESKTOP" "cd ${SCRATCH}/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-publish-segment\".serviceConfig.TimeoutStartSec'" 2>/dev/null)
 [ "$PTS" = "6h" ] && ok "publish-segment 超时上界=6h" || bad "publish-segment 超时异常：$PTS"
 # 无定时器：服务单元由段脚本触发，不新增定时器（timers.expected 不变）
 if printf '%s' "$TIMER_JSON" | grep -qF 'publish-segment'; then

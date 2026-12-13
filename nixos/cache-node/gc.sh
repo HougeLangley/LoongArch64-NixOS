@@ -20,7 +20,7 @@ if fuser -s /srv/unstable-build/lock 2>/dev/null; then
   log "夜间构建进行中（/srv/unstable-build/lock 被持有），跳过本次回收"
   exit 0
 fi
-for unit in loongarch64nix-unstable-build loongarch64nix-unstable-build-cont1 loongarch64nix-unstable-build-cont2 loongarch64nix-unstable-build-heavy; do
+for unit in loongarch64nix-unstable-build loongarch64nix-unstable-build-cont1 loongarch64nix-unstable-build-cont2 loongarch64nix-unstable-build-heavy loongarch64nix-unstable-publish-segment; do
   state="$(systemctl show -p ActiveState --value "$unit.service" 2>/dev/null || true)"
   case "$state" in
     active|activating|reloading)

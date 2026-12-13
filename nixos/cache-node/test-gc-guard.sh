@@ -104,6 +104,10 @@ else bad "G4a（rc=$rc）"; fi
 if [ "$rc" = "0" ] && printf '%s' "$out" | grep -q "夜间构建进行中" && ! grep -q "GC_RAN" "$T/gc.log" 2>/dev/null; then
   ok "G4b heavy 段 activating：跳过"
 else bad "G4b（rc=$rc）"; fi
+: > "$T/gc.log"; GC_FUSER_HOLD=0 GC_UNIT_ACTIVATING="loongarch64nix-unstable-publish-segment" out=$(run_gc); rc=$?
+if [ "$rc" = "0" ] && printf '%s' "$out" | grep -q "夜间构建进行中" && ! grep -q "GC_RAN" "$T/gc.log" 2>/dev/null; then
+  ok "G4d 段末发布单元 activating：跳过"
+else bad "G4d（rc=$rc）"; fi
 : > "$T/gc.log"; GC_FUSER_HOLD=0 GC_UNIT_ACTIVATING="" GC_PATH="$T/bin-nofuser:$T/real" out=$(run_gc); rc=$?
 if [ "$rc" = "0" ] && printf '%s' "$out" | grep -q "无法判断夜间构建是否进行中" && ! grep -q "GC_RAN" "$T/gc.log" 2>/dev/null; then
   ok "G4c fuser 不在 PATH：跳过回收（宁可少回收一次）"
@@ -120,6 +124,7 @@ else bad "G5（guard=$guard_line gc=$gc_line）"; fi
 echo "== G7 静态断言：完整单元名、看 ActiveState（含 activating）、不用 is-active =="
 GCC="$(grep -vE '^[[:space:]]*#' "$GC")"
 if printf '%s\n' "$GCC" | grep -q "loongarch64nix-unstable-build-cont2" \
+   && printf '%s\n' "$GCC" | grep -q "loongarch64nix-unstable-publish-segment" \
    && ! printf '%s\n' "$GCC" | grep -qE '(^|[^-a-z])build-cont[12]' && ! printf '%s\n' "$GCC" | grep -q 'is-active' \
    && printf '%s\n' "$GCC" | grep -q 'ActiveState' && printf '%s\n' "$GCC" | grep -qE 'active\|activating\|reloading'; then
   ok "G7 完整单元名 + ActiveState（含 activating），无短名、无 is-active"
