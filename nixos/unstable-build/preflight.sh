@@ -482,6 +482,34 @@ else
   fi
 fi
 
+hr "J. 核心设备节点（只读；关沙箱构建曾损坏 /dev/null）"
+# 实况核对（2026-12-13 构建机）：全部为字符设备、666。devnull 事故（sandbox=false
+# 构建把它写成普通文件）后本段常态化检查；修复命令见 docs/18 §18.11。
+EXPECTED_DEVICES="null 1:3 zero 1:5 full 1:7 random 1:8 urandom 1:9 tty 5:0"
+dev_bad=0
+dev_out=$(rsh "for d in null zero full random urandom tty; do
+    stat -c '%n %t:%T %a' /dev/\$d 2>/dev/null || echo \"/dev/\$d MISSING\"
+  done" 2>/dev/null)
+set -- ${EXPECTED_DEVICES}
+while [ $# -ge 2 ]; do
+  name="$1"; want="$2"; shift 2
+  line=$(printf '%s\n' "$dev_out" | grep "^/dev/${name} " | head -1)
+  if [ -z "$line" ]; then
+    note "设备节点缺失：/dev/${name}（应为字符设备 $want 666）；修法见 docs/18 §18.11"; dev_bad=1
+  elif [ "$line" = "/dev/${name} MISSING" ]; then
+    note "设备节点缺失：/dev/${name}（应为字符设备 $want 666）；修法见 docs/18 §18.11"; dev_bad=1
+  else
+    got_ids=$(printf '%s\n' "$line" | awk '{print $2}')
+    got_perm=$(printf '%s\n' "$line" | awk '{print $3}')
+    if [ "$got_ids" != "$want" ]; then
+      note "设备节点 /dev/${name} 主/次设备号变了（实况 $got_ids，应为 $want）——疑似被普通文件替换或内核变更；修法（root）：rm /dev/${name} && mknod /dev/${name} c ${want%%:*} ${want##*:} && chmod 666 /dev/${name}"; dev_bad=1
+    elif [ "$got_perm" != "666" ]; then
+      note "设备节点 /dev/${name} 权限异常（实况 $got_perm，应为 666）——部分程序会写不进；修法（root）：chmod 666 /dev/${name}"; dev_bad=1
+    fi
+  fi
+done
+[ "$dev_bad" = 0 ] && ok "6 个核心设备节点（null/zero/full/random/urandom/tty）均为字符设备 666，与实况基线一致"
+
 hr "F. 结论"
 if [ "$ANOM" -gt 0 ]; then
   printf '结论：有 %d 项需注意 / %d 项异常（存在异常，非零退出）\n' "$NOTE" "$ANOM"

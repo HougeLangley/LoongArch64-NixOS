@@ -640,6 +640,38 @@ printf '✗ 不认识的参数：--tmp-tree\n' > "$T/desktop-check.out"; echo 3 
 out="$(run_pf "$TIMERS_BASE")"
 has "$out" "检查脚本还是旧版" "G13 旧脚本缺参数 → 说明等源码树对齐"
 
+echo "== J 核心设备节点（替身） =="
+cp "$T/bin/ssh" "$T/bin/ssh.innerJ"
+cat > "$T/bin/ssh" <<'JSH'
+#!/usr/bin/env bash
+if printf '%s' "$*" | grep -q "stat -c"; then
+  for d in null zero full random urandom tty; do
+    case "$d" in
+      null) ids="1:3";; zero) ids="1:5";; full) ids="1:7";;
+      random) ids="1:8";; urandom) ids="1:9";; tty) ids="5:0";;
+    esac
+    case "$J_MODE" in
+      missing-null) [ "$d" = null ] && { echo "/dev/$d MISSING"; continue; } ;;
+      wrong-major)  [ "$d" = null ] && { echo "/dev/$d 2:3 666"; continue; } ;;
+      wrong-perm)   [ "$d" = null ] && { echo "/dev/$d 1:3 644"; continue; } ;;
+    esac
+    echo "/dev/$d $ids 666"
+  done
+  exit 0
+fi
+exec "$(dirname "$0")/ssh.innerJ" "$@"
+JSH
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+export J_MODE=""; out="$(run_pf "$TIMERS_BASE")"; unset J_MODE
+has "$out" "6 个核心设备节点（null/zero/full/random/urandom/tty）均为字符设备 666" "J1 全部正常 → 一行正常"
+export J_MODE=missing-null; out="$(run_pf "$TIMERS_BASE")"; unset J_MODE
+has "$out" "设备节点缺失：/dev/null" "J2 缺失 → 注意"
+export J_MODE=wrong-major; out="$(run_pf "$TIMERS_BASE")"; unset J_MODE
+has "$out" "主/次设备号变了" "J3 设备号错 → 注意（含 mknod 修法）"
+export J_MODE=wrong-perm; out="$(run_pf "$TIMERS_BASE")"; unset J_MODE
+has "$out" "权限异常" "J4 权限错 → 注意"
+rm -f "$T/bin/ssh" && cp "$T/bin/ssh.innerJ" "$T/bin/ssh" && chmod +x "$T/bin/ssh"
+
 echo "== H 构建机两棵源码树 + 台式机一棵（替身） =="
 cp "$T/bin/ssh" "$T/bin/ssh.inner2"
 cat > "$T/bin/ssh" <<'HSH'
