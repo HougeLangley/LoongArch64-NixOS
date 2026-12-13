@@ -159,14 +159,10 @@ let
             # 本段无新编、且本段开始前队列就已完结 → 跳过发布与同步（不多跑一次 VPS 同步）
             OKSEG=$(python3 -c "import json; print(json.loads(open('${base}/segments.jsonl').readlines()[-1]).get('ok', 0))" 2>/dev/null || echo 1)
             if [ "$OKSEG" -gt 0 ] || [ "$ALREADY_COMPLETE" = "0" ]; then
-              STEP=publish
-              ${publish}
-              STEP=retention
-              python3 ${retentionPy} \
-                --state ${base}/state.jsonl \
-                --cache ${cfg.cacheDir} \
-                --days ${toString cfg.retentionDays} \
-                --rsync --vps ${cfg.vps}
+              # 发布与保留清理移出构建窗口（2026-12-13 加）：写标记后触发独立单元，
+              # 构建段的 5h 硬上限只管构建；--no-block 让段单元立刻收尾，不与发布互锁。
+              printf '%s\n' "segment=${toString segment} at $(date -u +%FT%TZ)" > ${base}/publish-request.flag
+              systemctl start --no-block loongarch64nix-unstable-publish-segment.service
             else
               echo "本段无新编的包且队列早已完结，跳过发布与同步"
             fi
@@ -282,6 +278,59 @@ in
     # 主段 + 两个接续段由同一生成器产生；主段名字与定时器保持不变
     systemd.services = {
       loongarch64nix-unstable-build = mkSegService (builtins.head segments);
+      # 段末增量发布与保留清理的独立单元（2026-12-13 加）：由段脚本结尾
+      # `systemctl start --no-block` 触发（写有 publish-request.flag 才干活）。
+      # 为什么独立：段单元 TimeoutStartSec=5h 是构建硬上限（预算 240 分钟 + 余量），
+      # 发布混在段里时，构建越久留给发布的时间越少，超时会把「已构建已签名」的
+      # 产物掐在半路（2026-12-13 第 2 段：构建 234 分钟后发布 66 分钟被杀，108 条
+      # 输出 107 条 narinfo 没上分发服务器）。独立后：
+      #   超时上界 6h，依据=全量缓存一次性发布 50 GiB ÷ publish.sh bwlimit
+      #   （默认 4096 KB/s ≈ 4 MB/s）≈ 3.6h + rsync 最多 3 次重试余量 → 6h；
+      #   常规增量（几十条 narinfo）数分钟完成；
+      #   互斥不并发：oneshot 运行中再 start 会被 systemd 排队合并，不会双写分发服务器；
+      #   不阻塞下一段构建：段脚本 --no-block 触发后立即收尾；
+      #   告警分类（stage=publish，退出码 3）与台账口径不变（复用同一 publish/retention）。
+      loongarch64nix-unstable-publish-segment = {
+        description = "NixOS-Unstable 段末增量发布与保留清理（构建窗口外独立执行）";
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        path = tools;
+        serviceConfig = {
+          Type = "oneshot";
+          Nice = 10;
+          IOSchedulingClass = "idle";
+          TimeoutStartSec = "6h";
+          ExecStopPost = mkStopPost { };
+        };
+        script = ''
+          set -Eeuo pipefail
+          export UNSTABLE_NOTIFY=${mkNotify { }}
+          export UNSTABLE_ALERT_WEBHOOK=${cfg.alertWebhook}
+          export UNSTABLE_ALERT_WEBHOOK_FILE=${cfg.alertWebhookFile}
+          install -d -m755 ${cfg.base}
+          FLAG=${cfg.base}/publish-request.flag
+          if [ ! -f "$FLAG" ]; then
+            echo "无发布请求（publish-request.flag 不存在），退出 0"
+            exit 0
+          fi
+          REV="$(${revResolve})"
+          if ! UNSTABLE_BASE=${cfg.base} python3 ${runPy} --rev "$REV" --queue-complete >/dev/null 2>&1; then
+            echo "队列未完结，移除标记退出（残缺批次不发布）"
+            rm -f "$FLAG"
+            exit 0
+          fi
+          STEP=publish
+          trap 'rc=$?; ${mkNotify { }} --stage "''${STEP:-publish}" --error "publish step failed (exit $rc)" --exit "$rc" || true; exit $rc' ERR
+          ${publish}
+          STEP=retention
+          python3 ${retentionPy} \
+            --state ${cfg.base}/state.jsonl \
+            --cache ${cfg.cacheDir} \
+            --days ${toString cfg.retentionDays} \
+            --rsync --vps ${cfg.vps}
+          rm -f "$FLAG"
+        '';
+      };
       # 重包实例（2026-12-12 加，重包单独排段的设计与落地）：4 小时级大包每周单独构建；独立状态目录、
       # 自己的重包队列；跳过发布与同步（产物已签名进共享缓存，常规段下次发布同步出去）；
       # 保留清理用自己的台账。预算 280 = telegram 历史最慢 259.8 + 20 余量；硬超时 300 分钟

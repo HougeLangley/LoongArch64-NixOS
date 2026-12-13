@@ -356,6 +356,15 @@ nix path-info --store https://loongarch64nix.homebrewloongarch64.site/cache-unst
 
 ### 15.6.2 构建脚本框架（关键逻辑，伪代码）
 
+> **段末发布与构建窗口分离（2026-12-13 加，随段末发布被 5h 硬超时掐掉的事故落地）**：
+> 段单元的 `TimeoutStartSec=5h` 只约束**构建步骤**；队列完结后的增量发布（publish.sh）与
+> 保留清理（retention.py --rsync --vps）由独立单元 `loongarch64nix-unstable-publish-segment.service`
+> 执行——段脚本结尾写 `publish-request.flag` 后 `systemctl start --no-block` 触发，段单元立刻收尾。
+> 独立单元上界 6h（依据：全量缓存 50 GiB ÷ publish.sh bwlimit 4 MB/s ≈ 3.6h + rsync 3 次重试余量；
+> 常规增量发布数分钟）。互斥不并发：oneshot 运行中再 start 由 systemd 排队合并，不会双写分发服务器；
+> 不阻塞下一段构建（--no-block）。告警分类（stage=publish、退出码 3「已构建已签名、未分发」）、
+> 重试与台账口径均不变。该单元无定时器（由段脚本触发），窗口暂停 5 支定时器清单不受影响。
+
 ```sh
 # run.sh —— 由 tmux 会话或 systemd 调用；单实例；断点续跑
 exec 9>/srv/unstable-build/lock; flock -n 9 || { echo "another run active"; exit 0; }

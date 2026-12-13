@@ -133,6 +133,40 @@ else
   bad "heavy 保留台账不是自己的"
 fi
 
+echo "== c3.5 段末发布独立单元断言（2026-12-13 加）=="
+# 生成 publish-segment 的脚本文本到远端工作目录（与其他实例同一求值方式）
+ssh -o BatchMode=yes "$DESKTOP" "cd /root/dsh214-tmp/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-publish-segment\".script' > $SCRATCH/dsh214-script-publish-segment.txt" || { echo "生成 publish-segment 脚本失败"; exit 1; }
+ssh -o BatchMode=yes "$DESKTOP" "test -s $SCRATCH/dsh214-script-publish-segment.txt" || { echo "publish-segment 脚本文本为空"; exit 1; }
+ok "publish-segment 单元脚本生成完成"
+# 三个常规段：不再内联发布，改为 --no-block 触发独立单元
+for inst in build build-cont1 build-cont2; do
+  f="${SCRIPT[$inst]}"
+  if ssh -o BatchMode=yes "$DESKTOP" "grep -qF -e 'systemctl start --no-block loongarch64nix-unstable-publish-segment.service' '$f'"; then
+    ok "$inst 段脚本以 --no-block 触发独立发布单元"
+  else
+    bad "$inst 段脚本未触发独立发布单元"
+  fi
+  if ssh -o BatchMode=yes "$DESKTOP" "grep -qF -e 'STEP=publish' '$f'"; then
+    bad "$inst 段脚本仍内联发布（应已移出）"
+  else
+    ok "$inst 段脚本不再内联发布"
+  fi
+done
+# 独立单元内容：标记门、队列完结复核、发布、保留同步都在
+PSF="$SCRATCH/dsh214-script-publish-segment.txt"
+for want in "publish-request.flag" "--queue-complete" "STEP=publish" "--rsync --vps"; do
+  expect_in_wrapper "publish-segment" "$PSF" "$want" "publish-segment 含 $want"
+done
+# 上界 6h（依据：50GiB ÷ 4MB/s ≈ 3.6h + 重试余量）
+PTS=$(ssh -o BatchMode=yes "$DESKTOP" "cd /root/dsh214-tmp/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-publish-segment\".serviceConfig.TimeoutStartSec'" 2>/dev/null)
+[ "$PTS" = "6h" ] && ok "publish-segment 超时上界=6h" || bad "publish-segment 超时异常：$PTS"
+# 无定时器：服务单元由段脚本触发，不新增定时器（timers.expected 不变）
+if printf '%s' "$TIMER_JSON" | grep -qF 'publish-segment'; then
+  bad "publish-segment 不应有定时器"
+else
+  ok "publish-segment 无定时器（由段脚本触发）"
+fi
+
 echo "== d. 反例：故意改坏重包副本（恢复发布步骤），断言检查会失败 =="
 ssh -o BatchMode=yes "$DESKTOP" "cp '$HF' $SCRATCH/broken-heavy && sed -i 's|STEP=retention|STEP=publish|' $SCRATCH/broken-heavy"
 neg_found=0
