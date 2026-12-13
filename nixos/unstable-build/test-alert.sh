@@ -167,6 +167,29 @@ rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 assert [r["class"] for r in rows]==["build","publish"], rows
 PY
 
+# F7 周更未就绪（weekly-readiness，退出 1）：独立类别，说明性告警
+base="$T/base-F7"; mkdir -p "$base"
+UNSTABLE_BASE="$base" UNSTABLE_ALERT_WEBHOOK="" UNSTABLE_ALERT_WEBHOOK_FILE="/nonexistent" \
+  bash "$NOTIFY" --stage weekly-readiness --pkg "夹具F7" --error "缺 6 个路径" --exit 1 >/dev/null 2>"$T/stderr-F7.log"
+grep -q '\[台式机周更未就绪\]' "$T/stderr-F7.log" && grep -q '周日照常会跳过本周' "$T/stderr-F7.log" \
+  && ok "F7 周更未就绪：标题与后果说明正确" || bad "F7 周更未就绪：文案不符"
+python3 - "$base/failures.jsonl" <<'PYCHK7' && ok "F7 台账 class=weekly-readiness" || bad "F7 台账 class 不符"
+import json,sys
+r=json.loads(open(sys.argv[1]).readlines()[-1])
+assert r["class"]=="weekly-readiness" and r["stage"]=="weekly-readiness", r
+PYCHK7
+# F8 无法判断（weekly-readiness，退出 2）：不冒充缺产物
+base="$T/base-F8"; mkdir -p "$base"
+UNSTABLE_BASE="$base" UNSTABLE_ALERT_WEBHOOK="" UNSTABLE_ALERT_WEBHOOK_FILE="/nonexistent" \
+  bash "$NOTIFY" --stage weekly-readiness --pkg "夹具F8" --error "分发服务器不可达" --exit 2 >/dev/null 2>"$T/stderr-F8.log"
+grep -q '\[台式机周更无法判断\]' "$T/stderr-F8.log" && ! grep -qE '缺 [0-9]+ 个路径' "$T/stderr-F8.log" \
+  && ok "F8 无法判断：标题正确、不报缺失数量" || bad "F8 无法判断：文案不符"
+python3 - "$base/failures.jsonl" <<'PYCHK8' && ok "F8 台账 class=weekly-readiness-unable" || bad "F8 台账 class 不符"
+import json,sys
+r=json.loads(open(sys.argv[1]).readlines()[-1])
+assert r["class"]=="weekly-readiness-unable", r
+PYCHK8
+
 echo ""
 echo "汇总：PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
