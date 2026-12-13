@@ -372,6 +372,59 @@ fi
 # G4 固定提醒
 ok "提醒：台式机上不做本地构建/编译——要编译到笔记本上做"
 
+hr "H. 构建机与台式机的源码树（只读）"
+# 构建机上有两棵源码树，职责不同，今天多次被混淆：
+#   部署树（放行脚本 gate.env 的 DEPLOY_FLAKE，默认 /root/nixos）：每次切换/对齐时更新；
+#   发布树（发布作业的源码树，默认 /srv/loongarch64nix-src）：只在每次发布作业运行时对齐。
+# 台式机只有一棵部署树（默认 /root/nixos-git）。这里把三棵都列出来（路径可配置）。
+DEPLOY_TREE_GIT="${DEPLOY_TREE_GIT:-/root/nixos}"
+PUBLISH_TREE_GIT="${PUBLISH_TREE_GIT:-/srv/loongarch64nix-src}"
+DESKTOP_TREE_GIT="${DESKTOP_TREE_GIT:-/root/nixos-git}"
+ID_PAT='(modules/users\.nix|nixos/configuration\.nix|modules/home\.nix|modules/desktop/gnome\.nix)'
+tree_head()    { local host="$1" p="$2" o; o=$(rsh_to "$host" "git -C '$p' rev-parse HEAD 2>/dev/null" 2>/dev/null); printf '%s' "$o" | head -c 12; }
+tree_origin()  { local host="$1" p="$2" o; o=$(rsh_to "$host" "timeout 20 git -C '$p' fetch --quiet origin main >/dev/null 2>&1 && git -C '$p' rev-parse origin/main 2>/dev/null" 2>/dev/null); printf '%s' "$o" | head -c 12; }
+tree_status_n() { local host="$1" p="$2" n; n=$(rsh_to "$host" "git -C '$p' status --porcelain 2>/dev/null | wc -l" 2>/dev/null); printf '%s' "${n:-0}"; }
+tree_id_n()     { local host="$1" p="$2" n; n=$(rsh_to "$host" "git -C '$p' status --porcelain 2>/dev/null | grep -cE '$ID_PAT'" 2>/dev/null); printf '%s' "${n:-0}"; }
+auto_switch_tonight() {
+  local line next e
+  line=$(printf '%s\n' "${TIMERS:-}" | grep 'loongarch64nix-update\.timer' | head -1)
+  [ -n "$line" ] || return 1
+  next=$(printf '%s' "$line" | awk '{print $1" "$2" "$3}')
+  e=$(date -d "$next" +%s 2>/dev/null) || return 1
+  [ "$e" -ge "$WIN_START_E" ] && [ "$e" -le "$WIN_END_E" ]
+}
+show_tree() {  # $1=标签 $2=主机 $3=路径；输出并设置 TREE_HEAD/TREE_ORIGIN
+  local label="$1" host="$2" path="$3" h o sn in
+  h=$(tree_head "$host" "$path"); TREE_HEAD="$h"
+  if [ -z "$h" ]; then note "$label 取不到提交（路径不存在或不是 git 仓库）：$path"; TREE_ORIGIN=""; return 1; fi
+  o=$(tree_origin "$host" "$path"); TREE_ORIGIN="$o"
+  sn=$(tree_status_n "$host" "$path"); in=$(tree_id_n "$host" "$path")
+  printf '  %s：%s  提交 %s  ' "$label" "$path" "$h"
+  if [ -z "$o" ]; then printf '与 origin/main：无法核对（fetch 失败或无 origin）'; elif [ "$h" = "$o" ]; then printf '与 origin/main：一致'; else printf '与 origin/main：不同（远端 %s）' "$o"; fi
+  printf '  工作区改动 %s 个文件（其中身份回填 %s 个）\n' "${sn:-0}" "${in:-0}"
+  return 0
+}
+show_tree "构建机·部署树（放行脚本用，切换/对齐时更新）" "$LAPTOP" "$DEPLOY_TREE_GIT"; ds=$?; DEPLOY_H="$TREE_HEAD"; DEPLOY_O="$TREE_ORIGIN"
+show_tree "构建机·发布树（发布作业用，发布时对齐）" "$LAPTOP" "$PUBLISH_TREE_GIT"; ps=$?; PUB_H="$TREE_HEAD"; PUB_O="$TREE_ORIGIN"
+if [ "$ds" = 0 ] && [ "$ps" = 0 ]; then
+  if [ "$DEPLOY_H" = "$PUB_H" ]; then
+    ok "两棵构建机源码树提交一致（$DEPLOY_H）"
+  else
+    ok "两棵构建机源码树提交不同（部署 $DEPLOY_H / 发布 $PUB_H）：发布树停在上一次发布的提交，下次发布对齐时前进——属预期"
+  fi
+fi
+if [ "$ds" = 0 ] && [ -n "$DEPLOY_O" ] && [ "$DEPLOY_H" != "$DEPLOY_O" ]; then
+  if auto_switch_tonight; then
+    note "部署树落后 origin/main（本地 $DEPLOY_H / 远端 $DEPLOY_O），而当晚有自动切换——切换前会先对齐"
+  else
+    ok "部署树与 origin/main 不同（本地 $DEPLOY_H / 远端 $DEPLOY_O），今晚无自动切换"
+  fi
+fi
+show_tree "台式机·部署树（只有一棵）" "$DESKTOP" "$DESKTOP_TREE_GIT"; des=$?; DESK_H="$TREE_HEAD"; DESK_O="$TREE_ORIGIN"
+if [ "$des" = 0 ] && [ -n "$DESK_O" ] && [ "$DESK_H" != "$DESK_O" ]; then
+  ok "台式机部署树与 origin/main 不同（本地 $DESK_H / 远端 $DESK_O）；首次启用前需要对齐，dry-build 前先核这一棵"
+fi
+
 hr "F. 结论"
 if [ "$ANOM" -gt 0 ]; then
   printf '结论：有 %d 项需注意 / %d 项异常（存在异常，非零退出）\n' "$NOTE" "$ANOM"

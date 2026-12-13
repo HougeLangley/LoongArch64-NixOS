@@ -19,6 +19,12 @@ lacks() { local out="$1" pat="$2" name="$3"
 
 T="$(mktemp -d)"; mkdir -p "$T/bin"
 # 夹具：固定的定时器清单（NEXT 列三段 + 单元名，模拟 list-timers 输出）
+TREE_DEPLOY_HEAD="${TREE_DEPLOY_HEAD:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+TREE_DEPLOY_ORIGIN="${TREE_DEPLOY_ORIGIN:-$TREE_DEPLOY_HEAD}"
+TREE_PUB_HEAD="${TREE_PUB_HEAD:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+TREE_PUB_ORIGIN="${TREE_PUB_ORIGIN:-$TREE_PUB_HEAD}"
+TREE_DESK_HEAD="${TREE_DESK_HEAD:-$TREE_DEPLOY_HEAD}"
+TREE_DESK_ORIGIN="${TREE_DESK_ORIGIN:-$TREE_DESK_HEAD}"
 FIX_NOW="2026-12-13 17:00"          # 注入的「现在」：周日 17:00（当夜 = 13 日 18:00 → 14 日 20:00）
 mk_timers() { printf '%s\n' "$1" > "$T/timers.txt"; }
 TIMERS_BASE='Sun 2026-12-13 00:00:00 UTC  -  - loongarch64nix-unstable-rev-check.timer
@@ -62,6 +68,24 @@ case "$*" in
   *queue-heavy*head*) echo ""; exit 0 ;;
   *heavy/queue.jsonl*) echo "telegram-here"; exit 0 ;;
   *"test -d /srv/unstable-build-heavy"*) echo "yes"; exit 0 ;;
+  *"/root/nixos/nixos"*)
+    case "$*" in
+      *"rev-parse"*HEAD*) echo "${D2_DEPLOY_HEAD:-d2dep1234}"; exit 0 ;;
+      *fetch*) exit "${D2_FETCH_RC:-0}" ;;
+      *"status --porcelain"*) echo " nixos/modules/users.nix"; exit 0 ;;
+      *"test -d"*) [ "${D2_DEPLOY_MISSING:-0}" = "1" ] && exit 1 || exit 0 ;;
+    esac
+    exit 0 ;;
+  *"/srv/loongarch64nix-src"*)
+    case "$*" in
+      *"rev-parse"*HEAD*) echo "${D2_PUBLISH_HEAD:-d2pub1234}"; exit 0 ;;
+      *fetch*) exit "${D2_FETCH_RC:-0}" ;;
+      *"status --porcelain"*) echo ""; exit 0 ;;
+      *"test -d"*) [ "${D2_PUBLISH_MISSING:-0}" = "1" ] && exit 1 || exit 0 ;;
+    esac
+    exit 0 ;;
+  *origin/main*) echo "${D2_ORIGIN:-d2dep1234}"; exit 0 ;;
+  *"rev-parse --git-dir"*) echo ".git"; exit 0 ;;
   *"diff -q"*) echo "diff"; exit 0 ;;
   *store_q*|"*queue.jsonl' 2>/dev/null"*) : ;;
   *check-desktop-closure.sh*) cat "__T__/desktop-check.out" 2>/dev/null; exit "$(cat "__T__/desktop-check.rc" 2>/dev/null || echo 0)" ;;
@@ -88,6 +112,12 @@ bash -n "$T/bin/ssh" || { echo "替身语法损坏，测试环境错误"; exit 9
 run_pf() {  # $1 = timers 内容；$2 = 可选的「现在」（缺省 FIX_NOW）
   mk_timers "$1"
   rm -rf "$T/tree"; mkdir -p "$T/tree"
+  printf '%s\n%s\n' "$TREE_DEPLOY_HEAD" "$TREE_DEPLOY_ORIGIN" > "$T/tree-deploy"
+  printf '%s\n%s\n' "$TREE_PUB_HEAD" "$TREE_PUB_ORIGIN" > "$T/tree-publish"
+  printf '%s\n%s\n' "$TREE_DESK_HEAD" "$TREE_DESK_ORIGIN" > "$T/tree-desktop"
+  printf '%s\n' "${TREE_DEPLOY_STATUS:-}" > "$T/tree-deploy-status"
+  printf '%s\n' "${TREE_PUB_STATUS:-}" > "$T/tree-publish-status"
+  printf '%s\n' "${TREE_DESK_STATUS:-}" > "$T/tree-desktop-status"
   ( cd "$T" && LAPTOP="fake@fake" PATH="$T/bin:$PATH" PREFLIGHT_NOW="${2:-$FIX_NOW}" \
       DISK_MIN_GB=5 "$GATE" 2>&1 )
 }
@@ -609,6 +639,50 @@ lacks "$out" "环境/用法问题" "G12b 不再误报成环境/用法问题"
 printf '✗ 不认识的参数：--tmp-tree\n' > "$T/desktop-check.out"; echo 3 > "$T/desktop-check.rc"
 out="$(run_pf "$TIMERS_BASE")"
 has "$out" "检查脚本还是旧版" "G13 旧脚本缺参数 → 说明等源码树对齐"
+
+echo "== H 构建机两棵源码树 + 台式机一棵（替身） =="
+cp "$T/bin/ssh" "$T/bin/ssh.inner2"
+cat > "$T/bin/ssh" <<'HSH'
+#!/usr/bin/env bash
+tree() { case "$*" in *"/srv/loongarch64nix-src"*) echo publish;; *"/root/nixos-git"*) echo desktop;; *) echo deploy;; esac; }
+case "$*" in
+  *"rev-parse origin/main"*) t=$(tree "$*"); tail -1 "__T__/tree-$t"; exit 0 ;;
+  *"rev-parse HEAD"*) t=$(tree "$*"); head -1 "__T__/tree-$t"; exit 0 ;;
+  *"fetch"*) exit 0 ;;
+  *"status --porcelain"*) t=$(tree "$*"); cat "__T__/tree-$t-status" 2>/dev/null; exit 0 ;;
+  *) exec "$(dirname "$0")/ssh.inner2" "$@" ;;
+esac
+HSH
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+
+TREE_DEPLOY_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa TREE_DEPLOY_ORIGIN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+TREE_PUB_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa TREE_PUB_ORIGIN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+TREE_DESK_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa TREE_DESK_ORIGIN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "两棵构建机源码树提交一致" "H1 两棵树一致 → 正常 + 一致说明"
+has "$out" "台式机·部署树（只有一棵）" "H1b 台式机那棵单独列出"
+
+TREE_DEPLOY_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb TREE_DEPLOY_ORIGIN=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+TREE_PUB_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa TREE_PUB_ORIGIN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+TREE_DESK_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb TREE_DESK_ORIGIN=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+out="$(run_pf "$TIMERS_BASE")"
+has "$out" "两棵构建机源码树提交不同（部署 bbbbbbbbbbbb / 发布 aaaaaaaaaaaa）" "H2 两棵树不同 → 说明"
+has "$out" "发布树停在上一次发布的提交，下次发布对齐时前进——属预期" "H2b 写明属预期"
+
+TREE_PUB_HEAD="" TREE_PUB_ORIGIN="" out="$(run_pf "$TIMERS_BASE")"
+has "$out" "发布树（发布作业用，发布时对齐） 取不到提交" "H3 发布树取不到 → 注意"
+has "$out" "路径不存在或不是 git 仓库" "H3b 说明取不到原因"
+
+export TREE_DEPLOY_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa TREE_DEPLOY_ORIGIN=ffffffffffffffffffffffffffffffffffffffff
+export TREE_PUB_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa TREE_PUB_ORIGIN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+export TREE_DESK_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa TREE_DESK_ORIGIN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+out="$(run_pf "$TIMERS_BASE
+Sun 2026-12-13 19:00:00 UTC  -  - loongarch64nix-update.timer")"
+unset TREE_DEPLOY_HEAD TREE_DEPLOY_ORIGIN TREE_PUB_HEAD TREE_PUB_ORIGIN TREE_DESK_HEAD TREE_DESK_ORIGIN
+printf 'H4OUT\n%s\n' "$out" > /tmp/h4out.txt
+has "$out" "部署树落后 origin/main" "H4 部署树落后 + 当晚自动切换 → 注意"
+has "$out" "当晚有自动切换" "H4b 写明切换前会先对齐"
+
 
 echo
 echo "通过 $pass 项，失败 $fail 项"

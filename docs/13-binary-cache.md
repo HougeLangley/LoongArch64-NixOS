@@ -45,6 +45,7 @@ nix path-info --store https://loongarch64nix.homebrewloongarch64.site/cache /nix
 
 - **台式机身份文件**：默认笔记本上的 `/root/identity/desktop-identity.json`（可用 `PUBLISH_DESKTOP_IDENTITY` 改）。root 专用、权限 600；只放两台机器本地，**不进仓库、不进证据、不在日志里回显内容**。
 - **笔记本身份文件**：`/root/identity/identity.json`（`IDENTITY` 可改），只用于笔记本自己的闭包。
+- **构建机的两棵源码树（别混）**：**部署树**是放行脚本 `gate.env` 的 `DEPLOY_FLAKE`（构建机 `/root/nixos/nixos`，台式机 `/root/nixos-git/nixos`），每次切换前的 sync/对齐更新它；**发布树** `/srv/loongarch64nix-src` 只在发布作业运行时对齐。两棵提交不同是正常的（发布树停在上一次发布的提交，下次发布前进）；台式机只有一棵部署树。预检会同时列出三棵树的 HEAD、是否等于 origin/main 与工作区改动数。
 - **发布顺序**（`cache-node/publish.sh`）：对齐源码树 → 恢复身份相关文件到 origin/main（断言恢复后无本地改动）→ 套台式机身份并断言用户名/公钥条数一致 → 构建台式机配置（`loongarch64`，由 `nixos/deploy-attr.txt` 给出）→ 再恢复主线 → 套笔记本身份并校验 → 构建 laptop → 签名 → rsync → 发布后完整性断言。套台式机身份时不允许残留笔记本的公钥；发布结束前断言源码树是笔记本身份。
 - **台式机闭包产物断言**：构建完台式机闭包后检查 `etc/ssh/authorized_keys.d/<用户>` 存在且公钥条数等于台式机身份文件里的条数，并拒绝残留占位用户 `user` 的公钥文件；不符则不签名、不发布（退出码 3）。**不用 `etc/passwd` 判断用户名**——NixOS 的 `/etc/passwd` 由激活脚本在切换时生成，不在系统闭包里；用户名是否进了用户表以源码树 `users.nix` 的断言为准（发布脚本里已做）。
 - **属性名的唯一出处**：`nixos/deploy-attr.txt`（内容 `loongarch64`）。发布脚本、完整性校验、放行脚本的 `DEPLOY_ATTR` 默认值、周更单元的 `FLAKE_ATTR`、文档都以它为准；发布作业在构建前断言「放行脚本默认值」「周更脚本默认值」与它一致，周更单元文件落地后还必须引用同一个文件，不一致直接失败并说明是谁不一致。`loongarch64-heavy` 是 Hyprland/Caelestia 的并存备选（台式机不部署它）；从 2026-12-13 起发布作业只发布 `loongarch64`，不再更新 heavy 的产物（旧产物留在缓存里，理由：台式机实际装的是 `loongarch64`，继续构建并存备选会每天多花构建时间且没人消费）。
@@ -102,6 +103,10 @@ nix.settings = {
 笔记本模块与脚本都在公开仓库里：`nixos/modules/laptop.nix`（主机名、Wi-Fi、rtw89、关 greetd）、`nixos/modules/cache-node.nix`、`nixos/cache-node/{publish,gc,update}.sh`，
 flake 输出 `nixosConfigurations.loongarch64-laptop`。脚本用 `builtins.readFile` 内联进 store——flake 的 git 复制对意向添加（`git add -N`）的文件不稳定，引用源码树路径会拿到旧内容（实测）。
 笔记本当前运行 `ypishk6q…`（2026-12-01 22:50 切换，SSH 不断、缓存盘挂载、greetd 移除、三个 timer 就位、`is-system-running` = running）。
+
+## 13.6b 构建机的两棵源码树（不要混）
+
+构建机（笔记本）上有两棵：**部署树** `/root/nixos/nixos`（放行脚本 gate.env 的 DEPLOY_FLAKE）每次切换/对齐时更新到最新主线；**发布树** `/srv/loongarch64nix-src` 只在每日发布作业运行时对齐。两棵提交不同属预期——发布树停在上一次发布的提交，预检 H 段会分别显示并注明。台式机只有一棵部署树（`/root/nixos-git`）。
 
 ## 13.7 验证记录
 
