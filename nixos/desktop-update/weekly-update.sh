@@ -55,17 +55,30 @@ human_active() {
     [ "$age" -lt "$IDLE_GRACE_SEC" ] && echo active
   done | grep -q active
 }
-missing_paths() {  # 台式机侧缺产物探测：dry-build 的「will be built」一节（只读）
-  # 真实输出在待建一节后还有「paths will be fetched」一节（待取路径格式相同、两节间无空行）。
-  # 待取路径能从分发服务器取到，不算缺失——只取两节标题之间的行。
-  if [ -n "$DRY_LIST" ]; then printf '%s\n' "$DRY_LIST"; return 0; fi
-  local out rc
-  out=$(NIX_CONFIG="experimental-features = nix-command flakes" nixos-rebuild dry-build --flake "$DEPLOY_TREE#$FLAKE_ATTR" 2>&1); rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf '%s\n' '__EVAL_FAILED__'   # 求值失败（如分发服务器不可达）：按「无法判断」处理，不能当成「齐全」
+missing_paths() {  # 台式机侧缺产物探测：路径级判据（2026-12-13 修订，替代派生级 will be built 清单）
+  # 做法：先求目标闭包的 store 路径，再 nix build --dry-run <闭包路径>（给路径不给派生）。
+  # 输出含「don't know how to build these paths」→ 其下路径即缺失（会落到本地编译）；
+  # 只有「paths will be fetched」（能从分发服务器取）不算缺失。
+  # 旧判据（派生级清单）对没从头构建过的机器永远非空：187 个禁止替代的小件不在运行时
+  # 闭包里、32 个可替代的系统级派生输出都在分发服务器上——计数与「会不会本地编译」无关。
+  # 求值或查询失败 → __EVAL_FAILED__（无法判断），绝不当作齐全。
+  if [ -n "$DRY_LIST" ]; then
+    [ "$DRY_LIST" = "__COMPLETE__" ] && return 0   # 测试注入：明确「齐全」
+    printf '%s\n' "$DRY_LIST"; return 0
+  fi
+  local closure out rc
+  closure=$(NIX_CONFIG="experimental-features = nix-command flakes" nix eval --raw \
+    "$DEPLOY_TREE#nixosConfigurations.$FLAKE_ATTR.config.system.build.toplevel" 2>/dev/null) || {
+    printf '%s\n' '__EVAL_FAILED__'; return 0
+  }
+  [ -n "$closure" ] || { printf '%s\n' '__EVAL_FAILED__'; return 0; }
+  out=$(NIX_CONFIG="experimental-features = nix-command flakes" nix build --dry-run --no-link "$closure" 2>&1); rc=$?
+  if printf '%s\n' "$out" | grep -q "don't know how to build these paths"; then
+    printf '%s\n' "$out" | sed -n "/don't know how to build these paths/,\$p" | grep -E '^[[:space:]]+/nix/store/' || true
     return 0
   fi
-  printf '%s\n' "$out" | awk '/will be built:/{f=1; next} f && (/^this .* will be |^these .* will be |^$/){f=0} f && /^  \/nix\/store\/.*\.drv$/' || true
+  [ "$rc" -ne 0 ] && { printf '%s\n' '__EVAL_FAILED__'; return 0; }
+  return 0
 }
 
 mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true

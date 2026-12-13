@@ -127,37 +127,35 @@ desktop_weekly_window() {  # 台式机更新窗口：每周日 00:00–08:00（�
   [ "$dow" = "7" ] && [ "$hh" -ge 0 ] && [ "$hh" -lt 8 ]
 }
 
-check_desktop_substitutable() {  # 台式机切换前：nix build --dry-run 列出需要本地构建的包
-  # 返回 0=全部可替代（不需本地构建）；1=需要本地构建（已打印清单）；2=无法判断（保守拒绝）
-  local out rc built names b drv
-  out="$(NIX_CONFIG="${NIX_CONFIG:-} experimental-features = nix-command flakes" nix build --dry-run --no-link \
-        "$DEPLOY_FLAKE#nixosConfigurations.$DEPLOY_ATTR.config.system.build.toplevel" 2>&1)"
+check_desktop_substitutable() {  # 台式机切换前：路径级判据（2026-12-13 修订，替代派生级 will be built 清单）
+  # 返回 0=全部路径已有本机或可从分发服务器取到；1=有路径缺失（已打印清单）；2=无法判断（保守拒绝）
+  # 做法：先求目标闭包的 store 路径，再 nix build --dry-run <闭包路径>（给路径不给派生）：
+  # rc=0 且输出不含「don't know how to build these paths」→ 放行；含该句 → 其下路径会落到本地编译，拒绝；
+  # rc≠0（求值失败/分发服务器不可达）→ 无法判断，保守拒绝。
+  # 旧判据（派生级 will be built 清单）对没从头构建过的机器永远非空：187 个禁止替代的小件不在
+  # 运行时闭包里、32 个可替代的系统级派生输出都在分发服务器上——会把本不需要构建的切换误判拒绝。
+  local out rc closure missing n
+  closure="$(NIX_CONFIG="${NIX_CONFIG:-} experimental-features = nix-command flakes" nix eval --raw \
+        "$DEPLOY_FLAKE#nixosConfigurations.$DEPLOY_ATTR.config.system.build.toplevel" 2>/dev/null)"
+  if [ -z "$closure" ]; then
+    echo "✗ 无法求目标闭包路径（nix eval 失败）：脚本无法确认这次切换会不会落到本地编译，按保守拒绝。" >&2
+    return 2
+  fi
+  out="$(NIX_CONFIG="${NIX_CONFIG:-} experimental-features = nix-command flakes" nix build --dry-run --no-link "$closure" 2>&1)"
   rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "✗ 无法完成可替代性检查（nix build --dry-run 失败）：脚本无法确认这次切换会不会落到本地编译，按保守拒绝。" >&2
     printf '%s\n' "$out" | grep -vE '^warning: Git tree' | tail -n 8 | sed 's/^/  /' >&2
     return 2
   fi
-  built="$(printf '%s\n' "$out" | awk '
-    /will be built:/ { inb=1; next }
-    inb && /^[[:space:]]*\/nix\/store\/[^ ]*\.drv[[:space:]]*$/ { print $1; next }
-    inb && /^[[:space:]]*$/ { inb=0 }
-    { if (inb && $0 !~ /^[[:space:]]*\/nix\/store\//) inb=0 }
-  ')"
-  [ -n "$built" ] || return 0
-  names=""
-  while IFS= read -r drv; do
-    [ -n "$drv" ] || continue
-    b="$(basename "$drv")"
-    b="${b%.drv}"
-    b="${b#*-}"
-    names="$names$b"$'\n'
-  done <<< "$built"
-  names="$(printf '%s' "$names" | sort -u | paste -sd '、' -)"
-  echo "✗ 拒绝切换：台式机不允许本地编译，但目标闭包里有需要本地构建的产物。" >&2
-  echo "  分发服务器尚无这些产物：本周不更新，等下周。清单（按包名聚合）：$names" >&2
-  echo "  处理：先在笔记本上补齐/重新发布这些产物，再在周日窗口内切换。" >&2
-  return 1
+  if printf '%s\n' "$out" | grep -q "don't know how to build these paths"; then
+    missing="$(printf '%s\n' "$out" | sed -n "/don't know how to build these paths/,\$p" | grep -cE '^[[:space:]]*/nix/store/')"
+    echo "✗ 拒绝切换：有 $missing 条运行时路径本机与分发服务器都没有（会落到本地编译）。清单（前 20 条）：" >&2
+    printf '%s\n' "$out" | sed -n "/don't know how to build these paths/,\$p" | grep -E '^[[:space:]]*/nix/store/' | head -20 | sed 's/^/  /' >&2
+    echo "  处理：先在笔记本上补齐/重新发布这些产物，再在周日窗口内切换。" >&2
+    return 1
+  fi
+  return 0
 }
 
 # ---- 放行记录：每行  时间<TAB>闭包<TAB>执行人<TAB>状态<TAB>备注 ----
@@ -592,6 +590,8 @@ cmd_switch() {
     check_desktop_substitutable; subs_rc=$?
     if [ "$subs_rc" -ne 0 ]; then
       logf switch refused_local_build "$target" "rc=$subs_rc"
+      # 1=路径级缺失（有明确清单）；2=无法判断（保守拒绝）——退出码区分两种拒绝
+      [ "$subs_rc" = "1" ] && exit 1
       exit 2
     fi
     echo "✓ 可替代性检查通过：目标闭包不需要本地构建（分发服务器产物齐全，或本机已经具备）"

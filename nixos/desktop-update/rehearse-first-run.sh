@@ -121,6 +121,29 @@ cat > "$WORK/bin/curl" <<'CSH'
 echo "curl $*" >> "${CURL_CALLS:?CURL_CALLS 必须设置}"
 exit 0
 CSH
+# nix：路径级判据的替身——eval 给固定闭包路径；build --dry-run 按 NIXBUILD_MODE（默认 complete=只有待取）
+cat > "$WORK/bin/nix" <<'NXSH'
+#!/usr/bin/env bash
+if [ "$1" = "eval" ]; then
+  echo "/nix/store/rehearse-closure-nixos-system-test"
+  exit 0
+fi
+if [ "$1" = "build" ]; then
+  case "${NIXBUILD_MODE:-complete}" in
+    missing)
+      echo "error: some paths would require local builds; these paths don't know how to build these paths:"
+      i=0
+      while [ "$i" -lt "${MISSING_N:-2}" ]; do echo "  /nix/store/missing-$i"; i=$((i+1)); done
+      exit 0;;
+    *)
+      echo "these 38 paths will be fetched (570.0 MiB download, 1.5 GiB unpacked):"
+      i=0
+      while [ "$i" -lt 38 ]; do echo "  /nix/store/fetched-$i"; i=$((i+1)); done
+      exit 0;;
+  esac
+fi
+echo "rehearse nix: 未知调用 $*"; exit 2
+NXSH
 # systemctl：HEALTH_FAIL=1 时健康检查不过（系统未 running 且显示管理器不在），否则全部正常
 cat > "$WORK/bin/systemctl" <<'SCSH'
 #!/usr/bin/env bash
@@ -186,6 +209,7 @@ launch_unit() {  # $1=单元名  $2=日志文件（--wait 不能与定时形式�
     --setenv=REBUILD_LOG="$WORK/switch-args.log" \
     --setenv=WEBHOOK_FILE="$WORK/no-webhook" \
     --setenv=CURL_CALLS="$WORK/curl-calls.log" \
+    --setenv=NIXBUILD_MODE="${NIXBUILD_MODE:-complete}" \
     --setenv=PATH="$WORK/bin:/run/current-system/sw/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     bash -c 'install -D -m 755 "$0" "$1" && exec bash "$1"' \
     "$WEEKLY_UPDATE" "$SNAP" || { echo "✗ systemd-run: $*"; return 1; }

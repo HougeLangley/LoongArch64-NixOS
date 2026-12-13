@@ -33,10 +33,6 @@ if printf "%s" "$*" | grep -q "systemd.timers"; then cat "$TIMERS_JSON" 2>/dev/n
 if [ "$1" = "build" ]; then
   touch __T__/dryrun-called
   printf '%s\n' "$*" > __T__/dryrun-args
-  if ! printf '%s' "$*" | grep -q "nixosConfigurations\."; then
-    echo "fake nix: build 目标缺 nixosConfigurations 前缀：$*" >&2
-    exit 1
-  fi
   [ -s "__T__/dryrun.rc" ] && exit "$(cat "__T__/dryrun.rc")"
   cat "__T__/dryrun.out" 2>/dev/null
   exit 0
@@ -585,20 +581,22 @@ F2="/nix/store/ffffffffffffffffffffffffffffffff-nixos-system-test-F"
 eval_is "$F2"
 "$GATE" release --closure "$F2" --operator 甲 --accept-timer-catchup >/dev/null 2>&1
 cat > "$T/dryrun.out" <<'EOF'
-these 2 derivations will be built:
-  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-qq-3.2.35.drv
-  /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-wechat-4.1.13.drv
+these 38 paths will be fetched (570.0 MiB download, 1.5 GiB unpacked):
+  /nix/store/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-fetchable-a
 
+error: some paths would require local builds; these paths don't know how to build these paths:
+  /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-qq-3.2.35
+  /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-wechat-4.1.13
 EOF
 out="$(DEPLOY_KIND=desktop DEPLOY_WINDOW_NOW="$SUN_0100" "$GATE" switch --operator 甲 --accept-timer-catchup --dry-run 2>&1)"; rc=$?
-check "TS1 需本地构建：拒绝" 2 "$rc"
-has "$out" "需要本地构建" "说明需要本地构建"
-has "$out" "本周不更新，等下周" "提示本周不更新"
+check "TS1 路径级缺失：拒绝" 1 "$rc"
+has "$out" "会落到本地编译" "说明会落到本地编译"
+has "$out" "先在笔记本上补齐/重新发布这些产物" "提示补齐产物后窗口内切换"
 has "$out" "qq-3.2.35" "清单含 qq 包名"
 has "$out" "wechat-4.1.13" "清单含 wechat 包名"
 [ -e "$T/dryrun-called" ] && ok "确实做了 dry-run 检查" || bad "没做 dry-run 检查"
-grep -qF "nixosConfigurations.loongarch64.config.system.build.toplevel" "$T/dryrun-args" \
-  && ok "可替代性检查用的是 nixosConfigurations 下的目标闭包属性" || bad "可替代性检查的 dry-run 目标属性不对"
+grep -qF "$F2" "$T/dryrun-args" \
+  && ok "可替代性检查的 dry-run 目标是求值出的闭包路径（先 eval 后按路径判据）" || bad "dry-run 目标不是求值出的闭包路径"
 [ -e "$T/nixos-rebuild-called" ] && bad "TS1 拒绝了却执行了切换" || ok "TS1 没有执行切换"
 aud "action=switch.*result=refused_local_build"
 # dry-run 本身失败：不能当成「可替代」，保守拒绝

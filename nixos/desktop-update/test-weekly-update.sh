@@ -147,6 +147,37 @@ SCSH
   fi
   chmod +x "$T/bin/systemctl"
 }
+write_nix_stub() {  # 路径级判据的 nix 替身：eval 给闭包路径；build --dry-run 按 NIXBUILD_MODE 输出
+  # complete=只有待取（判齐全）；missing=含 don't know how to build these paths + MISSING_N 条路径；queryfail=查询失败（rc1 无该句）
+  cat > "$T/bin/nix" <<NXSH
+#!/usr/bin/env bash
+if [ "\$1" = "eval" ]; then
+  [ "\${NIX_EVAL_FAIL:-0}" = "1" ] && { echo "nix eval failed" >&2; exit 1; }
+  echo "/nix/store/rehearse-closure-nixos-system-test"
+  exit 0
+fi
+if [ "\$1" = "build" ]; then
+  case "\${NIXBUILD_MODE:-complete}" in
+    missing)
+      echo "warning: …"
+      echo "error: some paths would require local builds; these paths don't know how to build these paths:"
+      i=0
+      while [ "\$i" -lt "\${MISSING_N:-1}" ]; do echo "  /nix/store/missing-\$i"; i=\$((i+1)); done
+      exit 0;;
+    queryfail)
+      echo "error: unable to download 'https://…': HTTP error 503" >&2
+      exit 1;;
+    *)
+      echo "these 12 paths will be fetched (12.3 MiB download, 30.1 MiB unpacked):"
+      i=0
+      while [ "\$i" -lt 12 ]; do echo "  /nix/store/fetched-\$i"; i=\$((i+1)); done
+      exit 0;;
+  esac
+fi
+echo "fake nix: 未知调用 \$*"; exit 2
+NXSH
+  chmod +x "$T/bin/nix"
+}
 write_nixos_rebuild_evalfail() {  # dry-build 求值失败替身（分发服务器不可达等）
   cat > "$T/bin/nixos-rebuild" <<NRSH
 #!/usr/bin/env bash
@@ -163,6 +194,7 @@ run_weekly() {
       CHECK_IDENTITY="$HERE/../scripts/check-identity-before-switch.sh" \
       IDENTITY_JSON="$T/identity.json" DEPLOY_TREE="$T/repo/nixos" FLAKE_ATTR="loongarch64" DRY_LIST="" \
       PROBE_RETRY_SEC=1 STATUS_FILE="$T/status" WEEKLY_AUDIT_LOG="$T/audit.log" \
+      NIXBUILD_MODE="${NIXBUILD_MODE:-complete}" MISSING_N="${MISSING_N:-1}" NIX_EVAL_FAIL="${NIX_EVAL_FAIL:-0}" \
       bash "$SCRIPT" 2>&1 )
 }
 
@@ -221,7 +253,7 @@ lacks "$out" "本周因 Human 在用" "W3 空闲超宽限不算在用"
 echo "== W4 缺产物持续到窗口截止：跳过并报告（定案 2 反例） =="
 write_date_seq Sun 7 0 7 8 8 8 8
 set_session c1 wayland yes no yes 3600
-write_nixos_rebuild_seq "3 3 3"
+write_nix_stub; NIXBUILD_MODE=missing MISSING_N=3
 out="$(run_weekly)"; rc=$?
 check "W4 缺产物且截止退出 0" 0 "$rc"
 has "$out" "本周因缺产物未更新" "W4 报告缺产物未更新"
@@ -262,7 +294,7 @@ set_identified_tree
 echo "== W7 发布作业未成功（持续缺产物）→ 不更新并报告（定案 2 反例） =="
 write_date_seq Sun 7 0 7 8 8
 set_session c1 wayland yes no yes 3600
-write_nixos_rebuild_seq "2 2 2"
+write_nix_stub; NIXBUILD_MODE=missing MISSING_N=2
 out="$(run_weekly)"; rc=$?
 has "$out" "本周因缺产物未更新" "W7 按定案不更新并报告"
 assert_state skipped_missing "W7" "missing_count=2"
@@ -281,6 +313,7 @@ echo "== W8 全部就绪：走到切换且命令带 --max-jobs 0 =="
 write_date_seq Sun 7 0 7
 set_session c1 wayland yes no yes 3600; write_align 0
 write_nixos_rebuild_seq "0" 1
+write_nix_stub; NIXBUILD_MODE=complete
 write_systemctl ok
 out="$(run_weekly)"; rc=$?
 check "W8 全部就绪退出 0" 0 "$rc"
@@ -308,7 +341,8 @@ assert_state skipped_in_use "W3b"
 echo "== W9 发布齐全常态（0 待建 + 12 待取）：必须判齐全并切换（反例：待取不算缺失） =="
 write_date_seq Sun 7 0 7
 set_session c1 wayland yes no yes 3600; write_align 0
-write_nixos_rebuild_seq "0" 1   # 0 待建；替身固定再打 12 条待取路径
+write_nixos_rebuild_seq "0" 1
+write_nix_stub; NIXBUILD_MODE=complete   # 路径级：只有待取 = 齐全
 write_systemctl ok
 out="$(run_weekly)"; rc=$?
 check "W9 仅待取退出 0" 0 "$rc"
@@ -320,7 +354,7 @@ assert_state updated "W9" "generation="
 echo "== W10 dry-build 求值失败：无法判断 → 跳过不切（反例） =="
 write_date_seq Sun 7 0 7
 set_session c1 wayland yes no yes 3600; write_align 0
-write_nixos_rebuild_evalfail
+write_nix_stub; NIX_EVAL_FAIL=1
 out="$(run_weekly)"; rc=$?
 check "W10 求值失败退出 0" 0 "$rc"
 has "$out" "无法判断" "W10 求值失败如实说明"
@@ -332,6 +366,7 @@ echo "== W11 切换后健康检查失败：自动回滚（反例） =="
 write_date_seq Sun 7 0 7
 set_session c1 wayland yes no yes 3600; write_align 0
 write_nixos_rebuild_seq "0" 1
+write_nix_stub; NIXBUILD_MODE=complete NIX_EVAL_FAIL=0
 write_systemctl fail
 out="$(run_weekly)"; rc=$?
 check "W11 健康失败退出 0" 0 "$rc"
@@ -342,7 +377,7 @@ assert_state failed "W11"
 grep -q '已回滚' "$T/status" && okk "W11 状态含已回滚 detail" || badd "W11 状态缺已回滚 detail"
 grep -q 'result=ROLLBACK' "$T/audit.log" && okk "W11 审计含 ROLLBACK" || badd "W11 审计缺 ROLLBACK"
 
-rm -rf "$T"
+mv "$T" /tmp/nx286-keep-$$ 2>/dev/null
 echo
 echo "通过 $pass 项，失败 $fail 项"
 [ "$fail" -eq 0 ]

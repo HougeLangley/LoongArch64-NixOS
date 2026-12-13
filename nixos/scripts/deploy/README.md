@@ -136,9 +136,10 @@ bash nixos/scripts/deploy/test-deploy-gate.sh      # 退出码 0 = 全部通过�
 
 **第二道：不得落到本地编译**
 
-- 台式机 `switch` 前对目标闭包执行 `nix build --dry-run`（只求值与判断可替代性，不构建）：输出里若有
-  「will be built」的派生项，说明分发服务器缺这些产物、切下去会本地编译 → 拒绝（退出码 2）并按包名
-  聚合列出清单，提示「分发服务器尚无这些产物：本周不更新，等下周」，审计记 `switch refused_local_build`。
+- 台式机 `switch` 前做可替代性检查，判据是**路径级**（2026-12-13 修订；派生级「will be built」清单对没从头构建过的机器永远非空，不能用来判断）：先求目标闭包的 store 路径，
+  再 `nix build --dry-run <闭包路径>`（只判断，不构建不下载）：输出含「don't know how to build these paths」→
+  这些路径本机与分发服务器都没有、切下去会本地编译 → 拒绝（退出码 1）并列出路径；只有「paths will be fetched」→ 通过。
+  dry-run 失败或求值失败 → 「无法判断」保守拒绝（退出码 2），审计记 `switch refused_local_build`。
 - dry-run 本身失败（网络/求值错误）时按「无法判断」保守拒绝，不赌。
 - 台式机只允许默认切换命令（`nixos-rebuild switch --flake …`）：自定义命令无法求值目标闭包、也就无法做
   可替代性检查，直接拒绝（审计记 `switch refused_desktop_custom`）。

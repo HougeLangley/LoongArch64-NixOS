@@ -102,6 +102,7 @@ if printf '%s' "$out" | grep -q "systemd-run --unit=loongarch64nix-weekly-bootst
 if grep -q -- "--self-test" "$BOOT"; then bad "B4b 仍提供 --self-test"; else ok "B4b 已去掉 --self-test（不会在真机误触发切换）"; fi
 
 echo "== B5 窗口内齐全 → 快照被执行并走到切换（--max-jobs 0、审计单元名 bootstrap） =="
+export DRY_LIST=__COMPLETE__   # 新路径级探测的注入点：明确「齐全」（替身 nix 不可用时用此哨兵）
 : > "$T/switch-args"
 out=$(run_boot); rc=$?
 if [ "$rc" = "0" ] && printf '%s' "$out" | grep -q "周更快照" && printf '%s' "$out" | grep -q "首次切换流程结束"; then ok "B5 走到快照与流程结束"; else bad "B5（rc=$rc out=$(printf '%s' "$out" | tail -1)）"; fi
