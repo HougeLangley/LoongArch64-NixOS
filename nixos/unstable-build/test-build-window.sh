@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 BW=$HERE/build-window.sh
 T=$(mktemp -d /tmp/nx315-test.XXXXXX)
 BIN=$T/bin
-mkdir -p "$BIN" "$T/run"
+mkdir -p "$BIN" "$T/run" "$T/gcroots"
 
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "ok $PASS - $1"; }
@@ -71,8 +71,9 @@ case "$1" in
   checkout)
     [ "${STUB_GIT_CHECKOUT_FAIL:-0}" = 1 ] && { echo "fatal: checkout failed" >&2; exit 1; }
     exit 0 ;;
-  -C) # git -C <目录> checkout <提交>：checkout 失败注入走这里
+  -C) # git -C <目录> checkout/cat-file：失败注入走这里
     [ "$3" = "checkout" ] && [ "${STUB_GIT_CHECKOUT_FAIL:-0}" = 1 ] && { echo "fatal: checkout failed" >&2; exit 1; }
+    [ "$3" = "cat-file" ] && [ "${STUB_CAT_FILE_FAIL:-0}" = 1 ] && { echo "fatal: Not a valid object name abc^{commit}" >&2; exit 1; }
     echo "COMMIT_UNDER_TEST"; exit 0 ;;
   log) echo "COMMIT_UNDER_TEST"; exit 0 ;;
 esac
@@ -91,8 +92,25 @@ cat > "$BIN/systemd-run" <<'SR'
 #!/bin/sh
 LOG="${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
 echo "systemd-run $*" >> "$LOG"
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-c" ]; then eval "$a"; exit $?; fi
+  prev="$a"
+done
 exit 0
 SR
+cat > "$BIN/nix" <<'N'
+#!/bin/sh
+case "$1" in
+  build)
+    [ "${STUB_NIX_BUILD_FAIL:-0}" = 1 ] && { echo "build failed" >&2; exit 1; }
+    prev=""; link=""
+    for a in "$@"; do [ "$prev" = "--out-link" ] && link="$a"; prev="$a"; done
+    [ -n "$link" ] && { mkdir -p "$(dirname "$link")" && ln -sfn /nix/store/fake-chromium-window-result "$link"; }
+    exit 0 ;;
+esac
+exit 0
+N
 cat > "$BIN/logger" <<'L'
 #!/bin/sh
 echo "logger $*" >> "${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
@@ -101,6 +119,7 @@ L
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
 export CHROMIUM_WINDOW_RUN_DIR="$T/run"
+export CHROMIUM_WINDOW_GCROOTS="$T/gcroots"
 export STUB_LOG="$T/calls.log"
 export STUB_STATE_DIR="$T/state"
 mkdir -p "$STUB_STATE_DIR"
@@ -174,7 +193,9 @@ if printf '%s' "$got" | grep -qF -- '--collect --unit=chromium-build' \
    && printf '%s' "$got" | grep -qF -- '-p OnFailure=chromium-restore-timers.service' \
    && printf '%s' "$got" | grep -qF -- '-p StandardOutput=append:' \
    && printf '%s' "$got" | grep -qF -- '--keep-failed' \
-   && printf '%s' "$got" | grep -qF -- '--keep-failed .#chromiumLoong'; then
+   && printf '%s' "$got" | grep -qF -- '--out-link' \
+   && printf '%s' "$got" | grep -qF -- 'mkdir -p ' \
+   && printf '%s' "$got" | grep -qF -- '.#chromiumLoong'; then
   ok "T3 start 的 systemd-run 参数与手册一致（工作目录/钩子/日志/--keep-failed/属性）"
 else bad "T3 systemd-run 参数不符：$got"; fi
 
@@ -198,6 +219,16 @@ if [ $rc -ne 0 ] && [ "$stops" = 0 ] && printf '%s' "$out" | grep -q 'fatal: che
   ok "T6b 检出失败发生在停定时器之前：定时器 0 次 stop、安全退出"
 else bad "T6b（rc=$rc stops=$stops）"; fi
 unset STUB_GIT_CHECKOUT_FAIL
+echo "== T6d 克隆树不含指定提交：拒绝、零 stop =="
+export STUB_CAT_FILE_FAIL=1
+rm -rf "$T/dest-new"
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-new" --commit abc 2>&1); rc=$?
+stops=$(grep -c '^systemctl stop ' "$STUB_LOG")
+if [ $rc -ne 0 ] && [ "$stops" = 0 ] && printf '%s' "$out" | grep -q '换 --repo'; then
+  ok "T6d 提交不可解析：拒绝（零 stop）并提示换源或对齐"
+else bad "T6d（rc=$rc stops=$stops）out=$(printf '%s' "$out" | tail -2 | tr '\n' '|')"; fi
+unset STUB_CAT_FILE_FAIL
 echo "== T6c 停定时器后 daemon-reload 失败：trap 自动恢复 =="
 export STUB_DAEMON_RELOAD_FAIL=1
 rm -rf "$T/dest-new"
@@ -266,31 +297,56 @@ if [ ! -f "$T/run/window-opened" ]; then
   ok "T8c close 清理了 RUN_DIR 标记"
 else bad "T8c 标记未清理"; fi
 
-echo "== T5 兜底时点计算边界 =="
-cap=$(date -d "2026-12-17 18:00" +%s)
+echo "== T9a 构建成功：GC 根存在 =="
+rm -rf "$T/dest-gc" "$T/gcroots"/* 2>/dev/null
+: > "$STUB_LOG"
+PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-gc" --commit abc >/dev/null 2>&1
+PATH="$BIN:$PATH" "$BW" start --dest "$T/dest-gc" >/dev/null 2>&1
+roots=$(ls "$T/gcroots"/chromium-window-build-* 2>/dev/null | wc -l)
+if [ "$roots" -ge 1 ]; then
+  ok "T9a 构建成功：GC 根已登记（指向 result 输出）"
+else bad "T9a GC 根缺失（roots=$roots）"; fi
+echo "== T9b 构建失败：GC 根不存在 =="
+export STUB_NIX_BUILD_FAIL=1
+rm -rf "$T/dest-gc2" "$T/gcroots"/* 2>/dev/null
+PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-gc2" --commit abc >/dev/null 2>&1
+PATH="$BIN:$PATH" "$BW" start --dest "$T/dest-gc2" >/dev/null 2>&1
+roots=$(ls "$T/gcroots"/chromium-window-build-* 2>/dev/null | wc -l)
+if [ "$roots" = 0 ]; then
+  ok "T9b 构建失败：GC 根未登记"
+else bad "T9b GC 根不应存在（roots=$roots）"; fi
+unset STUB_NIX_BUILD_FAIL
+echo "== T9c close 后 GC 根仍在 =="
+roots=$(ls "$T/gcroots/chromium-window" 2>/dev/null | wc -l)
+if [ "$roots" = 0 ]; then
+  echo "  （本组无根可验证，跳过 T9c）"
+else
+  PATH="$BIN:$PATH" "$BW" close --dest "$T/dest-gc" >/dev/null 2>&1
+  if [ -e "$T/gcroots"/chromium-window-build-* ]; then
+    ok "T9c close 后 GC 根仍在（发布到缓存前保住产物）"
+  else bad "T9c GC 根被 close 删除"; fi
+fi
+
+echo "== T5 兜底时点（默认=开窗+44h；上限只经 --fallback-at）=="
 fb() { bash -c '
   eval "$(sed -n "/^fallback_epoch()/,/^}/p" "'"$BW"'")"
-  FALLBACK_CAP_EPOCH='"$cap"'
   fallback_epoch '"$1"'
 '; }
-early=$(fb $((cap - 100 * 3600)))    # 早开窗：+44h 远小于上限 → 用 +44h
-late=$(fb $((cap - 10 * 3600)))      # 晚开窗：+44h 超上限 → 触顶
-equal=$(fb $((cap - 44 * 3600)))     # 恰好相等：+44h == 上限 → 用 +44h
-if [ "$early" -eq $((cap - 100 * 3600 + 44 * 3600)) ]; then
-  ok "T5a 早开窗用 开窗+44h"
-else bad "T5a early=$early 期望 $((cap - 100 * 3600 + 44 * 3600))"; fi
-if [ "$late" -eq "$cap" ]; then
-  ok "T5b 晚开窗触顶用上限 2026-12-17 18:00"
-else bad "T5b late=$late 期望 $cap"; fi
-if [ "$equal" -eq "$cap" ]; then
-  ok "T5c 恰好相等：+44h==上限，用 +44h（与上限同值）"
-else bad "T5c equal=$equal 期望 $cap"; fi
+any=$(fb 1000000000)
+if [ "$any" -eq $((1000000000 + 44 * 3600)) ]; then
+  ok "T5a 默认兜底=开窗+44h"
+else bad "T5a any=$any"; fi
 # 参数覆盖：--fallback-at 指定时点则用指定值（经 open 的输出断言）
 : > "$STUB_LOG"
 out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest2" --commit abc --fallback-at "2026-12-20 09:00" 2>&1)
 if printf '%s' "$out" | grep -q '兜底时点：2026-12-20 09:00'; then
   ok "T5d --fallback-at 参数覆盖生效"
 else bad "T5d 参数覆盖未生效：$(printf '%s' "$out" | grep 兜底)"; fi
+# dry-run 的定时器核对提示跳过
+out=$(PATH="$BIN:$PATH" "$BW" open --dry-run --repo "$T/fake-repo" --dest "$T/dest-dry" --commit abc 2>&1)
+if printf '%s' "$out" | grep -q '未实际停，核对跳过'; then
+  ok "T5e dry-run 核对提示跳过"
+else bad "T5e 未提示跳过"; fi
 
 echo
 echo "通过 $PASS 项，失败 $FAIL 项"

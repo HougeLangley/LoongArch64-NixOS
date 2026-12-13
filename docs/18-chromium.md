@@ -381,11 +381,12 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 ### 18.10.1 构建窗口手册（2026-12-13 起优先用脚本；手工命令为兜底）
 
 - 脚本：`nixos/unstable-build/build-window.sh`（全部子命令支持 --dry-run，只打印不改状态）。
-- open：`build-window.sh open --repo /root/nixos --dest /srv/chromium-build --commit <含 0023 提交>`
-  （可 --fallback-at 覆盖兜底时点；默认=min(开窗+44h, 12-17 18:00)）。自动做：前置核对（无段/发布在跑、
-  锁空闲、5 支定时器在位，不满足拒绝并列原因）→ 暂停 5 支定时器 → 写 /run 恢复脚本与 oneshot 单元
-  （幂等 start 5 支 + logger；**创建后不 start**）→ daemon-reload → 建兜底 timer → 克隆检出 → 核对
-  `systemctl cat chromium-restore-timers.service` 与 `git log -1`。
+- open：`build-window.sh open --dest /srv/chromium-build --commit <含 0023 提交>`
+  （--repo 默认 /srv/loongarch64nix-src——周更对齐的是发布树，部署树 /root/nixos 不被对齐、可能缺补丁提交；
+  兜底默认=开窗+44h，本次窗口请加 --fallback-at "2026-12-17 18:00" 作上限）。自动做：前置核对（无段/发布在跑、
+  锁空闲、5 支定时器在位，不满足拒绝并列原因）→ 克隆检出并核对该提交在树中可解析（不可解析拒绝并提示
+  换 --repo 或先 fetch+checkout）→ 暂停 5 支定时器 → 写 /run 恢复脚本与 oneshot 单元（幂等 start 5 支 +
+  logger；**创建后不 start**）→ daemon-reload → 建兜底 timer → 核对 `systemctl cat chromium-restore-timers.service`。
 - start：`build-window.sh start --dest /srv/chromium-build`（起构建单元：工作目录为 flake 子目录、
   OnSuccess/OnFailure 自动收窗、日志 append、--keep-failed）。开窗标记写在 /run（window-opened），
   status 从同一处读已用时长，收窗时清理。
@@ -398,7 +399,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   2. 写 /run/systemd/system/chromium-restore-timers.sh（幂等 start 5 支 + logger chromium-window）与同名
      .service（Type=oneshot）→ daemon-reload；**创建后不要 start 它**。瞬态与 /run 单元重启即丢，窗口内不要重启。
   3. 兜底：`systemd-run --unit=chromium-restore-fallback --on-calendar="2026-12-17 18:00:00" systemctl start chromium-restore-timers.service`。
-  4. 构建：`systemd-run --collect --unit=chromium-build -p WorkingDirectory=/srv/chromium-build/nixos/packages/chromium -p StandardOutput=append:/srv/chromium-build/build.log -p OnSuccess=chromium-restore-timers.service -p OnFailure=chromium-restore-timers.service bash -c 'export NIX_CONFIG="experimental-features = nix-command flakes"; nix build --print-build-logs --keep-failed .#chromiumLoong'`。
+  4. 构建：`systemd-run --collect --unit=chromium-build -p WorkingDirectory=/srv/chromium-build/nixos/packages/chromium -p StandardOutput=append:/srv/chromium-build/build.log -p OnSuccess=chromium-restore-timers.service -p OnFailure=chromium-restore-timers.service bash -c "export NIX_CONFIG='experimental-features = nix-command flakes'; mkdir -p /nix/var/nix/gcroots/chromium-window && nix build --print-build-logs --keep-failed --out-link /nix/var/nix/gcroots/chromium-window/chromium-window-build-$(date +%Y%m%d%H%M%S) .#chromiumLoong"`。构建成功的产物自动登记为 GC 根（发布到缓存前由它保住）；close 不删根，收窗输出里会给发布完成后的清理命令。
   5. 恢复（手动）：`systemctl start` 5 支定时器 + 清理 /run 单元 + daemon-reload。
 - 验证：非 root headless **不带 --no-sandbox** 运行（预期不再有 seccomp 拒绝、dump-dom 正常）；通过后按
   docs/18 既有即时发布流程签名发布到缓存。

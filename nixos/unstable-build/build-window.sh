@@ -2,12 +2,12 @@
 # build-window.sh —— Chromium 重编窗口的开/跑/查/收（2026-12-13 加）。
 # 把 docs/18 §18.10.1 手册的步骤做成子命令，减少手敲长命令的错；每次开窗可复用。
 # 全部子命令支持 --dry-run：只打印将执行的命令，不改任何状态。
-#   open  --repo /root/nixos --dest /srv/chromium-build --commit <提交> [--fallback-at "YYYY-MM-DD HH:MM"]
+#   open  [--repo <默认 /srv/loongarch64nix-src>] --dest /srv/chromium-build --commit <提交> [--fallback-at "YYYY-MM-DD HH:MM"]
 #         前置核对（无段单元在跑、发布未在跑、deploy/nightly 锁空闲、5 支定时器都在位）不满足则拒绝并列原因；
 #         stop 5 支定时器并核对；写 /run/systemd/system/chromium-restore-timers.sh 与 .service
 #         （幂等 start 5 支 + logger；创建后不 start）并 daemon-reload；建兜底 timer
-#         （默认时点 = min(实际开窗时间 + 40h + 4h, 2026-12-17 18:00)，--fallback-at 可覆盖）；
-#         git clone <repo> <dest>（不带 --branch，/root/nixos 为游离 HEAD）并 git checkout <提交>、git log -1 核对；
+#         （默认时点 = 实际开窗时间 + 40h + 4h；上限只经 --fallback-at 传入，由调用方或手册给出）；
+#         git clone <repo> <dest>（不带 --branch，来源树可能是游离 HEAD）并 git checkout <提交>、git log -1 核对；
 #         最后打印开窗时间、预计结束、兜底时点、日志路径。
 #   start systemd-run 起构建单元（工作目录 <dest>/nixos/packages/chromium、OnSuccess/OnFailure=
 #         chromium-restore-timers.service、StandardOutput=append:<dest>/build.log、--keep-failed、--collect），
@@ -36,14 +36,17 @@ RESTORE_UNIT_FILE=$RUN_DIR/chromium-restore-timers.service
 # 前置核对用的真实锁（2026-12-13 预审修正）：夜间运行器锁在 /srv/unstable-build/lock
 # （run.py 的 LOCK，gc.sh 同样 fuser 它）；部署闸门锁在 $DEPLOY_DIR/deploy.lock
 # （deploy-gate.sh，DEPLOY_DIR 默认 /root/deploy）。
+# 窗口构建产物的 GC 根（发布到缓存前保住产物；某次回收不认窗口构建单元，独立保险）
+GC_ROOT_DIR=${CHROMIUM_WINDOW_GCROOTS:-/nix/var/nix/gcroots/chromium-window}
+GC_ROOT_NAME=chromium-window-build-$(date +%Y%m%d%H%M%S)
 NIGHTLY_LOCK=${CHROMIUM_WINDOW_NIGHTLY_LOCK:-/srv/unstable-build/lock}
 DEPLOY_LOCK=${CHROMIUM_WINDOW_DEPLOY_DIR:-/root/deploy}/deploy.lock
 RESTORE_SH=$RUN_DIR/chromium-restore-timers.sh
 FALLBACK_TIMER=$RUN_DIR/chromium-restore-fallback.timer
 FALLBACK_SERVICE=$RUN_DIR/chromium-restore-fallback.service
-FALLBACK_CAP_EPOCH=$(date -d "2026-12-17 18:00" +%s 2>/dev/null || date -d "2026-12-17 18:00:00" +%s)
 DRY_RUN=0
-REPO=/root/nixos
+# 克隆来源默认=发布树（周更对齐它；部署树 /root/nixos 不被周更对齐，可能缺补丁提交）
+REPO=${CHROMIUM_WINDOW_REPO:-/srv/loongarch64nix-src}
 DEST=/srv/chromium-build
 COMMIT=
 FALLBACK_AT=
@@ -59,8 +62,7 @@ run() {
 ro() { "$@"; }
 
 fallback_epoch() { # $1=开窗 epoch；输出兜底 epoch
-  local want=$(( $1 + 40 * 3600 + 4 * 3600 ))
-  if [ "$want" -gt "$FALLBACK_CAP_EPOCH" ]; then echo "$FALLBACK_CAP_EPOCH"; else echo "$want"; fi
+  echo $(( $1 + 40 * 3600 + 4 * 3600 ))
 }
 
 cmd_open() {
@@ -99,10 +101,14 @@ cmd_open() {
   else
     fallback_at=$(date -d "@$fb" "+%Y-%m-%d %H:%M")
   fi
-  # ① 克隆检出（/root/nixos 为游离 HEAD，不带 --branch；不依赖定时器停没停，
+  # ① 克隆检出（来源树可能是游离 HEAD，故不带 --branch；不依赖定时器停没停，
   #    失败在停定时器之前暴露，避免「暂停了却没开起来」）
   run git clone "$REPO" "$DEST"
   run git -C "$DEST" checkout "$COMMIT"
+  # 克隆树必须真的含有指定提交（部署树可能停在旧提交；不可解析就拒绝并提示换源或先对齐）
+  if ! ro git -C "$DEST" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+    die "提交 $COMMIT 在 $REPO 树中不可解析——换 --repo 指向含该提交的树，或先在该树 fetch+checkout"
+  fi
   if [ "$DRY_RUN" = 1 ]; then
     echo "DRY-RUN: git -C $DEST log -1（检出后核对，应看到 $COMMIT）"
   else
@@ -132,7 +138,11 @@ cmd_open() {
     run systemctl stop "$t"
     STOPPED_TIMERS+=("$t")
   done
-  log "核对：仍有下次触发的相关定时器 $(timer_next_count) 个（应为 0）"
+  if [ "$DRY_RUN" = 1 ]; then
+    log "（dry-run：未实际停，核对跳过）"
+  else
+    log "核对：仍有下次触发的相关定时器 $(timer_next_count) 个（应为 0）"
+  fi
   # ② 写 /run 恢复脚本与单元（创建后不 start——start 等于立即恢复、撤销暂停）
   run mkdir -p "$RUN_DIR"
   if [ "$DRY_RUN" = 1 ]; then
@@ -173,13 +183,16 @@ USH
 
 cmd_start() {
   [ -f "$RESTORE_SH" ] && [ -f "$RESTORE_UNIT_FILE" ] || die "恢复单元不存在（先 open）"
+  # 构建成功才登记 GC 根（--out-link 直接建在 gcroots 下：失败时 nix 不会创建链接）；
+  # 目录由本单元（root）创建；OnSuccess/OnFailure 钩子行为不变。
   run systemd-run --collect --unit=chromium-build \
     -p WorkingDirectory="$DEST/nixos/packages/chromium" \
     -p StandardOutput=append:"$DEST/build.log" \
     -p OnSuccess=$RESTORE_UNIT \
     -p OnFailure=$RESTORE_UNIT \
-    bash -c 'export NIX_CONFIG="experimental-features = nix-command flakes"; nix build --print-build-logs --keep-failed .#chromiumLoong'
+    bash -c "export NIX_CONFIG='experimental-features = nix-command flakes'; mkdir -p $GC_ROOT_DIR && nix build --print-build-logs --keep-failed --out-link $GC_ROOT_DIR/$GC_ROOT_NAME .#chromiumLoong"
   log "构建单元已启动（chromium-build）；收窗用 close 或等 OnSuccess/OnFailure 自动恢复"
+  log "产物 GC 根（构建成功后生成）：$GC_ROOT_DIR/$GC_ROOT_NAME"
 }
 
 unit_state() { # 单值状态：inactive/active/…；单元不存在时才输出 not-found
@@ -194,6 +207,11 @@ cmd_status() {
   log "构建单元: $(unit_state chromium-build.service)"
   log "恢复单元: $(unit_state $RESTORE_UNIT)"
   log "兜底定时器: $(unit_state chromium-restore-fallback.timer)"
+  if [ -e "$GC_ROOT_DIR/$GC_ROOT_NAME" ]; then
+    log "产物 GC 根: 在位 → $(readlink "$GC_ROOT_DIR/$GC_ROOT_NAME" 2>/dev/null || echo "?")"
+  else
+    log "产物 GC 根: 不在位（构建未成功或已清理）"
+  fi
   if [ -f "$DEST/build.log" ]; then
     log "日志末 20 行："; tail -20 "$DEST/build.log"
     if [ -f "$RUN_DIR/window-opened" ]; then
@@ -226,12 +244,14 @@ cmd_close() {
   run rm -f "$RESTORE_SH" "$RESTORE_UNIT_FILE" "$FALLBACK_TIMER" "$FALLBACK_SERVICE" "$RUN_DIR/window-opened"
   run systemctl daemon-reload
   log "收窗完成（幂等：重复执行无害）"
+  log "产物 GC 根保留中（发布到缓存前必须保住 40 小时的成果，本脚本不删它）：$GC_ROOT_DIR/$GC_ROOT_NAME"
+  log "发布完成后的清理命令：rm $GC_ROOT_DIR/$GC_ROOT_NAME —— 先确认已签名发布到缓存再清理"
 }
 
 usage() {
   cat <<U
 用法：build-window.sh <open|start|status|close> [参数] [--dry-run]
-  open --repo /root/nixos --dest /srv/chromium-build --commit <提交> [--fallback-at "YYYY-MM-DD HH:MM"]
+  open [--repo <默认 /srv/loongarch64nix-src>] --dest /srv/chromium-build --commit <提交> [--fallback-at "YYYY-MM-DD HH:MM"]
 U
   exit "${1:-0}"
 }
