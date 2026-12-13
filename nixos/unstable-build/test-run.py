@@ -9,6 +9,7 @@ import subprocess
 import sys
 import shutil
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNPY = os.path.join(HERE, "run.py")
@@ -119,6 +120,28 @@ def main():
     finally:
         for r in ROOTS:
             shutil.rmtree(r, ignore_errors=True)
+
+
+def run_runner_real(base, extra_args=(), env_extra=None):
+    """跑一次非 dry-run 的 run.py（夹具 nix 替身 + 关签名 + 临时 gcroots）。"""
+    env = dict(os.environ)
+    env["UNSTABLE_BASE"] = base
+    env["UNSTABLE_STORE_PREFIX"] = os.path.join(base, "fakestore")
+    env["UNSTABLE_NO_SIGN"] = "1"
+    env["UNSTABLE_GC_ROOT_DIR"] = os.path.join(base, "gcroots")
+    env["PATH"] = os.path.join(base, "bin") + ":" + env.get("PATH", "")
+    env["FAKE_RC"] = "0"
+    env["SHIM_SLEEP"] = "0.01"
+    if env_extra:
+        env.update(env_extra)
+    cmd = [sys.executable, RUNPY, "--rev", REV, *extra_args]
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def append_state(base, rec):
+    with open(os.path.join(base, "state.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 def _main():
@@ -235,6 +258,82 @@ def _main():
             f.write(json.dumps({"pkg": f"s{o}", "wave": "T", "order": o}) + "\n")
     ok_shuffled, detail_shuffled = order_monotonic(shuffled)
     chk("T7 打乱顺序的夹具被守门检查判失败", not ok_shuffled, detail_shuffled)
+
+    # T13 成功构建后为输出建 GC 根（防止周日 05:00 的 gc 把输出回收后重编）
+    base = setup_case()
+    store_out = os.path.join(base, "fakestore", "gcroot-pkg-out")
+    with open(store_out, "w", encoding="utf-8") as f:
+        f.write("x\n")
+    write_queue(base, [{"pkg": "gcroot-pkg", "wave": "T", "order": 1}])
+    rc, out = run_runner_real(base, env_extra={"FAKE_OUT": store_out})
+    root_link = os.path.join(base, "gcroots", f"gcroot-pkg-{REV[:8]}-0")
+    chk("T13 成功构建后创建 GC 根", rc == 0 and os.path.islink(root_link), out[-300:])
+    chk("T13 GC 根指向真实输出", os.path.islink(root_link) and os.readlink(root_link) == store_out)
+
+    # T14 状态 ok 但输出已被回收 → 明确提示并重建（不再静默当已完成）
+    base = setup_case()
+    dead_out = os.path.join(base, "fakestore", "dead-pkg-out")
+    append_state(base, {"ts": "2026-12-12T17:00:00Z", "pkg": "dead-pkg", "rev": REV,
+                        "status": "ok", "exit": 0, "duration_s": 1.0, "out": [dead_out],
+                        "log": "", "error": "", "permanent": False, "batch": "T",
+                        "signed": True, "sign_s": 0.0, "sign_error": "", "expr_hash": None})
+    new_out = os.path.join(base, "fakestore", "dead-pkg-rebuilt")
+    with open(new_out, "w", encoding="utf-8") as f:
+        f.write("x\n")
+    write_queue(base, [{"pkg": "dead-pkg", "wave": "T", "order": 1}])
+    rc, out = run_runner_real(base, env_extra={"FAKE_OUT": new_out})
+    recs = [r for r in read_state(base) if r.get("pkg") == "dead-pkg"]
+    chk("T14 输出被回收的 ok 包会重建（而不是跳过）", rc == 0 and len(recs) == 2, str(recs))
+    chk("T14 输出含「输出已被回收（GC）」提示", "输出已被回收（GC）" in out, out[-300:])
+
+    # T15 旧 GC 根按保留期修剪
+    base = setup_case()
+    alive_out = os.path.join(base, "fakestore", "keep-pkg-out")
+    with open(alive_out, "w", encoding="utf-8") as f:
+        f.write("x\n")
+    append_state(base, {"ts": "2026-12-12T17:00:00Z", "pkg": "keep-pkg", "rev": REV,
+                        "status": "ok", "exit": 0, "duration_s": 1.0, "out": [alive_out],
+                        "log": "", "error": "", "permanent": False, "batch": "T",
+                        "signed": True, "sign_s": 0.0, "sign_error": "", "expr_hash": None})
+    write_queue(base, [{"pkg": "keep-pkg", "wave": "T", "order": 1}])
+    os.makedirs(os.path.join(base, "gcroots"), exist_ok=True)
+    old_root = os.path.join(base, "gcroots", "old-root")
+    fresh_root = os.path.join(base, "gcroots", "fresh-root")
+    with open(old_root, "w") as f:
+        f.write("x")
+    with open(fresh_root, "w") as f:
+        f.write("x")
+    os.utime(old_root, (time.time() - 40 * 86400, time.time() - 40 * 86400))
+    rc, out = run_runner_real(base)
+    chk("T15 超过保留期的 GC 根被清理", rc == 0 and not os.path.exists(old_root), out[-200:])
+    chk("T15 未过期的 GC 根保留", os.path.exists(fresh_root))
+
+    # T16 段记录 remaining 口径：唯一未完成包数（不是尝试数）
+    base = setup_case()
+    ok_out = os.path.join(base, "fakestore", "seg-ok-out")
+    with open(ok_out, "w", encoding="utf-8") as f:
+        f.write("x\n")
+    dead2 = os.path.join(base, "fakestore", "seg-dead-out")
+    for pkg, out_path in (("seg-ok", ok_out), ("seg-dead", dead2)):
+        append_state(base, {"ts": "2026-12-12T17:00:00Z", "pkg": pkg, "rev": REV,
+                            "status": "ok", "exit": 0, "duration_s": 1.0, "out": [out_path],
+                            "log": "", "error": "", "permanent": False, "batch": "T",
+                            "signed": True, "sign_s": 0.0, "sign_error": "", "expr_hash": None})
+    write_queue(base, [{"pkg": "seg-ok", "wave": "T", "order": 1},
+                       {"pkg": "seg-dead", "wave": "T", "order": 2}])
+    new2 = os.path.join(base, "fakestore", "seg-dead-rebuilt")
+    with open(new2, "w", encoding="utf-8") as f:
+        f.write("x\n")
+    rc, out = run_runner_real(base, extra_args=["--segment", "1"], env_extra={"FAKE_OUT": new2})
+    segs = []
+    with open(os.path.join(base, "segments.jsonl"), encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                segs.append(json.loads(line))
+    chk("T16 段记录 remaining 为唯一未完成包数（重建后为 0）",
+        rc == 0 and segs and segs[-1].get("remaining") == 0, str(segs[-1:]))
+    chk("T16 段记录 attempted 只计本段真实尝试（1 个）",
+        segs and segs[-1].get("attempted") == 1, str(segs[-1:]))
 
     print(f"\n通过 {PASS} 项，失败 {FAIL} 项")
     return 0 if FAIL == 0 else 1

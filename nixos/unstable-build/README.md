@@ -149,6 +149,9 @@ python3 run.py --rev <rev> --queue-complete
 
 - 段记录写在 `$UNSTABLE_BASE/segments.jsonl`（默认 /srv/unstable-build/segments.jsonl）：
   每段一条 `{segment, rev, ts_start, ts_end, attempted, remaining}`；最后一段仍未完结会标 `alerted` 并走告警。
+  `remaining` 是「队列里仍未完成的**唯一包数**」（不是尝试数）；成功构建的输出会在 `/nix/var/nix/gcroots/unstable-build`
+  下建直接 GC 根（保留 30 天），避免周日 05:00 的 GC 把刚建好的输出回收、下一段把同样的包再编一遍
+  （2026-12-13 第 1 段就是 59 个输出在 05:00 被回收，第 2 段重建花了 3.36 小时）。
 - `--final-segment`：当天最后一段——结束时队列仍未完结则写台账并调用告警（`--stage incomplete`，剩余包清单）。
 - 状态页：分段模式下 progress.md 多一行「第几段、剩余几个、下一段几点」（下一段文字由服务用
   `UNSTABLE_NEXT_SEGMENT` 环境变量传入）；不带这些参数时输出与旧版逐字一致。

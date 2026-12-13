@@ -41,6 +41,10 @@ KEY = os.environ.get("UNSTABLE_KEY", "/etc/nix/loongarch64nix-unstable.secret")
 NO_SIGN = os.environ.get("UNSTABLE_NO_SIGN", "0") == "1"
 # 输出路径前缀（夹具测试可覆盖；真实运行勿改）
 STORE_PREFIX = os.environ.get("UNSTABLE_STORE_PREFIX", "/nix/store")
+# 构建产物要撑过周日 05:00 的 loongarch64nix-gc（它先删旧代次再回收所有无根路径）：
+# 成功的输出在 gcroots 下建直接根，避免下一段或下一次运行时发现「输出已被回收」而重编。
+GC_ROOT_DIR = os.environ.get("UNSTABLE_GC_ROOT_DIR", "/nix/var/nix/gcroots/unstable-build")
+GC_ROOT_MAX_AGE_DAYS = int(os.environ.get("UNSTABLE_GC_ROOT_MAX_AGE_DAYS", "30"))
 
 # 发布纪律：这些错误重试也不会好，记为 permanent，默认不再重试
 PERMANENT_PATTERNS = [
@@ -85,6 +89,53 @@ def load_state():
 def append_state(rec):
     with open(STATE, "a") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def add_gc_roots(pkg, rev, outs):
+    """为成功构建的输出创建 GC 根（gcroots 下的符号链接），避免被管线 GC 回收后重编。"""
+    if not outs:
+        return
+    try:
+        os.makedirs(GC_ROOT_DIR, exist_ok=True)
+    except OSError:
+        return
+    for i, pth in enumerate(outs):
+        link = os.path.join(GC_ROOT_DIR, f"{pkg}-{rev[:8]}-{i}")
+        try:
+            if os.path.islink(link) or os.path.exists(link):
+                os.unlink(link)
+            os.symlink(pth, link)
+        except OSError:
+            pass
+
+
+def prune_gc_roots(max_age_days=GC_ROOT_MAX_AGE_DAYS):
+    """清理超过保留期的旧根（默认 30 天，与 retention 的保留期一致）。"""
+    cutoff = time.time() - max_age_days * 86400
+    try:
+        names = os.listdir(GC_ROOT_DIR)
+    except OSError:
+        return
+    for n in names:
+        pth = os.path.join(GC_ROOT_DIR, n)
+        try:
+            if os.lstat(pth).st_mtime < cutoff:
+                os.unlink(pth)
+        except OSError:
+            pass
+
+
+def ok_record_with_dead_outputs(pkg, rev, state, expr_hash=None):
+    """同 (pkg, rev) 有 ok 记录但输出路径已不在 store（通常是被 GC 回收）→ 返回那条记录。"""
+    for r in state:
+        if (r.get("pkg") == pkg and r.get("rev") == rev
+                and r.get("status") == "ok" and not store_paths_alive(r.get("out") or [])):
+            if r.get("expr_hash") is not None:
+                if r.get("expr_hash") == expr_hash:
+                    return r
+            elif expr_hash is None:
+                return r
+    return None
 
 
 def store_paths_alive(paths):
@@ -281,6 +332,8 @@ def main():
     ap.add_argument("--queue-complete", action="store_true",
                     help="只读判定：队列完结退出码 0，否则 1 并列出剩余包名（不构建、不写台账）")
     args = ap.parse_args()
+    if not args.dry_run:
+        prune_gc_roots()
     rev = args.rev
 
     # 缺陷 B 修复：--queue-complete 必须真只读——只读队列与台账，不建目录、
@@ -330,6 +383,9 @@ def main():
                 print(f"[skip] {pkg} 已完成（rev={rev}）")
                 continue
             print(f"[force] {pkg} 已有 ok 记录，按要求重建")
+        gone = ok_record_with_dead_outputs(pkg, rev, state, expr_hash_of(item))
+        if gone:
+            print(f"[重建] {pkg} 状态 ok 但输出已被回收（GC），本段重建并重新加根")
         n = attempts(pkg, rev, state)
         has_perm = any(r.get("pkg") == pkg and r.get("rev") == rev and r.get("permanent")
                        for r in state)
@@ -407,6 +463,8 @@ def main():
         }
         append_state(rec)
         state.append(rec)
+        if status == "ok":
+            add_gc_roots(pkg, rev, out)
         # 失败告警：调用部署的 notify-failure.sh（经 UNSTABLE_NOTIFY 指定；未配置则跳过）
         if status == "fail":
             notify = os.environ.get("UNSTABLE_NOTIFY", "")
