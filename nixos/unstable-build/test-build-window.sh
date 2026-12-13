@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 BW=$HERE/build-window.sh
 T=$(mktemp -d /tmp/nx315-test.XXXXXX)
 BIN=$T/bin
-mkdir -p "$BIN" "$T/run" "$T/dest"
+mkdir -p "$BIN" "$T/run"
 
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "ok $PASS - $1"; }
@@ -33,9 +33,24 @@ case "$1 $2" in
     want="${STUB_TIMERS_PRESENT:-1}"
     [ "$want" = 1 ] && echo "$2 timer enabled" && exit 0
     exit 0 ;;
-  "list-timers "*) # --all 后跟 grep 用；这里只回应被 grep 的输入无关
+  "list-units "*) # 兜底瞬态 timer 存在与否
+    [ "${STUB_FALLBACK_PRESENT:-1}" = 1 ] && echo "chromium-restore-fallback.timer loaded active" && exit 0
+    exit 0 ;;
+  "daemon-reload"*)
+    [ "${STUB_DAEMON_RELOAD_FAIL:-0}" = 1 ] && { echo "daemon-reload failed" >&2; exit 1; }
+    exit 0 ;;
+  "list-timers "*)
+    # 真实格式：NEXT LEFT LAST PASSED UNIT ACTIVATES；已停定时器仍列出但 NEXT 为 -
     if [ "${STUB_TIMERS_NEXT:-0}" = 1 ]; then
-      for u in loongarch64nix-unstable-build.timer loongarch64nix-unstable-build-cont1.timer loongarch64nix-unstable-build-cont2.timer loongarch64nix-unstable-build-heavy.timer loongarch64nix-publish.timer; do echo "NEXT $u"; done
+      echo "Mon 2026-12-16 01:00 - 1h ago loongarch64nix-unstable-build.timer loongarch64nix-unstable-build.service"
+      echo "Tue 2026-12-17 07:30 - 2h ago loongarch64nix-unstable-build-cont1.timer loongarch64nix-unstable-build-cont1.service"
+      echo "Tue 2026-12-17 13:00 - 3h ago loongarch64nix-unstable-build-cont2.timer loongarch64nix-unstable-build-cont2.service"
+      echo "Sun 2026-12-15 19:00 - 4h ago loongarch64nix-unstable-build-heavy.timer loongarch64nix-unstable-build-heavy.service"
+      echo "Tue 2026-12-17 00:22 - 5h ago loongarch64nix-publish.timer loongarch64nix-publish.service"
+    else
+      for u in loongarch64nix-unstable-build.timer loongarch64nix-unstable-build-cont1.timer loongarch64nix-unstable-build-cont2.timer loongarch64nix-unstable-build-heavy.timer loongarch64nix-publish.timer; do
+        echo "- - - - $u x"
+      done
     fi
     exit 0 ;;
 esac
@@ -46,15 +61,27 @@ cat > "$BIN/git" <<'G'
 LOG="${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
 echo "git $*" >> "$LOG"
 case "$1" in
-  clone) mkdir -p "${3:-$2}" && echo cloned >&2; exit 0 ;;
-  -C) echo "COMMIT_UNDER_TEST"; exit 0 ;;
+  clone)
+    [ "${STUB_GIT_CLONE_FAIL:-0}" = 1 ] && { echo "fatal: clone failed" >&2; exit 1; }
+    [ -e "${3:-$2}" ] && { echo "fatal: destination exists" >&2; exit 1; }
+    mkdir -p "${3:-$2}" && echo cloned >&2; exit 0 ;;
+  checkout)
+    [ "${STUB_GIT_CHECKOUT_FAIL:-0}" = 1 ] && { echo "fatal: checkout failed" >&2; exit 1; }
+    exit 0 ;;
+  -C) # git -C <目录> checkout <提交>：checkout 失败注入走这里
+    [ "$3" = "checkout" ] && [ "${STUB_GIT_CHECKOUT_FAIL:-0}" = 1 ] && { echo "fatal: checkout failed" >&2; exit 1; }
+    echo "COMMIT_UNDER_TEST"; exit 0 ;;
   log) echo "COMMIT_UNDER_TEST"; exit 0 ;;
 esac
 exit 0
 G
 cat > "$BIN/fuser" <<'F'
 #!/bin/sh
-[ "${STUB_FUSER_HOLD:-0}" = 1 ] && exit 0
+case "$*" in
+  *unstable-build/lock*) [ "${STUB_FUSER_HOLD_NIGHTLY:-0}" = 1 ] && exit 0 ;;
+  *deploy.lock*) [ "${STUB_FUSER_HOLD_DEPLOY:-0}" = 1 ] && exit 0 ;;
+  *) [ "${STUB_FUSER_HOLD:-0}" = 1 ] && exit 0 ;;
+esac
 exit 1
 F
 cat > "$BIN/systemd-run" <<'SR'
@@ -92,12 +119,14 @@ if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '发布单元 .* 处于 activat
   ok "T1b 发布在跑：拒绝并指明"
 else bad "T1b（rc=$rc）"; fi
 set_state loongarch64nix-unstable-publish-segment.service inactive
-STUB_FUSER_HOLD=1
-out=$(PATH="$BIN:$PATH" STUB_FUSER_HOLD=1 "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --commit abc 2>&1); rc=$?
-if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '锁 .* 被持有'; then
-  ok "T1c 锁被持有：拒绝并指明"
-else bad "T1c（rc=$rc）"; fi
-STUB_FUSER_HOLD=0
+out=$(PATH="$BIN:$PATH" STUB_FUSER_HOLD_NIGHTLY=1 "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --commit abc 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '/srv/unstable-build/lock 被持有'; then
+  ok "T1c-1 夜间运行器锁被持有：拒绝并指明"
+else bad "T1c-1（rc=$rc）"; fi
+out=$(PATH="$BIN:$PATH" STUB_FUSER_HOLD_DEPLOY=1 "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --commit abc 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '/root/deploy/deploy.lock 被持有'; then
+  ok "T1c-2 部署闸门锁被持有：拒绝并指明"
+else bad "T1c-2（rc=$rc）"; fi
 STUB_TIMERS_PRESENT=0
 out=$(PATH="$BIN:$PATH" STUB_TIMERS_PRESENT=0 "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --commit abc 2>&1); rc=$?
 if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '定时器 .* 不在位'; then
@@ -112,7 +141,7 @@ out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --comm
 stops=$(grep -c '^systemctl stop ' "$STUB_LOG")
 if [ $rc -eq 0 ] && [ "$stops" -ge 5 ]; then
   ok "T2a open 退出 0 且 stop 了 5 支定时器（$stops 次）"
-else bad "T2a（rc=$rc stops=$stops）"; fi
+else bad "T2a（rc=$rc stops=$stops）out=$out"; fi
 if [ -f "$T/run/chromium-restore-timers.sh" ] && grep -q 'logger -t chromium-window' "$T/run/chromium-restore-timers.sh" \
    && printf '%s' "$(cat "$T/run/chromium-restore-timers.sh")" | grep -q 'loongarch64nix-unstable-build.timer' \
    && printf '%s' "$(cat "$T/run/chromium-restore-timers.sh")" | grep -q 'loongarch64nix-publish.timer'; then
@@ -125,9 +154,10 @@ if ! grep -q 'systemctl start chromium-restore-timers.service' "$STUB_LOG" || \
    grep -q 'daemon-reload' "$STUB_LOG"; then
   ok "T2d 恢复单元创建后未被 start（daemon-reload 在，start 无）"
 else bad "T2d 恢复单元被意外 start"; fi
-if printf '%s' "$out" | grep -q '开窗时间' && printf '%s' "$out" | grep -q '兜底时点'; then
-  ok "T2e 输出含开窗时间与兜底时点"
-else bad "T2e 输出缺关键信息"; fi
+if printf '%s' "$out" | grep -q '开窗时间' && printf '%s' "$out" | grep -q '兜底时点' \
+   && printf '%s' "$out" | grep -q '仍有下次触发的相关定时器 0 个（应为 0）'; then
+  ok "T2e 输出含开窗/兜底且定时器核对为 0"
+else bad "T2e 输出缺关键信息：$(printf '%s' "$out" | grep '仍有下次' | tail -1)"; fi
 
 # ---------- T3 start 与手册逐字对拍 ----------
 echo "== T3 start 与手册对拍 =="
@@ -146,7 +176,40 @@ if printf '%s' "$got" | grep -qF -- '--collect --unit=chromium-build' \
 else bad "T3 systemd-run 参数不符：$got"; fi
 
 # ---------- T4 close 两次幂等 ----------
+echo "== T6a 克隆失败：拒绝且定时器一次都没停 =="
+export STUB_GIT_CLONE_FAIL=1
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-new" --commit abc 2>&1); rc=$?
+stops=$(grep -c '^systemctl stop ' "$STUB_LOG")
+if [ $rc -ne 0 ] && [ "$stops" = 0 ] && printf '%s' "$out" | grep -qE '错误|fatal'; then
+  ok "T6a 克隆失败：拒绝且 0 次 stop"
+else bad "T6a（rc=$rc stops=$stops）"; fi
+unset STUB_GIT_CLONE_FAIL
+echo "== T6b 检出失败：停定时器后自动恢复（start 5 支、清 /run）=="
+export STUB_GIT_CHECKOUT_FAIL=1
+: > "$STUB_LOG"
+rm -rf "$T/dest-new"
+out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-new" --commit abc 2>&1); rc=$?
+stops=$(grep -c '^systemctl stop ' "$STUB_LOG")
+if [ $rc -ne 0 ] && [ "$stops" = 0 ] && printf '%s' "$out" | grep -q 'fatal: checkout failed'; then
+  ok "T6b 检出失败发生在停定时器之前：定时器 0 次 stop、安全退出"
+else bad "T6b（rc=$rc stops=$stops）"; fi
+unset STUB_GIT_CHECKOUT_FAIL
+echo "== T6c 停定时器后 daemon-reload 失败：trap 自动恢复 =="
+export STUB_DAEMON_RELOAD_FAIL=1
+rm -rf "$T/dest-new"
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-new" --commit abc 2>&1); rc=$?
+starts=$(grep -c '^systemctl start loongarch64nix' "$STUB_LOG")
+if [ $rc -ne 0 ] && [ "$starts" -ge 5 ] && printf '%s' "$out" | grep -q '开窗失败、定时器已恢复' \
+   && [ ! -f "$T/run/chromium-restore-timers.service" ]; then
+  ok "T6c 停后失败：自动收窗（start ≥5、/run 已清、提示已打印）"
+else bad "T6c（rc=$rc starts=$starts）out=$(printf '%s' "$out" | tail -3 | tr '\n' '|')"; fi
+unset STUB_DAEMON_RELOAD_FAIL
+
 echo "== T4 close 两次幂等 =="
+export STUB_TIMERS_NEXT=1
+: > "$STUB_LOG"
 : > "$STUB_LOG"
 PATH="$BIN:$PATH" "$BW" close >/dev/null 2>&1; rc1=$?
 starts1=$(grep -c '^systemctl start loongarch64nix' "$STUB_LOG")
@@ -158,6 +221,13 @@ else bad "T4（rc=$rc1/$rc2 starts=$starts1/$starts2）"; fi
 if [ ! -f "$T/run/chromium-restore-timers.service" ]; then
   ok "T4b close 清理了 /run 下的恢复单元"
 else bad "T4b 恢复单元未清理"; fi
+if grep -q 'systemctl stop chromium-restore-fallback.timer' "$STUB_LOG"; then
+  ok "T4c close 停掉了兜底瞬态 timer"
+else bad "T4c 兜底 timer 未停止"; fi
+out=$(PATH="$BIN:$PATH" "$BW" close --dest "$T/dest" 2>&1)
+if printf '%s' "$out" | grep -q '仍有下次触发的相关定时器 5 个（应为 5）'; then
+  ok "T4d close 核对口径=5 支（真实格式夹具）"
+else bad "T4d 核对口径不符：$(printf '%s' "$out" | grep '仍有下次' | tail -1)"; fi
 
 # ---------- T5 兜底时点四组边界 ----------
 echo "== T5 兜底时点计算边界 =="

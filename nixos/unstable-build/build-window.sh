@@ -33,6 +33,11 @@ SEGMENT_UNITS=(
 RUN_DIR=${CHROMIUM_WINDOW_RUN_DIR:-/run/systemd/system}
 RESTORE_UNIT=chromium-restore-timers.service
 RESTORE_UNIT_FILE=$RUN_DIR/chromium-restore-timers.service
+# 前置核对用的真实锁（2026-12-13 预审修正）：夜间运行器锁在 /srv/unstable-build/lock
+# （run.py 的 LOCK，gc.sh 同样 fuser 它）；部署闸门锁在 $DEPLOY_DIR/deploy.lock
+# （deploy-gate.sh，DEPLOY_DIR 默认 /root/deploy）。
+NIGHTLY_LOCK=${CHROMIUM_WINDOW_NIGHTLY_LOCK:-/srv/unstable-build/lock}
+DEPLOY_LOCK=${CHROMIUM_WINDOW_DEPLOY_DIR:-/root/deploy}/deploy.lock
 RESTORE_SH=$RUN_DIR/chromium-restore-timers.sh
 FALLBACK_TIMER=$RUN_DIR/chromium-restore-fallback.timer
 FALLBACK_SERVICE=$RUN_DIR/chromium-restore-fallback.service
@@ -68,14 +73,16 @@ cmd_open() {
   # 前置 2：发布未在跑
   st=$(ro systemctl is-active loongarch64nix-unstable-publish-segment.service 2>/dev/null || true)
   case "$st" in active|activating|reloading) reasons+=("发布单元 loongarch64nix-unstable-publish-segment.service 处于 $st");; esac
-  # 前置 3：deploy/nightly 锁空闲
-  for lock in /run/loongarch64nix-deploy.lock /run/loongarch64nix-nightly.lock; do
+  # 前置 3：deploy/nightly 锁空闲（真实锁路径）
+  for lock in "$NIGHTLY_LOCK" "$DEPLOY_LOCK"; do
     if ro fuser -s "$lock" 2>/dev/null; then reasons+=("锁 $lock 被持有"); fi
   done
   # 前置 4：5 支定时器都在位
   for t in "${TIMERS[@]}"; do
     if ! ro systemctl list-unit-files "$t" --no-legend 2>/dev/null | grep -q .; then reasons+=("定时器 $t 不在位"); fi
   done
+  # 前置 5：目标目录不存在（避免克隆/检出失败后停在半开状态）
+  if [ -e "$DEST" ]; then reasons+=("目标目录 $DEST 已存在"); fi
   if [ "${#reasons[@]}" -gt 0 ]; then
     echo "前置不满足，拒绝开窗：" >&2
     for r in "${reasons[@]}"; do echo "  - $r" >&2; done
@@ -92,9 +99,27 @@ cmd_open() {
   else
     fallback_at=$(date -d "@$fb" "+%Y-%m-%d %H:%M")
   fi
-  # ① 暂停 5 支定时器
+  # ① 克隆检出（/root/nixos 为游离 HEAD，不带 --branch；不依赖定时器停没停，
+  #    失败在停定时器之前暴露，避免「暂停了却没开起来」）
+  run git clone "$REPO" "$DEST"
+  run git -C "$DEST" checkout "$COMMIT"
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "DRY-RUN: git -C $DEST log -1（检出后核对，应看到 $COMMIT）"
+  else
+    log "git log -1 核对（应看到 $COMMIT）：$(ro git -C "$DEST" log -1 --format=%H)"
+  fi
+  # ② 暂停 5 支定时器；此后任何一步失败都自动收窗（等价 close：start 5 支、
+  #    清 /run 单元、daemon-reload），否则夜间构建被白停两天
+  window_abort() {
+    echo "[build-window] 开窗失败、定时器已恢复" >&2
+    for t in "${TIMERS[@]}"; do systemctl start "$t" || true; done
+    rm -f "$RESTORE_SH" "$RESTORE_UNIT_FILE" "$FALLBACK_TIMER" "$FALLBACK_SERVICE" 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
+    exit 1
+  }
   for t in "${TIMERS[@]}"; do run systemctl stop "$t"; done
-  log "核对：$(ro systemctl list-timers --all 2>/dev/null | grep -cE 'unstable-build|publish' || true) 个相关定时器仍有 NEXT（应为 0）"
+  log "核对：仍有下次触发的相关定时器 $(timer_next_count) 个（应为 0）"
+  trap window_abort ERR
   # ② 写 /run 恢复脚本与单元（创建后不 start——start 等于立即恢复、撤销暂停）
   run mkdir -p "$RUN_DIR"
   if [ "$DRY_RUN" = 1 ]; then
@@ -123,11 +148,9 @@ USH
     log "恢复单元已写（创建后不 start）：$(systemctl cat $RESTORE_UNIT | head -1)"
     # ③ 兜底定时器（若定时器仍暂停则强制恢复）
     run systemd-run --unit=chromium-restore-fallback --on-calendar="$(date -d "@$fb" '+%Y-%m-%d %H:%M:%S')" systemctl start $RESTORE_UNIT
+    printf '%s\n' "$OPEN_EPOCH" > "$DEST/.window-opened"
   fi
-  # ④ 克隆检出（/root/nixos 为游离 HEAD，不带 --branch）
-  run git clone "$REPO" "$DEST"
-  run git -C "$DEST" checkout "$COMMIT"
-  log "git log -1 核对（应看到 $COMMIT）：$(ro git -C "$DEST" log -1 --format=%H)"
+  trap - ERR
   local est=$(( OPEN_EPOCH + 40 * 3600 ))
   log "开窗时间：$(date -d "@$OPEN_EPOCH" '+%F %T')"
   log "预计结束：$(date -d "@$est" '+%F %T')（约 40 小时，实际以构建为准）"
@@ -146,25 +169,45 @@ cmd_start() {
   log "构建单元已启动（chromium-build）；收窗用 close 或等 OnSuccess/OnFailure 自动恢复"
 }
 
+unit_state() { # 单值状态：inactive/active/…；单元不存在时才输出 not-found
+  local st
+  st=$(systemctl is-active "$1" 2>/dev/null || true)
+  if [ -z "$st" ]; then st=not-found; fi
+  echo "$st"
+}
 cmd_status() {
   log "5 支定时器状态："
-  for t in "${TIMERS[@]}"; do echo "  $t: $(systemctl is-active "$t" 2>/dev/null || echo unknown)"; done
-  log "构建单元: $(systemctl is-active chromium-build.service 2>/dev/null || echo not-found)"
-  log "恢复单元: $(systemctl is-active $RESTORE_UNIT 2>/dev/null || echo not-found)"
-  log "兜底定时器: $(systemctl is-active chromium-restore-fallback.timer 2>/dev/null || echo not-found)"
+  for t in "${TIMERS[@]}"; do echo "  $t: $(unit_state "$t")"; done
+  log "构建单元: $(unit_state chromium-build.service)"
+  log "恢复单元: $(unit_state $RESTORE_UNIT)"
+  log "兜底定时器: $(unit_state chromium-restore-fallback.timer)"
   if [ -f "$DEST/build.log" ]; then
     log "日志末 20 行："; tail -20 "$DEST/build.log"
-    if [ "$OPEN_EPOCH" -gt 0 ]; then
-      log "已用时长：$(( ($(date +%s) - OPEN_EPOCH) / 3600 )) 小时"
+    if [ -f "$DEST/.window-opened" ]; then
+      local oe
+      oe=$(cat "$DEST/.window-opened" 2>/dev/null || echo 0)
+      log "已用时长：$(( ($(date +%s) - oe) / 3600 )) 小时"
     fi
   else
     log "日志尚不存在（$DEST/build.log）"
   fi
 }
 
+timer_next_count() {
+  local out c=0 t
+  out=$(ro systemctl list-timers --all --no-legend 2>/dev/null || true)
+  for t in "${TIMERS[@]}"; do
+    if printf '%s\n' "$out" | awk -v u="$t" 'index($0, u) > 0 && $1 != "-" {found=1} END {exit !found}'; then c=$((c+1)); fi
+  done
+  echo "$c"
+}
 cmd_close() {
   for t in "${TIMERS[@]}"; do run systemctl start "$t"; done
-  log "核对：$(ro systemctl list-timers --all 2>/dev/null | grep -cE 'unstable-build|publish' || true) 个相关定时器有 NEXT（应为 5）"
+  log "核对：仍有下次触发的相关定时器 $(timer_next_count) 个（应为 5）"
+  # 兜底是 systemd-run 建的瞬态 timer（不在 /run 文件里），提前收窗也要停掉
+  if ro systemctl list-units chromium-restore-fallback.timer --no-legend 2>/dev/null | grep -q .; then
+    run systemctl stop chromium-restore-fallback.timer
+  fi
   run rm -f "$RESTORE_SH" "$RESTORE_UNIT_FILE" "$FALLBACK_TIMER" "$FALLBACK_SERVICE"
   run systemctl daemon-reload
   log "收窗完成（幂等：重复执行无害）"
