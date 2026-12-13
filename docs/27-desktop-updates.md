@@ -98,9 +98,10 @@ DEPLOY_ROOT=/root/nixos-git bash nixos/desktop-update/bootstrap-first-run.sh --c
 DEPLOY_ROOT=/root/nixos-git bash nixos/desktop-update/bootstrap-first-run.sh --print-unit   # ② 打印一次性单元的完整命令
 ```
 
-③ 在下一个周日窗口之前的任何时间，把 ② 打印的 `systemd-run …` 命令原样执行：它登记一个一次性定时器（下一个周日 00:00 触发），
+③ 在下一个周日窗口之前的任何时间，把 ② 打印的 `systemd-run …` 命令原样执行：它登记一个一次性定时器
+（默认 **2026-12-20 00:30** 触发；要改时点用 `BOOTSTRAP_AT="2026-12-20 01:15:00"` 重新打印，不要用每周重复规则——
 到点先把部署树里的 `weekly-update.sh` 复制到树外快照 `/var/lib/loongarch64nix-weekly-update/bootstrap-weekly-update.sh`，再执行该快照
-（周更脚本第 c 步会对部署树做 `git reset --hard`，直接执行树里的文件可能被换成新内容；打印的命令已包含这一步），依赖路径经环境变量注入，
+（周更脚本第 c 步会对部署树做 `git reset --hard`，直接执行树里的文件可能被换成新内容；打印的命令已包含这一步；正式单元也在 00:00 触发但周更脚本没有互斥锁，所以特意错开半小时），依赖路径经环境变量注入，
 流程与正式单元完全相同（有人在用则跳过、缺产物则不更新、`--max-jobs 0`、切换后健康检查不过即回滚、写审计行与状态记录）。
 
 ④ 下一个周日窗口结束后核对：

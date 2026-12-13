@@ -9,7 +9,7 @@
 # 用法：
 #   bash bootstrap-first-run.sh                # 校验依赖并执行首次切换
 #   bash bootstrap-first-run.sh --check        # 只校验依赖与窗口，不执行
-#   bash bootstrap-first-run.sh --print-unit   # 打印 systemd-run 完整命令（含树外快照步骤）
+#   bash bootstrap-first-run.sh --print-unit   # 打印 systemd-run 完整命令（含树外快照步骤；一次性时点用 BOOTSTRAP_AT 覆盖，默认 2026-12-20 00:30）
 # 属性唯一出处：nixos/deploy-attr.txt（读不到或不合法 → 明确失败，不兜底）
 set -euo pipefail
 DEPLOY_ROOT="${DEPLOY_ROOT:?DEPLOY_ROOT 必须设置（仓库根）}"
@@ -74,7 +74,7 @@ check_aligned() {  # 只读核对部署树 HEAD 与 origin/main；用于 --check
 print_unit_cmd() {
   cat <<CMDEOF
 systemd-run --unit=loongarch64nix-weekly-bootstrap --collect \
-  --on-calendar="Sun *-*-* ${WIN_START_H}:00:00" \
+  --on-calendar="${BOOTSTRAP_AT:-2026-12-20 00:30:00}" \
   --setenv=DEPLOY_ROOT=$DEPLOY_ROOT \
   --setenv=DEPLOY_TREE=$DEPLOY_TREE \
   --setenv=ALIGN_LIB=$ALIGN_LIB \

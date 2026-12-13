@@ -119,6 +119,13 @@ if install -D -m 755 "$BOOT" "$T/absent-print/deep/boot.sh" 2>/dev/null && [ -x 
 out=$(SNAP_WEEKLY_OVERRIDE="$T/absent-run/deep/snap-weekly.sh" run_boot); rc=$?
 if [ "$rc" = "0" ] && [ -x "$T/absent-run/deep/snap-weekly.sh" ] && grep -q -- "--max-jobs 0" "$T/switch-args" 2>/dev/null; then ok "B6d 运行路径在快照目录不存在时仍能快照并走到切换"; else bad "B6d（rc=$rc）"; fi
 
+echo "== B7 --print-unit 是一次性时点，不是每周重复规则 =="
+out=$(run_boot --print-unit)
+if printf '%s' "$out" | grep -q "2026-12-20 00:30:00"; then ok "B7 默认一次性时点为 2026-12-20 00:30"; else bad "B7 一次性时点不对"; fi
+if printf '%s' "$out" | grep -q "Sun \*-\*-\*"; then bad "B7 仍是每周重复规则"; else ok "B7 不是每周重复规则"; fi
+out=$(BOOTSTRAP_AT="2026-12-20 01:15:00" run_boot --print-unit)
+if printf '%s' "$out" | grep -q "2026-12-20 01:15:00"; then ok "B7b BOOTSTRAP_AT 可覆盖时点"; else bad "B7b 覆盖不生效"; fi
+
 echo; echo "===== bootstrap 自测结果：$PASS 过 / $FAIL 失败 ====="
 [ "$FAIL" = "0" ] && echo "BOOTSTRAP_ALL_OK" || echo "BOOTSTRAP_HAS_FAILURE"
 exit "$FAIL"
