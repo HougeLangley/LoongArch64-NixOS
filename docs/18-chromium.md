@@ -373,7 +373,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   （含 IsAllowedAddressSpaceAccess 的 mseal 守卫），唯独漏了 IsMmap。
 - 补丁草案：syscall_sets.cc 的 IsMmap 条件加 `|| defined(__loongarch__)`（1 行）。
 - 上游提交说明（现象/根因/最小补丁/验证/各上游提交方式）已整理在
-  [`nixos/packages/chromium/patches/abbs/README-0023-upstream.md`](../nixos/packages/chromium/patches/abbs/README-0023-upstream.md)（只准备、不提交；提交需 Human 决定）。
+  [`nixos/packages/chromium/patches/abbs/README-0023-upstream.md`](../nixos/packages/chromium/patches/abbs/README-0023-upstream.md)（只准备、不提交；AOSC 不提交，Chromium 完整移植不提交、单点修复待 Human 决定）；Chromium 上游态度与门槛调查见 [`UPSTREAM-LOONGARCH.md`](../nixos/packages/chromium/UPSTREAM-LOONGARCH.md)。
 
 - 验证计划：重编 sandbox 库并重新链接 chromium——**构建树未保留，需要约 40 小时全量重编**，
   由主理人转 Human 决定构建窗口；重编后在构建机以非 root 复跑 headless 验证。

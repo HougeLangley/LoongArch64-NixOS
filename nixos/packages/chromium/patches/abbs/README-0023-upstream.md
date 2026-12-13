@@ -107,20 +107,14 @@ bool SyscallSets::IsMmap(int sysno) {
 
 ## 7. 上游提交位置与方式（只读查证，2026-12-13）
 
-### 7.1 AOSC OS：`AOSC-Dev/aosc-os-abbs`（首选）
+### 7.1 AOSC OS：`AOSC-Dev/aosc-os-abbs`（不提交）
 
-- 包目录：`app-web/chromium/`；补丁目录：`app-web/chromium/autobuild/patches/`。
-- 命名/编号：`NNNN-<来源>-<领域>-<描述>.patch[.loongarch64]`，例如 `0013-AOSCOS-third_party-swiftshader-add-LoongArch-support.patch.loongarch64`、
-  `0014-AOSCOS-sandbox-add-LoongArch-support.patch.loongarch64`；当前龙芯补丁到 `0022`。
-  `.loongarch64` 后缀表示只在 LoongArch64 构建时应用。
-- 建议新增：`0023-AOSCOS-sandbox-add-mmap-to-LoongArch-syscall-set.patch.loongarch64`
-  （内容为 `git format-patch` 风格，含 From/Subject/Link/Signed-off-by；基于 `app-web/chromium/spec` 当前 `VER`
-  的源码 rebase，148.0.7778.180；`0014` 已在该版本中，补丁上下文按函数定位）。
-- 提交方式：GitHub PR 到 `AOSC-Dev/aosc-os-abbs`（该仓库用 GitHub PR/issue 流程，不是邮件列表）；PR 描述附：
-  版本、复现步骤（非 root 不带 `--no-sandbox`）、SIGSYS/`syscall nr=0xde` 证据、验证结果、回退方式；
-  若维护者要求先讨论，先开 issue 再 PR。目标分支按仓库当前稳定分支/维护者指引（`stable` 或 `devel`）。
-- 注意：AOSC 的 spec 版本是 148，提交前必须在 148 源码上重新生成补丁并至少编译通过；不要假定 158 的
-  行号/上下文可直接套用。
+- **不提交**（2026-12-13 Human 决定不提交——判断对方不接受非源码开发者的贡献；本仓库自行维护本修复，
+  Chromium 版本更新时自行 rebase，不依赖 AOSC 接受）。
+- 位置信息（只读记录，供以后查询）：包目录 `app-web/chromium/`，补丁目录
+  `app-web/chromium/autobuild/patches/`；命名 `NNNN-AOSCOS-主题.patch[.loongarch64]`；现有龙芯补丁
+  `0013`–`0022`；spec 当前 `148.0.7778.180`。`0023` 是本仓库的编号，不代表已提交。
+- 结论：本仓库保留 `0023-loongarch-is-mmap-syscall-set.patch` 自用；不发起 PR、不建 issue。
 
 ### 7.2 loongson-community/nixpkgs（暂不作为提交目标）
 
@@ -130,26 +124,22 @@ bool SyscallSets::IsMmap(int sysno) {
   补丁**；`common.nix`/`browser.nix` 也不引用 AOSC 补丁集。AOSC 的 0013–0021 是本仓库子 flake 自己叠上去的，
   该 fork 不携带 AOSC 的龙芯补丁集；因此这里**没有现成的落点**直接补这一行。
 - 结论：**暂不作为提交目标**。若以后该 fork 愿意支持，可开 GitHub issue 建议「采用 AOSC 的龙芯补丁集
-  （0013–0021）」；在它带上 0014 之前，单独给一行 mmap 补丁没有意义。真正该提的是 AOSC（7.1）。
+  （0013–0021）」；在它带上 0014 之前，单独给一行 mmap 补丁没有意义。AOSC 也已按 Human 决定不提交（7.1），
+  因此本仓库继续自行维护。
 
 ### 7.3 Chromium 上游（Gerrit）
 
-- 源码：`sandbox/linux/seccomp-bpf-helpers/syscall_sets.cc`。这类架构缺项**先建 crbug issue**（附 strace/dmesg、
-  崩溃栈与反汇编证据）；维护者认可后再走 `chromium-review.googlesource.com`（Gerrit CL，不是 GitHub PR），
-  需要 Google 账号与 CLA；CL 描述里写 `Bug:` 与复现、验证、回退。
-- **可核证据（2026-12-13 只读取源）**：Chromium `main` 的
-  `sandbox/linux/seccomp-bpf-helpers/syscall_sets.cc` 里 `__loongarch__` 出现 **0 次**（`IsMmap` 的架构条件
-  仍只有 `__i386__ || __x86_64__ || __mips__ || __aarch64__`）；AOSC 稳定分支的 `0014` 补丁里 `IsMmap`
-  出现 **0 次**。关键词检索（Chromium/OpenEuler 等）只作为补充，结论以上述取源计数为准。
-- 入口：问题跟踪已迁到 `issues.chromium.org`（先建 issue，附 strace/dmesg、崩溃栈与反汇编证据）；
-  维护者认可后再走 `chromium-review.googlesource.com` 的 Gerrit CL（需 Google 账号与 CLA，不是 GitHub PR）。
-  上游历史上接收过 LoongArch 补丁，但沙箱代码有 OWNERS 审查、需要复现/测试证据；即使上游接收，
-  AOSC/下游补丁集仍需自行 backport 到 148/158 分支。
+- 态度与门槛的完整调查见 [`UPSTREAM-LOONGARCH.md`](UPSTREAM-LOONGARCH.md)（2026-12-13，只读）：
+  官方仍不把 LoongArch 列为支持架构（2022-11-21 eng-review 已否完整 new port）；但单行 ifdef 按
+  `docs/contributing.md` 属「negligible cost and likely fine」，且 2022/2025 都有单点 LoongArch 补丁合并先例。
+- 本仓库建议：**不提交完整新架构适配**（继续自维护）；1 行 sandbox 修复可选单独提交，需 Human 本人签
+  CLA、用 Gerrit（不是 GitHub PR）、附重编后验证证据。未实际提交。
 
-### 7.4 提交前检查清单
+### 7.4 将来维护/提交时的检查清单
 
-- [ ] 在 AOSC 当前 `app-web/chromium` 版本（148.0.7778.180）上 rebase 并编译通过；
+- [ ] 本仓库自维护：Chromium 升级后重编并跑 `verify-sandbox.sh`，PASS 才继续带补丁；
+- [ ] 1 行补丁在目标版本 rebase 后编译通过；
 - [ ] 非 root、不带 `--no-sandbox` 的 headless 运行验证（含 `--disable-seccomp-filter-sandbox` 对照）；
-- [ ] PR/issue 附版本、复现步骤、SIGSYS 证据、补丁 diff、验证日志、回退说明；
-- [ ] 不包含任何本仓库的卡号、内部路径、账号或凭证；用中性的示例路径；
-- [ ] 明确补丁来源与 DCO/Signed-off-by 要求（AOSC 用 Signed-off-by；Chromium 用 CLA）。
+- [ ] 若 Human 决定提 Chromium：先签 CLA、用 Gerrit（不是 GitHub PR）、issue 附版本/复现/SIGSYS 证据/
+  补丁 diff/验证日志/回退说明；
+- [ ] 不包含任何本仓库的卡号、内部路径、账号或凭证；用中性的示例路径。
