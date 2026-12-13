@@ -112,14 +112,14 @@ bash -n "$T/bin/ssh" || { echo "替身语法损坏，测试环境错误"; exit 9
 run_pf() {  # $1 = timers 内容；$2 = 可选的「现在」（缺省 FIX_NOW）
   mk_timers "$1"
   rm -rf "$T/tree"; mkdir -p "$T/tree"
-  printf '%s\n%s\n' "$TREE_DEPLOY_HEAD" "$TREE_DEPLOY_ORIGIN" > "$T/tree-deploy"
-  printf '%s\n%s\n' "$TREE_PUB_HEAD" "$TREE_PUB_ORIGIN" > "$T/tree-publish"
-  printf '%s\n%s\n' "$TREE_DESK_HEAD" "$TREE_DESK_ORIGIN" > "$T/tree-desktop"
+  printf '%s\n%s\n' "${TREE_DEPLOY_HEAD-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" "${TREE_DEPLOY_ORIGIN-${TREE_DEPLOY_HEAD-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}" > "$T/tree-deploy"
+  printf '%s\n%s\n' "${TREE_PUB_HEAD-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" "${TREE_PUB_ORIGIN-${TREE_PUB_HEAD-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}" > "$T/tree-publish"
+  printf '%s\n%s\n' "${TREE_DESK_HEAD-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" "${TREE_DESK_ORIGIN-${TREE_DESK_HEAD-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}" > "$T/tree-desktop"
   printf '%s\n' "${TREE_DEPLOY_STATUS:-}" > "$T/tree-deploy-status"
   printf '%s\n' "${TREE_PUB_STATUS:-}" > "$T/tree-publish-status"
   printf '%s\n' "${TREE_DESK_STATUS:-}" > "$T/tree-desktop-status"
   ( cd "$T" && LAPTOP="fake@fake" PATH="$T/bin:$PATH" PREFLIGHT_NOW="${2:-$FIX_NOW}" \
-      DISK_MIN_GB=5 "$GATE" 2>&1 )
+      DISK_MIN_GB=5 PREFLIGHT_TIMERS_EXPECTED="${TIMERS_EXPECTED_FIXTURE:-${PREFLIGHT_TIMERS_EXPECTED:-}}" "$GATE" 2>&1 )
 }
 
 echo "== P1 窗口内无并行作业：不误报 =="
@@ -669,7 +669,9 @@ out="$(run_pf "$TIMERS_BASE")"
 has "$out" "两棵构建机源码树提交不同（部署 bbbbbbbbbbbb / 发布 aaaaaaaaaaaa）" "H2 两棵树不同 → 说明"
 has "$out" "发布树停在上一次发布的提交，下次发布对齐时前进——属预期" "H2b 写明属预期"
 
-TREE_PUB_HEAD="" TREE_PUB_ORIGIN="" out="$(run_pf "$TIMERS_BASE")"
+export TREE_PUB_HEAD="" TREE_PUB_ORIGIN=""
+out="$(run_pf "$TIMERS_BASE")"
+unset TREE_PUB_HEAD TREE_PUB_ORIGIN
 has "$out" "发布树（发布作业用，发布时对齐） 取不到提交" "H3 发布树取不到 → 注意"
 has "$out" "路径不存在或不是 git 仓库" "H3b 说明取不到原因"
 
@@ -684,9 +686,50 @@ has "$out" "部署树落后 origin/main" "H4 部署树落后 + 当晚自动切�
 has "$out" "当晚有自动切换" "H4b 写明切换前会先对齐"
 
 
+echo "== I 定时器清单与预期（替身） =="
+cp "$T/bin/ssh" "$T/bin/ssh.inner3"
+cat > "$T/bin/ssh" <<'ISH'
+#!/usr/bin/env bash
+unit=$(printf '%s' "$*" | grep -oE 'loongarch64nix[a-z0-9-]*\.timer' | head -1)
+case "$*" in
+  *"systemctl cat"*) cat "__T__/timer-cat-$unit" 2>/dev/null; exit 0 ;;
+  *"is-enabled"*) echo enabled; exit 0 ;;
+  *) exec "$(dirname "$0")/ssh.inner3" "$@" ;;
+esac
+ISH
+sed -i "s|__T__|$T|g" "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+cat > "$T/timers-exp" <<'EEOF'
+# 测试清单
+loongarch64nix-alpha.timer|OnCalendar=*-*-* 01:00:00;Persistent=true|测试用途 A
+loongarch64nix-beta.timer|OnCalendar=Sun *-*-* 05:00:00|测试用途 B
+EEOF
+printf 'OnCalendar=*-*-* 01:00:00\nPersistent=true\n' > "$T/timer-cat-loongarch64nix-alpha.timer"
+printf 'OnCalendar=Sun *-*-* 05:00:00\n' > "$T/timer-cat-loongarch64nix-beta.timer"
+T1='Mon 2026-12-14 01:00:00 UTC  -  - loongarch64nix-alpha.timer loongarch64nix-alpha.service
+Sun 2026-12-20 05:00:00 UTC  -  - loongarch64nix-beta.timer loongarch64nix-beta.service'
+export TIMERS_EXPECTED_FIXTURE="$T/timers-exp"
+out="$(run_pf "$T1")"
+has "$out" "2 支定时器与清单一致" "I1 一致 → 正常"
+lacks "$out" "多出一支定时器" "I1b 一致时不多报"
+lacks "$out" "缺一支定时器" "I1c 一致时不少报"
+out="$(run_pf "$T1
+Mon 2026-12-14 03:00:00 UTC  -  - loongarch64nix-extra.timer loongarch64nix-extra.service")"
+has "$out" "多出一支定时器：loongarch64nix-extra.timer" "I2 多出一支 → 报出"
+out="$(run_pf "$TIMERS_BASE
+Mon 2026-12-14 01:10:33 UTC  -  - loongarch64nix-alpha.timer loongarch64nix-alpha.service")"
+has "$out" "缺一支定时器：loongarch64nix-beta.timer" "I3 缺一支 → 报出"
+printf 'OnCalendar=*-*-* 02:00:00\nPersistent=true\n' > "$T/timer-cat-loongarch64nix-alpha.timer"
+out="$(run_pf "$T1")"
+has "$out" "触发规则不符：loongarch64nix-alpha.timer" "I4 OnCalendar 改了 → 报出"
+export TIMERS_EXPECTED_FIXTURE="$T/no-such-expected"
+out="$(run_pf "$T1")"
+has "$out" "定时器清单文件缺失" "I5 清单缺失 → 注意"
+unset TIMERS_EXPECTED_FIXTURE
+
 echo
 echo "通过 $pass 项，失败 $fail 项"
 [ "$fail" -eq 0 ]
+
 
 echo
 echo "通过 $pass 项，失败 $fail 项"

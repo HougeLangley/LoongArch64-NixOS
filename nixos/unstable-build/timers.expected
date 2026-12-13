@@ -1,0 +1,14 @@
+# 构建机（笔记本）应有定时器权威清单。每行：单元名｜触发规则（systemctl cat 原样）｜用途。
+# 以 2026-12-13 14:42 构建机实况逐支核对；核对办法：systemctl list-timers --all +
+# systemctl cat <unit>.timer。新加定时器时同步更新本文件（预检 H 段会比对）。
+loongarch64nix-publish.timer｜OnCalendar=daily;Persistent=true;RandomizedDelaySec=30m｜每日发布作业：构建+签名+发布缓存与状态页（独立服务，不挂在构建尾部）
+loongarch64nix-unstable-build.timer｜OnCalendar=*-*-* 01:00:00;Persistent=true;RandomizedDelaySec=15m｜夜间批构主段（段 1）
+loongarch64nix-unstable-build-cont1.timer｜OnCalendar=*-*-* 07:30:00;Persistent=false;RandomizedDelaySec=5m｜夜间批构接续段 2（当日未编完接着编）
+loongarch64nix-unstable-build-cont2.timer｜OnCalendar=*-*-* 13:00:00;Persistent=false;RandomizedDelaySec=5m｜夜间批构接续段 3
+loongarch64nix-unstable-build-heavy.timer｜OnCalendar=Sun *-*-* 19:00:00;Persistent=false｜重包段（telegram-desktop 等大包，周日 19:00、预算 280 分钟）
+loongarch64nix-unstable-rev-check.timer｜OnCalendar=*-*-* 00:30:00;Persistent=true;RandomizedDelaySec=5m｜每日 00:30 更新 unstable rev 文件（01:00 构建前）
+loongarch64nix-check-updates.timer｜OnCalendar=*-*-* 02:30:00;Persistent=true｜上游版本巡检（nvchecker，告警不构建）
+loongarch64nix-check-lag.timer｜OnCalendar=*-*-* 08:30:00;Persistent=true｜落后主线检查（>7 天告警）
+loongarch64nix-update.timer｜OnCalendar=Sun *-*-* 18:00:00;Persistent=false｜每周自更新（内核变了才重启；避开夜间窗口）
+loongarch64nix-gc.timer｜OnCalendar=Sun *-*-* 05:00:00;Persistent=true｜每周 store GC+缓存限额（带夜间构建守卫）
+loongarch64nix-weekly-readiness.timer｜OnCalendar=Sat *-*-* 20:00:00;Persistent=false;RandomizedDelaySec=10m｜周六晚台式机周更就绪巡检（只读；随系统代次下发，未切换前机器上暂无）

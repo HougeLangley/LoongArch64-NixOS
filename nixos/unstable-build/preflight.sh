@@ -425,6 +425,63 @@ if [ "$des" = 0 ] && [ -n "$DESK_O" ] && [ "$DESK_H" != "$DESK_O" ]; then
   ok "台式机部署树与 origin/main 不同（本地 $DESK_H / 远端 $DESK_O）；首次启用前需要对齐，dry-build 前先核这一棵"
 fi
 
+hr "I. 定时器清单与预期（只读）"
+# 仓库里 timers.expected 是「构建机应有哪些 loongarch64nix* 定时器」的唯一权威清单；
+# 这里列出实况（下一次触发、启用状态、触发规则）并逐支比对：多出/缺失/规则不符都报出。
+TIMERS_EXPECTED="${PREFLIGHT_TIMERS_EXPECTED:-$(dirname "$0")/timers.expected}"
+timers_bad=0
+if [ ! -f "$TIMERS_EXPECTED" ]; then
+  note "定时器清单文件缺失：$TIMERS_EXPECTED（无法核对实况与预期）"
+  timers_bad=1
+else
+  # 实况：从 A 段已取的 list-timers 输出里筛 loongarch64nix*.timer
+  ACTUAL_UNITS=$(printf '%s\n' "${TIMERS:-}" | awk '/loongarch64nix.*\.timer/ {
+      u=""; for (i=1;i<=NF;i++) if ($i ~ /\.timer$/) { u=$i; break }
+      if (u != "") print u }' | sort -u)
+  ACTUAL_RULES=""
+  for u in $ACTUAL_UNITS; do
+    desc=$(rsh "systemctl cat '$u' 2>/dev/null | grep -E '^(OnCalendar|RandomizedDelaySec|Persistent)='" 2>/dev/null | tr '\n' ';' | sed 's/;$//')
+    enabled=$(rsh "systemctl is-enabled '$u' 2>/dev/null" 2>/dev/null || true)
+    next=$(printf '%s\n' "${TIMERS:-}" | grep -F "$u" | head -1 | awk '{print $1" "$2" "$3}')
+    printf '  %s：下一次 %s ｜ %s ｜ %s\n' "$u" "${next:-?}" "${enabled:-?}" "${desc:-（无触发规则）}"
+    ACTUAL_RULES="${ACTUAL_RULES}${u}|${desc}"$'\n'
+  done
+  # 预期清单：只取 unit|rule|purpose 行
+  expected_units=""
+  exp_bad=0
+  while IFS='|' read -r eunit erule epurpose; do
+    case "$eunit" in ''|'#'*) continue ;; esac
+    expected_units="${expected_units}${eunit}"$'\n'
+    if ! printf '%s\n' "$ACTUAL_UNITS" | grep -Fxq "$eunit"; then
+      note "缺一支定时器：$eunit（清单有、实况没有；用途：${epurpose:-?}）；若是新改动尚未切换属预期"; exp_bad=1; continue
+    fi
+    actual_rule=$(printf '%s' "$ACTUAL_RULES" | awk -F'|' -v u="$eunit" '$1==u {print $2; exit}')
+    # 预期与实况都按 ; 分 key=value，逐项比较（以清单列出的键为准）
+    oldifs=$IFS; IFS=';'
+    for kv in $erule; do
+      IFS=$oldifs
+      [ -n "$kv" ] || continue
+      key=${kv%%=*}; want=${kv#*=}
+      got=$(printf '%s' "$actual_rule" | tr ';' '\n' | grep -E "^${key}=" | head -1 | cut -d= -f2-)
+      if [ "$got" != "$want" ]; then
+        note "触发规则不符：$eunit 的 $key 清单=${want:-空}、实况=${got:-空}"; exp_bad=1
+      fi
+      IFS=';'
+    done
+    IFS=$oldifs
+  done < <(sed -E 's/｜/|/g; s/ \/ /;/g' "$TIMERS_EXPECTED")
+  # 多出：实况有、清单没有
+  for u in $ACTUAL_UNITS; do
+    if ! printf '%s\n' "$expected_units" | grep -Fxq "$u"; then
+      note "多出一支定时器：$u（实况有、清单没有）；请确认是否应加入 timers.expected"; exp_bad=1
+    fi
+  done
+  if [ "$exp_bad" = 0 ]; then
+    n=$(printf '%s\n' "$expected_units" | grep -c . || true)
+    ok "$n 支定时器与清单一致"
+  fi
+fi
+
 hr "F. 结论"
 if [ "$ANOM" -gt 0 ]; then
   printf '结论：有 %d 项需注意 / %d 项异常（存在异常，非零退出）\n' "$NOTE" "$ANOM"
