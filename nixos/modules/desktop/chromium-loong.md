@@ -49,7 +49,7 @@ sudo /srv/chromium-build/nixos/cache-node/publish-artifact.sh \
   chromium / chrome / sandbox 的为 0 条）；剩下的只有系统装配的小派生
   （开关一开系统派生本身是新的，实测一切命中缓存时也有 7 个系统小派生待建——
   这些是正常的）。有 chromium 相关待建 → 回到 b。
-- 附注：check-published.sh 对真实闭包（约百条路径）要 5–10 分钟；
+- 附注：实测：check-published.sh 对旧产物 180 秒、107 个路径缺 1（正是从未发布的包装层产物本身——识别力成立）；对真实闭包（约百条路径）要 5–10 分钟。
 ## d. 走正常流程
 提交开关改动 → 验收 → 周日窗口的发布作业构建台式机闭包（全部替换、全部命中缓存）
 → 放行切换 → 台式机在下一个周日更新里得到 Chromium（首次启用之后的那个周日）。
