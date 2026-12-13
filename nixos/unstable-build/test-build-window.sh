@@ -21,26 +21,23 @@ trap cleanup EXIT
 # ---------- 替身 ----------
 cat > "$BIN/systemctl" <<'S'
 #!/bin/sh
-# 替身 systemctl：状态由环境变量决定；命令写入调用日志
 LOG="${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
 echo "systemctl $*" >> "$LOG"
-case "$1 $2" in
-  "is-active "*) unit="$2"
-    state_file="${STUB_STATE_DIR:-/tmp/nx315-state}/$unit.state"
-    if [ -f "$state_file" ]; then cat "$state_file"; else echo inactive; fi
+case "$1" in
+  is-active)
+    f="${STUB_STATE_DIR:-/tmp/nx315-state}/$2.state"
+    if [ -f "$f" ]; then cat "$f"; else echo inactive; fi
     exit 0 ;;
-  "list-unit-files "*) # $2=单元名
-    want="${STUB_TIMERS_PRESENT:-1}"
-    [ "$want" = 1 ] && echo "$2 timer enabled" && exit 0
+  stop)
+    if [ "$2" = "${STUB_STOP_FAIL_UNIT:-}" ] && [ -n "${STUB_STOP_FAIL_UNIT:-}" ]; then
+      echo "stop failed for $2" >&2
+      exit 1
+    fi
     exit 0 ;;
-  "list-units "*) # 兜底瞬态 timer 存在与否
-    [ "${STUB_FALLBACK_PRESENT:-1}" = 1 ] && echo "chromium-restore-fallback.timer loaded active" && exit 0
+  list-unit-files)
+    if [ "${STUB_TIMERS_PRESENT:-1}" = 1 ]; then echo "$2 timer enabled"; fi
     exit 0 ;;
-  "daemon-reload"*)
-    [ "${STUB_DAEMON_RELOAD_FAIL:-0}" = 1 ] && { echo "daemon-reload failed" >&2; exit 1; }
-    exit 0 ;;
-  "list-timers "*)
-    # 真实格式：NEXT LEFT LAST PASSED UNIT ACTIVATES；已停定时器仍列出但 NEXT 为 -
+  list-timers)
     if [ "${STUB_TIMERS_NEXT:-0}" = 1 ]; then
       echo "Mon 2026-12-16 01:00 - 1h ago loongarch64nix-unstable-build.timer loongarch64nix-unstable-build.service"
       echo "Tue 2026-12-17 07:30 - 2h ago loongarch64nix-unstable-build-cont1.timer loongarch64nix-unstable-build-cont1.service"
@@ -52,6 +49,12 @@ case "$1 $2" in
         echo "- - - - $u x"
       done
     fi
+    exit 0 ;;
+  list-units)
+    [ "${STUB_FALLBACK_PRESENT:-1}" = 1 ] && echo "chromium-restore-fallback.timer loaded active" && exit 0
+    exit 0 ;;
+  daemon-reload)
+    [ "${STUB_DAEMON_RELOAD_FAIL:-0}" = 1 ] && { echo "daemon-reload failed" >&2; exit 1; }
     exit 0 ;;
 esac
 exit 0
@@ -224,12 +227,45 @@ else bad "T4b 恢复单元未清理"; fi
 if grep -q 'systemctl stop chromium-restore-fallback.timer' "$STUB_LOG"; then
   ok "T4c close 停掉了兜底瞬态 timer"
 else bad "T4c 兜底 timer 未停止"; fi
+if [ ! -f "$T/run/window-opened" ]; then
+  ok "T4e close 清理了开窗标记（RUN_DIR）"
+else bad "T4e 开窗标记未清理"; fi
 out=$(PATH="$BIN:$PATH" "$BW" close --dest "$T/dest" 2>&1)
 if printf '%s' "$out" | grep -q '仍有下次触发的相关定时器 5 个（应为 5）'; then
   ok "T4d close 核对口径=5 支（真实格式夹具）"
 else bad "T4d 核对口径不符：$(printf '%s' "$out" | grep '仍有下次' | tail -1)"; fi
 
 # ---------- T5 兜底时点四组边界 ----------
+echo "== T7 第 3 次 stop 失败：前两次已停的被恢复、后两次未被 stop、/run 单元被清 =="
+rm -rf "$T/dest-t7"
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" STUB_STOP_FAIL_UNIT="loongarch64nix-unstable-build-cont2.timer" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-t7" --commit abc 2>&1); rc=$?
+stop_calls=$(grep -c '^systemctl stop ' "$STUB_LOG")
+starts=$(grep -c '^systemctl start loongarch64nix-unstable-build.timer' "$STUB_LOG")
+if [ $rc -ne 0 ] && [ "$stop_calls" = 3 ] && [ "$starts" = 1 ] \
+   && printf '%s' "$out" | grep -q '开窗失败、定时器已恢复' \
+   && [ ! -f "$T/run/chromium-restore-timers.service" ]; then
+  ok "T7 第 3 次 stop 失败：3 次调用（第 3 次失败）、build.timer 被恢复、rc 非零、/run 已清"
+else bad "T7（rc=$rc stop_calls=$stop_calls starts=$starts）out=$(printf '%s' "$out" | tail -2 | tr '\n' '|')"; fi
+rm -rf "$T/dest-t7"
+
+echo "== T8 标记在 RUN_DIR：status 读出已用时长、close 后清理 =="
+rm -rf "$T/dest-t8"
+: > "$STUB_LOG"
+PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-t8" --commit abc >/dev/null 2>&1
+if [ -f "$T/run/window-opened" ]; then
+  ok "T8a open 写标记到 RUN_DIR"
+else bad "T8a 标记不在 RUN_DIR"; fi
+touch "$T/dest-t8/build.log"
+out=$(PATH="$BIN:$PATH" "$BW" status --dest "$T/dest-t8" 2>&1)
+if printf '%s' "$out" | grep -q '已用时长：'; then
+  ok "T8b status 读出已用时长（不再打「未知」）"
+else bad "T8b status 未读出已用时长：$(printf '%s' "$out" | grep 已用 | head -1)"; fi
+PATH="$BIN:$PATH" "$BW" close --dest "$T/dest-t8" >/dev/null 2>&1
+if [ ! -f "$T/run/window-opened" ]; then
+  ok "T8c close 清理了 RUN_DIR 标记"
+else bad "T8c 标记未清理"; fi
+
 echo "== T5 兜底时点计算边界 =="
 cap=$(date -d "2026-12-17 18:00" +%s)
 fb() { bash -c '

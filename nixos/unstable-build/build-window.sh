@@ -110,16 +110,29 @@ cmd_open() {
   fi
   # ② 暂停 5 支定时器；此后任何一步失败都自动收窗（等价 close：start 5 支、
   #    清 /run 单元、daemon-reload），否则夜间构建被白停两天
+  # 收窗按「实际停过的定时器」恢复：某次 stop 本身失败时，已停的被恢复、未停的不动（幂等）
+  STOPPED_TIMERS=()
   window_abort() {
     echo "[build-window] 开窗失败、定时器已恢复" >&2
-    for t in "${TIMERS[@]}"; do systemctl start "$t" || true; done
+    if [ "${#STOPPED_TIMERS[@]}" -gt 0 ]; then
+      for t in "${STOPPED_TIMERS[@]}"; do systemctl start "$t" || true; done
+    fi
     rm -f "$RESTORE_SH" "$RESTORE_UNIT_FILE" "$FALLBACK_TIMER" "$FALLBACK_SERVICE" 2>/dev/null || true
+    rm -f "$RUN_DIR/window-opened" 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
     exit 1
   }
-  for t in "${TIMERS[@]}"; do run systemctl stop "$t"; done
+  # trap 在第一次 stop 之前安装（dry-run 不安装会动手的 trap，只打印）
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "DRY-RUN: 安装 trap window_abort ERR（失败自动收窗，按实际停过的恢复）"
+  else
+    trap window_abort ERR
+  fi
+  for t in "${TIMERS[@]}"; do
+    run systemctl stop "$t"
+    STOPPED_TIMERS+=("$t")
+  done
   log "核对：仍有下次触发的相关定时器 $(timer_next_count) 个（应为 0）"
-  trap window_abort ERR
   # ② 写 /run 恢复脚本与单元（创建后不 start——start 等于立即恢复、撤销暂停）
   run mkdir -p "$RUN_DIR"
   if [ "$DRY_RUN" = 1 ]; then
@@ -148,7 +161,7 @@ USH
     log "恢复单元已写（创建后不 start）：$(systemctl cat $RESTORE_UNIT | head -1)"
     # ③ 兜底定时器（若定时器仍暂停则强制恢复）
     run systemd-run --unit=chromium-restore-fallback --on-calendar="$(date -d "@$fb" '+%Y-%m-%d %H:%M:%S')" systemctl start $RESTORE_UNIT
-    printf '%s\n' "$OPEN_EPOCH" > "$DEST/.window-opened"
+    printf '%s\n' "$OPEN_EPOCH" > "$RUN_DIR/window-opened"
   fi
   trap - ERR
   local est=$(( OPEN_EPOCH + 40 * 3600 ))
@@ -183,10 +196,12 @@ cmd_status() {
   log "兜底定时器: $(unit_state chromium-restore-fallback.timer)"
   if [ -f "$DEST/build.log" ]; then
     log "日志末 20 行："; tail -20 "$DEST/build.log"
-    if [ -f "$DEST/.window-opened" ]; then
+    if [ -f "$RUN_DIR/window-opened" ]; then
       local oe
-      oe=$(cat "$DEST/.window-opened" 2>/dev/null || echo 0)
+      oe=$(cat "$RUN_DIR/window-opened" 2>/dev/null || echo 0)
       log "已用时长：$(( ($(date +%s) - oe) / 3600 )) 小时"
+    else
+      log "已用时长：未知"
     fi
   else
     log "日志尚不存在（$DEST/build.log）"
@@ -208,7 +223,7 @@ cmd_close() {
   if ro systemctl list-units chromium-restore-fallback.timer --no-legend 2>/dev/null | grep -q .; then
     run systemctl stop chromium-restore-fallback.timer
   fi
-  run rm -f "$RESTORE_SH" "$RESTORE_UNIT_FILE" "$FALLBACK_TIMER" "$FALLBACK_SERVICE"
+  run rm -f "$RESTORE_SH" "$RESTORE_UNIT_FILE" "$FALLBACK_TIMER" "$FALLBACK_SERVICE" "$RUN_DIR/window-opened"
   run systemctl daemon-reload
   log "收窗完成（幂等：重复执行无害）"
 }
