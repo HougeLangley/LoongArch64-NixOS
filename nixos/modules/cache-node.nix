@@ -6,7 +6,7 @@
 { lib, pkgs, ... }:
 
 let
-  tools = with pkgs; [ git python3 rsync openssh nix nvchecker util-linux ];
+  tools = with pkgs; [ git python3 rsync openssh nix nvchecker util-linux psmisc ];
   # 脚本内联进 store 而不是引用源码树里的路径：flask 的 git 复制对未提交/意向添加的文件不稳定
   # 通知脚本（unstable-build 的 notify-failure.sh）打包进 store，经 UNSTABLE_NOTIFY
   # 提供给 cache-node 侧的告警脚本——部署后是 store 顶层单文件，不能按源码树相对路径找。
