@@ -59,6 +59,14 @@ case "${STAGE:-service}" in
   publish-status) CLASS="publish-status"; TITLE="[unstable 状态页未更新]"; DETAIL="包已分发，仅状态页未更新；下一次成功的发布会补上" ;;
   publish)
     if [ "${EXITCODE:-}" = "3" ]; then CLASS="publish"; TITLE="[unstable 分发失败]"; DETAIL="构建已完成、已签名，仅分发未成；下一次成功的发布会补上"; else CLASS="publish-precheck"; TITLE="[unstable 发布失败]"; DETAIL="发布前检查未通过，产物未分发；这不是构建失败"; fi ;;
+  weekly-readiness)
+    if [ "${EXITCODE:-}" = "2" ]; then
+      CLASS="weekly-readiness-unable"; TITLE="[台式机周更无法判断]"
+      DETAIL="分发服务器/查询失败或检查脚本无法判断，不冒充缺产物；周日窗口仍会照常尝试"
+    else
+      CLASS="weekly-readiness"; TITLE="[台式机周更未就绪]"
+      DETAIL="周六晚巡检发现台式机周更前置不齐；周日照常会跳过本周（不影响其它系统）。建议手动跑一次发布作业后复查"
+    fi ;;
   *) CLASS="${STAGE:-service}"; TITLE="[unstable ${STAGE:-service} 失败]" ;;
 esac
 

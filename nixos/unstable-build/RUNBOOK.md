@@ -60,6 +60,7 @@ chmod 600 /etc/nix/loongarch64nix-unstable-webhook
 
 - **何时发生**：每周日 00:00–08:00；错过不补跑。窗口内若笔记本当夜的发布作业还没成功，每 15 分钟
   重试缺产物探测，等到 08:00。
+- **提前巡检**：每周六 20:00（±10 分钟）会自动只读查一次台式机周更就绪（闭包完整性＋发布作业状态），不就绪会有「[台式机周更未就绪]」说明性告警，写明缺什么与建议动作；分发服务器不可达时发「无法判断」，不冒充缺失。
 - **怎么看结果（三条只读途径）**：① 台式机的状态记录 /var/lib/loongarch64nix-weekly-update/status
   （KEY=VALUE：state/at/commit/generation/missing_count/detail）；② 放行审计 /root/deploy/deploy.log
   里 action=weekly-switch 的行（result=OK/FAIL/ROLLBACK）；③ 宿主机预检的「G. 台式机周更准备情况」

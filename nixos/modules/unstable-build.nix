@@ -50,6 +50,20 @@ let
     set -uo pipefail
     ${builtins.readFile ../unstable-build/notify-failure.sh}
   '';
+  # 周六晚「台式机周更就绪」只读巡检（2026-12-13 加）：在窗口之前查目标闭包完整性与前置，
+  # 不就绪就经现有告警接线发说明性告警，留出周六晚到周日凌晨的补救时间。
+  weeklyReadinessClosureCheck = pkgs.writeText "loongarch64nix-check-desktop-closure.sh"
+    (builtins.readFile ../cache-node/check-desktop-closure.sh);
+  weeklyReadiness = pkgs.writeShellScript "loongarch64nix-weekly-readiness" ''
+    export PATH=${lib.makeBinPath (with pkgs; [ bash coreutils gnugrep gnused gawk curl git nix systemd ])}:/run/current-system/sw/bin
+    export UNSTABLE_BASE=${cfg.base}
+    export UNSTABLE_WEEKLY_SRC=/srv/loongarch64nix-src
+    export UNSTABLE_WEEKLY_IDENTITY=/root/identity/desktop-identity.json
+    export UNSTABLE_WEEKLY_CLOSURE_CHECK=${weeklyReadinessClosureCheck}
+    export UNSTABLE_NOTIFY=${mkNotify { }}
+    set -uo pipefail
+    ${builtins.readFile ../unstable-build/check-weekly-readiness.sh}
+  '';
   # 构建服务被超时/信号杀掉时，trap ERR 覆盖不到，经服务收尾步骤读取服务结果记账。
   # success=正常结束不记；exit-code=trap ERR 已记账告警，跳过避免重复；
   # 其余（timeout/signal/watchdog 等）记台账并调告警脚本。
@@ -298,6 +312,17 @@ in
           ${revCheck}
         '';
       };
+      loongarch64nix-weekly-readiness = {
+        description = "周六晚检查台式机周更是否就绪（只读；不就绪发说明性告警）";
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        path = with pkgs; [ bash coreutils systemd ];
+        serviceConfig = {
+          Type = "oneshot";
+          Nice = 10;
+        };
+        script = "exec ${weeklyReadiness}";
+      };
     } // lib.listToAttrs (map
       (s: lib.nameValuePair "loongarch64nix-unstable-${s.name}" (mkSegService s))
       contSegments);
@@ -330,6 +355,17 @@ in
         timerConfig = {
           OnCalendar = "Sun *-*-* 19:00:00";
           Persistent = false;
+        };
+      };
+      # 周六晚就绪巡检（2026-12-13 加）：周六 20:00 没有夜间段（段1 周日 01:00 起），
+      # 错过后不补跑（补跑可能撞上周日 00:00–08:00 的窗口）。
+      loongarch64nix-weekly-readiness = {
+        description = "每周六 20:00（随机 ≤10 分钟）检查台式机周更就绪（不补跑）";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "Sat *-*-* 20:00:00";
+          Persistent = false;
+          RandomizedDelaySec = "10m";
         };
       };
     } // lib.listToAttrs (lib.imap0
