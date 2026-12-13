@@ -500,10 +500,11 @@ loongson-community/nixpkgs），含复现命令与一条被归档仓库拒绝的
 | [`20-dsh-desktop.md`](20-dsh-desktop.md) | 原生 DeepSeek Harness 桌面的移植、打包与发布 |
 | [`20-instant-update.md`](20-instant-update.md) | 即时更新管线：自定义产物发布与客户端拉取验证 |
 | [`21-known-issues.md`](21-known-issues.md) | 已知问题与复查条件总表 |
-| [`22-deploy-gate.md`](22-deploy-gate.md) | 切换系统的放行门槛：无「试启动通过」记录不能切换 |
-| [`23-troubleshooting.md`](23-troubleshooting.md) | 排错速查表：现象、实际是什么、怎么办、详细位置 |
+| [`22-deploy-gate.md`](22-deploy-gate.md) | 切换系统的放行门槛：无「试启动通过」记录不能切换；两道闸——周日窗口之外拒绝切换、会落到本地编译则拒绝 |
+| [`23-troubleshooting.md`](23-troubleshooting.md) | 排错速查表与专项处置记录：现象、实际是什么、怎么办、详细位置 |
 | [`24-chromium-google-desktop.md`](24-chromium-google-desktop.md) | 含 Google 凭证 chromium 的台式机自行编译方案（已作废，仅存历史） |
 | [`25-writing-guide.md`](25-writing-guide.md) | 团队写作规范：一个作者、只写一处、统一写法 |
-| [`26-desktop-access.md`](26-desktop-access.md) | 台式机登录：一人一把钥匙与临时自动登录（已于 2026-12-11 关闭） |
-| [`27-desktop-updates.md`](27-desktop-updates.md) | 台式机应用指向 unstable 源新版：覆盖层的维护方法 |
+| [`26-desktop-access.md`](26-desktop-access.md) | 台式机登录（一人一把钥匙）、使用与更新规定（Human 的一页）、团队成员操作规范、给使用者的一页 |
+| [`27-desktop-updates.md`](27-desktop-updates.md) | 台式机应用指向 unstable 源新版：覆盖层的维护方法（含周更首次启用引导 §27.6.1） |
+| [`28-signing-keys.md`](28-signing-keys.md) | 二进制缓存的签名密钥：离线备份、保管与换钥流程 |
 | [`../nixos/README.md`](../nixos/README.md) | 配方逐文件说明、构建/安装命令、可改项 |

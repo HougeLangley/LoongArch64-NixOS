@@ -25,10 +25,11 @@ NixOS 层的支持来自 [Nix4Loong](https://nix4loong.cn) 社区项目。本仓
 | 抹盘安装到 NVMe | ✅ 已完成并首启验证 | `docs/03-install.md` |
 | caelestia 桌面 | ✅ 已部署并验证真实进桌面（现为并存备选变体） | `docs/07-caelestia-build.md`、`docs/08-caelestia-deploy.md` |
 | GNOME 51 桌面（默认桌面） | ✅ 2026-12-04 起为默认（GDM + gnome-session + 五个扩展 + Flat Remix 主题） | `docs/17-gnome.md` |
-| 二进制缓存（笔记本节点） | ✅ 已部署并对外分发（stable + unstable 双源，各自独立密钥） | `docs/12-laptop.md`、`docs/13-binary-cache.md`、`docs/15-unstable.md` |
-| 上游版本巡检与自动更新 | ✅ 管线运行中（stable 每日发布 + unstable 夜间跟随构建） | `docs/14-autoupdate.md`、`docs/15-unstable.md` |
+| 二进制缓存（笔记本节点） | ✅ 已部署并对外分发（stable + unstable 双源，各自独立密钥；发布的是台式机实际部署的配置，备选配置不再发布） | `docs/12-laptop.md`、`docs/13-binary-cache.md`、`docs/15-unstable.md` |
+| 上游版本巡检与自动更新 | ✅ 管线运行中（stable 每日发布 + unstable 夜间跟随构建；告警按构建失败/分发失败/发布前检查失败/状态页未更新分类；每周垃圾回收有夜间构建守卫并为成功输出建 GC 根） | `docs/14-autoupdate.md`、`docs/15-unstable.md` |
 | 自定义产物即时发布 | ✅ 已落地（chromium / 内核 / DSH 桌面等专项产物一条命令签名发布，客户端脚本验证拉取） | `docs/20-instant-update.md` |
-| 切换系统的放行门槛 | ✅ 已落地并实测：没有「试启动通过」的放行记录就拒绝切换；演练模式、机器锁、审计留痕 | `docs/22-deploy-gate.md` |
+| 切换系统的放行门槛 | ✅ 已落地并实测：没有「试启动通过」的放行记录就拒绝切换；两道闸——周日窗口之外拒绝切换、会落到本地编译则拒绝；演练模式、机器锁、审计留痕 | `docs/22-deploy-gate.md` |
+| 台式机每周日自动更新（不在台式机上编译） | ✅ 已上线，首次启用 2026-12-20 的周日窗口（有人在用则跳过；缺产物则不更新、等下周） | `docs/26-desktop-access.md`、`docs/27-desktop-updates.md` |
 | Chromium 158（龙芯移植，不含 Google 凭证） | ✅ 由笔记本管线构建并发布到两套二进制缓存；带 Google 凭证的版本已于 2026-12-11 彻底放弃，并从台式机与笔记本上全部删除（见 `docs/18-chromium.md` 的状态与 `docs/21-known-issues.md` §21.3）；台式机默认浏览器是 Firefox | `docs/18-chromium.md` |
 | 内核 7.3.8（clang-23 + full-LTO + 实时） | ✅ 台式机运行中；7.3.7 回滚启动项实测可用 | `docs/19-kernel.md` |
 | 原生 DeepSeek Harness 桌面 0.34.0 | ✅ Nix 包已装进台式机并发布缓存（dsh 内核全源码构建，无入库二进制） | `docs/20-dsh-desktop.md` |
