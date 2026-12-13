@@ -356,3 +356,29 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
     （abbs 0013 沙箱补丁覆盖面），待另查。
 - **结论：沙箱验证不过 → 不启用（第二阶段暂缓）**；台式机默认浏览器仍为 Firefox。临时使用请自知
   `--no-sandbox` 风险，不建议日常如此。
+
+## 18.10 沙箱「非法指令」崩溃调查（2026-12-13，第一轮根因误判已修正）
+
+- 复现：非 root（nixbld1）运行 `chromium-loong-wrapped/bin/chromium --headless=new --dump-dom
+  about:blank`（不带 `--no-sandbox`）→ 启动即 SIGILL（rc=132）；带 `--no-sandbox` 正常（exit 0）。
+- 出错点反汇编实证（coredumpctl+objdump）：GetSandboxBinaryPath()+0x200 是 Chromium 的 CHECK 失败
+  陷阱块（`0x38600400`+`break 0`+`break 0`，同形态全程序 121,592 处），由 +0x16c 的
+  `bl getenv("CHROME_DEVEL_SANDBOX")` 后的 `beqz $a0, +0x200` 直接跳入——即 **getenv 返回 NULL 就立即崩溃**。
+  第一轮误判为「LLVM 生成的非法原子指令」已收回（该三字块若真被执行，带 --no-sandbox 也跑不起来）。
+- 单变量实验（只改这一个环境变量，非 root、不带 --no-sandbox）：未设 → SIGILL rc=132；
+  设为不存在的路径 / 设为存在的非 setuid 文件 → **不再 SIGILL**，走到下一关才死：rc=134，stderr
+  「seccomp-bpf failure in syscall nr=0xde arg2=0x804000」（addr=0、len=0x804000、prot=读|写、
+  flags=MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK，即一次线程栈分配被沙箱的系统调用过滤器拒绝）。
+- 两道坎：① nixpkgs 版 Chromium 被补丁改为必须用 `CHROME_DEVEL_SANDBOX` 指定 setuid 沙箱助手
+  （common.nix 对 setuid_sandbox_host.cc 的 substituteInPlace 实证），而本配方 sandbox 输出为空、
+  包装层未设该变量；② 过了第一关后，龙芯上 Chromium 自带 seccomp-BPF 策略未放行带 MAP_STACK 的
+  匿名私有映射（线程栈）——后者才是「沙箱在龙芯上不可用」的真正原因。
+- 修复可行性与建议：先做 ①（便宜：查 sandbox 输出为空的原因——GN 参数没建 chrome_sandbox 目标还是
+  建了没装；重建很小的 chrome_sandbox 目标 + 包装层设 CHROME_DEVEL_SANDBOX + 台式机
+  security.wrappers 设 setuid；或确认能否走用户命名空间沙箱路径）。再做 ②（策略级几行：对照
+  mmap 的 flags 白名单是否放行 MAP_STACK，以及龙芯系统调用表里 222 号是否登记 / 登记成了别的名字
+  （asm-generic 在 64 位是 __NR_mmap=222，32 位才叫 mmap2）；上游已有同类修法可参考：
+  FireBurn/chromium 28dc20e「Add MAP_DROPPABLE to syscall_parameters_restrictions.cc」、
+  qtwebengine-chromium 9c771916、chromium d732652）；重编是否全量取决于构建树是否保留（当前未保留，
+  可能需约 40 小时全量）。不确定性如实写：是 flags 白名单还是龙芯系统调用表，哪一处待查。
+- 现状：**Chromium 不装进台式机（不启用）**；包装层 chromiumLoongWrapped 已落地不受影响。
