@@ -1,3 +1,6 @@
 # Python 缓存（unstable-build 的 retention.py 运行产物）
 __pycache__/
 *.pyc
+
+# 门禁报告（看板核验要求报告位于工作区内；不要放进 nixos/ 等源码目录）
+/reports/
