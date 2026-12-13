@@ -18,6 +18,7 @@
 | `publish.sh` | **只做 rsync 增量 + 状态页**（签名由 run.py 负责；每段 rsync 带有限次重试与指数退避，数据/索引步耗尽则留下「已构建已签名、未分发」事实日志并按退出码 3 中止=分发失败；状态页四文件同步失败只发说明性告警 `publish-status`「包已分发，仅状态页未更新」，不影响发布成功）：本地独立缓存 → VPS `/srv/http/cache-unstable/`，状态页 → VPS `/srv/http/status/unstable-build.{md,json}` 等 |
 | `timers.expected` | 构建机上 loongarch64nix* 定时器的权威清单（名称、触发规则、用途）；预检 I 段只读比对实况，多出/缺失/规则不符都会报出 |
 | `segment-stats.py` | 夜间管线段统计（只读）：按段时长/尝试/剩余、每段耗时 Top N、**同一 rev 下 ok 两次及以上的包**（白编分钟合计）、按日汇总；坏行跳过计数。标准库，`--json` 可选；`--rev` 可给完整 40 位或 ≥6 位前缀（修 GC 根后用于核对同 rev 重复包应为 0） |
+| `build-window.sh` | Chromium 重编窗口开/跑/查/收脚本（2026-12-13 加）：open 前置核对+暂停 5 支定时器+写 /run 恢复单元与兜底+克隆检出；start 起构建单元；status 只读查看；close 幂等收窗。全部支持 --dry-run。测试见 test-build-window.sh；手册见 docs/18 §18.10.1 |
 | `retention.py` | 7 天保留清理：删超过 N 天的 ok 构建输出，但保留仍被其余 narinfo 引用的依赖；可选 `--rsync` 让 VPS 一致（带 narinfo 数量门槛）。`--report` 演练报告：列出全部顶层产物（夜间波次 + manual.jsonl 手工发布）的来源/占用/判定，**只列不删**；手工产物默认长期保留（`keep_until` 到期才标「可议回收」，删除需主理人另派） |
 | `nixos/modules/unstable-build.nix`（仓库） | 定时器接线：`loongarch64nix-unstable-build.timer` 每日 01:00（随机延迟 ≤15m），服务串行执行「构建」；另有重包段 `loongarch64nix-unstable-build-heavy.timer` 每周日 19:00（独立状态目录 /srv/unstable-build-heavy，跳过发布、保留用自己的台账）。**段末发布与保留清理自 2026-12-13 起由独立单元 `loongarch64nix-unstable-publish-segment.service` 执行**（段脚本写 publish-request.flag 后 `systemctl start --no-block` 触发；该单元无定时器、上界 6h、幂等标记门+队列完结复核、运行中再次触发由 systemd 排队合并不并发；关闭 5 支窗口定时器不影响它，构建机重启后无需重建——它是配置里的常规单元） |
 | `classify_eval.py` | 全量评估分类：把 `nix-eval-jobs` 的 JSONL 归类为 A/B/E/D + 错误细类；`--input eval/meta.jsonl [--tsv …]` |

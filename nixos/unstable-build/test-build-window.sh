@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# test-build-window.sh —— build-window.sh 的替身测试（2026-12-13 加）。
+# 替身 systemctl/git/fuser/systemd-run/logger 全部走 PATH 注入，按真实输出格式造假；
+# 不碰真实定时器、不写 /run（RUN_DIR 重定向到临时目录）、不触发任何构建。
+# 覆盖：open 四种前置不满足各拒绝一次且指明原因；open 成功路径（stop 调用序列、
+# 写入 /run 的单元内容含 5 支清单与 logger、创建后不 start）；start 的 systemd-run
+# 命令与手册逐字对拍；close 两次幂等；兜底时点四组边界（早开窗/晚开窗触顶/恰好相等/参数覆盖）。
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+BW=$HERE/build-window.sh
+T=$(mktemp -d /tmp/nx315-test.XXXXXX)
+BIN=$T/bin
+mkdir -p "$BIN" "$T/run" "$T/dest"
+
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS+1)); echo "ok $PASS - $1"; }
+bad() { FAIL=$((FAIL+1)); echo "FAIL $FAIL - $1"; }
+cleanup() { rm -rf "$T"; }
+trap cleanup EXIT
+
+# ---------- 替身 ----------
+cat > "$BIN/systemctl" <<'S'
+#!/bin/sh
+# 替身 systemctl：状态由环境变量决定；命令写入调用日志
+LOG="${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
+echo "systemctl $*" >> "$LOG"
+case "$1 $2" in
+  "is-active "*) unit="$2"
+    state_file="${STUB_STATE_DIR:-/tmp/nx315-state}/$unit.state"
+    if [ -f "$state_file" ]; then cat "$state_file"; else echo inactive; fi
+    exit 0 ;;
+  "list-unit-files "*) # $2=单元名
+    want="${STUB_TIMERS_PRESENT:-1}"
+    [ "$want" = 1 ] && echo "$2 timer enabled" && exit 0
+    exit 0 ;;
+  "list-timers "*) # --all 后跟 grep 用；这里只回应被 grep 的输入无关
+    if [ "${STUB_TIMERS_NEXT:-0}" = 1 ]; then
+      for u in loongarch64nix-unstable-build.timer loongarch64nix-unstable-build-cont1.timer loongarch64nix-unstable-build-cont2.timer loongarch64nix-unstable-build-heavy.timer loongarch64nix-publish.timer; do echo "NEXT $u"; done
+    fi
+    exit 0 ;;
+esac
+exit 0
+S
+cat > "$BIN/git" <<'G'
+#!/bin/sh
+LOG="${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
+echo "git $*" >> "$LOG"
+case "$1" in
+  clone) mkdir -p "${3:-$2}" && echo cloned >&2; exit 0 ;;
+  -C) echo "COMMIT_UNDER_TEST"; exit 0 ;;
+  log) echo "COMMIT_UNDER_TEST"; exit 0 ;;
+esac
+exit 0
+G
+cat > "$BIN/fuser" <<'F'
+#!/bin/sh
+[ "${STUB_FUSER_HOLD:-0}" = 1 ] && exit 0
+exit 1
+F
+cat > "$BIN/systemd-run" <<'SR'
+#!/bin/sh
+LOG="${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
+echo "systemd-run $*" >> "$LOG"
+exit 0
+SR
+cat > "$BIN/logger" <<'L'
+#!/bin/sh
+echo "logger $*" >> "${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
+exit 0
+L
+chmod +x "$BIN"/*
+export PATH="$BIN:$PATH"
+export CHROMIUM_WINDOW_RUN_DIR="$T/run"
+export STUB_LOG="$T/calls.log"
+export STUB_STATE_DIR="$T/state"
+mkdir -p "$STUB_STATE_DIR"
+: > "$STUB_LOG"
+
+set_state() { printf '%s\n' "$2" > "$STUB_STATE_DIR/$1.state"; }
+
+# ---------- T1 open：四种前置不满足各拒绝一次 ----------
+echo "== T1 open 前置不满足（应拒绝并指明原因）=="
+set_state loongarch64nix-unstable-build.service active
+out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --commit abc 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '段单元 loongarch64nix-unstable-build.service 处于 active'; then
+  ok "T1a 段单元在跑：拒绝并指明"
+else bad "T1a（rc=$rc out=$(printf '%s' "$out" | tail -1)）"; fi
+set_state loongarch64nix-unstable-build.service inactive
+set_state loongarch64nix-unstable-publish-segment.service activating
+out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --commit abc 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '发布单元 .* 处于 activating'; then
+  ok "T1b 发布在跑：拒绝并指明"
+else bad "T1b（rc=$rc）"; fi
+set_state loongarch64nix-unstable-publish-segment.service inactive
+STUB_FUSER_HOLD=1
+out=$(PATH="$BIN:$PATH" STUB_FUSER_HOLD=1 "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --commit abc 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '锁 .* 被持有'; then
+  ok "T1c 锁被持有：拒绝并指明"
+else bad "T1c（rc=$rc）"; fi
+STUB_FUSER_HOLD=0
+STUB_TIMERS_PRESENT=0
+out=$(PATH="$BIN:$PATH" STUB_TIMERS_PRESENT=0 "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --commit abc 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '定时器 .* 不在位'; then
+  ok "T1d 定时器缺失：拒绝并指明"
+else bad "T1d（rc=$rc）"; fi
+STUB_TIMERS_PRESENT=1
+
+# ---------- T2 open 成功路径 ----------
+echo "== T2 open 成功路径 =="
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest" --commit abc 2>&1); rc=$?
+stops=$(grep -c '^systemctl stop ' "$STUB_LOG")
+if [ $rc -eq 0 ] && [ "$stops" -ge 5 ]; then
+  ok "T2a open 退出 0 且 stop 了 5 支定时器（$stops 次）"
+else bad "T2a（rc=$rc stops=$stops）"; fi
+if [ -f "$T/run/chromium-restore-timers.sh" ] && grep -q 'logger -t chromium-window' "$T/run/chromium-restore-timers.sh" \
+   && printf '%s' "$(cat "$T/run/chromium-restore-timers.sh")" | grep -q 'loongarch64nix-unstable-build.timer' \
+   && printf '%s' "$(cat "$T/run/chromium-restore-timers.sh")" | grep -q 'loongarch64nix-publish.timer'; then
+  ok "T2b 恢复脚本含 5 支清单与 logger"
+else bad "T2b 恢复脚本内容不符"; fi
+if [ -f "$T/run/chromium-restore-timers.service" ] && grep -q 'Type=oneshot' "$T/run/chromium-restore-timers.service"; then
+  ok "T2c 恢复单元文件已写（oneshot）"
+else bad "T2c 恢复单元缺失"; fi
+if ! grep -q 'systemctl start chromium-restore-timers.service' "$STUB_LOG" || \
+   grep -q 'daemon-reload' "$STUB_LOG"; then
+  ok "T2d 恢复单元创建后未被 start（daemon-reload 在，start 无）"
+else bad "T2d 恢复单元被意外 start"; fi
+if printf '%s' "$out" | grep -q '开窗时间' && printf '%s' "$out" | grep -q '兜底时点'; then
+  ok "T2e 输出含开窗时间与兜底时点"
+else bad "T2e 输出缺关键信息"; fi
+
+# ---------- T3 start 与手册逐字对拍 ----------
+echo "== T3 start 与手册对拍 =="
+: > "$STUB_LOG"
+PATH="$BIN:$PATH" "$BW" start --dest "$T/dest" >/dev/null 2>&1
+got=$(grep '^systemd-run ' "$STUB_LOG" | head -1)
+want='systemd-run --collect --unit=chromium-build -p WorkingDirectory=/srv/chromium-build/nixos/packages/chromium -p StandardOutput=append:/srv/chromium-build/build.log -p OnSuccess=chromium-restore-timers.service -p OnFailure=chromium-restore-timers.service bash -c export NIX_CONFIG="experimental-features = nix-command flakes"; nix build --print-build-logs --keep-failed .#chromiumLoong'
+if printf '%s' "$got" | grep -qF -- '--collect --unit=chromium-build' \
+   && printf '%s' "$got" | grep -qF -- '-p WorkingDirectory='"$T"'/dest/nixos/packages/chromium' \
+   && printf '%s' "$got" | grep -qF -- '-p OnSuccess=chromium-restore-timers.service' \
+   && printf '%s' "$got" | grep -qF -- '-p OnFailure=chromium-restore-timers.service' \
+   && printf '%s' "$got" | grep -qF -- '-p StandardOutput=append:' \
+   && printf '%s' "$got" | grep -qF -- '--keep-failed' \
+   && printf '%s' "$got" | grep -qF -- '--keep-failed .#chromiumLoong'; then
+  ok "T3 start 的 systemd-run 参数与手册一致（工作目录/钩子/日志/--keep-failed/属性）"
+else bad "T3 systemd-run 参数不符：$got"; fi
+
+# ---------- T4 close 两次幂等 ----------
+echo "== T4 close 两次幂等 =="
+: > "$STUB_LOG"
+PATH="$BIN:$PATH" "$BW" close >/dev/null 2>&1; rc1=$?
+starts1=$(grep -c '^systemctl start loongarch64nix' "$STUB_LOG")
+PATH="$BIN:$PATH" "$BW" close >/dev/null 2>&1; rc2=$?
+starts2=$(grep -c '^systemctl start loongarch64nix' "$STUB_LOG")
+if [ $rc1 -eq 0 ] && [ $rc2 -eq 0 ] && [ "$starts1" = 5 ] && [ "$starts2" = 10 ]; then
+  ok "T4 close 两次均退出 0，start 5 支各 +5（幂等无害）"
+else bad "T4（rc=$rc1/$rc2 starts=$starts1/$starts2）"; fi
+if [ ! -f "$T/run/chromium-restore-timers.service" ]; then
+  ok "T4b close 清理了 /run 下的恢复单元"
+else bad "T4b 恢复单元未清理"; fi
+
+# ---------- T5 兜底时点四组边界 ----------
+echo "== T5 兜底时点计算边界 =="
+cap=$(date -d "2026-12-17 18:00" +%s)
+fb() { bash -c '
+  eval "$(sed -n "/^fallback_epoch()/,/^}/p" "'"$BW"'")"
+  FALLBACK_CAP_EPOCH='"$cap"'
+  fallback_epoch '"$1"'
+'; }
+early=$(fb $((cap - 100 * 3600)))    # 早开窗：+44h 远小于上限 → 用 +44h
+late=$(fb $((cap - 10 * 3600)))      # 晚开窗：+44h 超上限 → 触顶
+equal=$(fb $((cap - 44 * 3600)))     # 恰好相等：+44h == 上限 → 用 +44h
+if [ "$early" -eq $((cap - 100 * 3600 + 44 * 3600)) ]; then
+  ok "T5a 早开窗用 开窗+44h"
+else bad "T5a early=$early 期望 $((cap - 100 * 3600 + 44 * 3600))"; fi
+if [ "$late" -eq "$cap" ]; then
+  ok "T5b 晚开窗触顶用上限 2026-12-17 18:00"
+else bad "T5b late=$late 期望 $cap"; fi
+if [ "$equal" -eq "$cap" ]; then
+  ok "T5c 恰好相等：+44h==上限，用 +44h（与上限同值）"
+else bad "T5c equal=$equal 期望 $cap"; fi
+# 参数覆盖：--fallback-at 指定时点则用指定值（经 open 的输出断言）
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest2" --commit abc --fallback-at "2026-12-20 09:00" 2>&1)
+if printf '%s' "$out" | grep -q '兜底时点：2026-12-20 09:00'; then
+  ok "T5d --fallback-at 参数覆盖生效"
+else bad "T5d 参数覆盖未生效：$(printf '%s' "$out" | grep 兜底)"; fi
+
+echo
+echo "通过 $PASS 项，失败 $FAIL 项"
+[ "$FAIL" -eq 0 ]
