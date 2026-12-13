@@ -372,6 +372,9 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   根本进不了 flags 白名单检查。旁证：0014 loongarch 补丁给 syscall_sets.cc 加了 28 处 __loongarch__（30 行）
   （含 IsAllowedAddressSpaceAccess 的 mseal 守卫），唯独漏了 IsMmap。
 - 补丁草案：syscall_sets.cc 的 IsMmap 条件加 `|| defined(__loongarch__)`（1 行）。
+- 上游提交说明（现象/根因/最小补丁/验证/各上游提交方式）已整理在
+  [`nixos/packages/chromium/patches/abbs/README-0023-upstream.md`](../nixos/packages/chromium/patches/abbs/README-0023-upstream.md)（只准备、不提交；提交需 Human 决定）。
+
 - 验证计划：重编 sandbox 库并重新链接 chromium——**构建树未保留，需要约 40 小时全量重编**，
   由主理人转 Human 决定构建窗口；重编后在构建机以非 root 复跑 headless 验证。
 - 现状：Chromium 不装进台式机（不启用）；包装层已落地不受影响。
@@ -384,7 +387,8 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   （幂等 start 5 支 + logger；**创建后不 start**）→ daemon-reload → 建兜底 timer → 克隆检出 → 核对
   `systemctl cat chromium-restore-timers.service` 与 `git log -1`。
 - start：`build-window.sh start --dest /srv/chromium-build`（起构建单元：工作目录为 flake 子目录、
-  OnSuccess/OnFailure 自动收窗、日志 append、--keep-failed）。
+  OnSuccess/OnFailure 自动收窗、日志 append、--keep-failed）。开窗标记写在 /run（window-opened），
+  status 从同一处读已用时长，收窗时清理。
 - status：`build-window.sh status`（只读：5 支定时器/构建单元/恢复单元/兜底/日志末 20 行/已用时长）。
 - close：`build-window.sh close`（幂等恢复 5 支定时器 + 清理 /run 单元 + daemon-reload）。
 
