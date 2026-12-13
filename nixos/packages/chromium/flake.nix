@@ -15,6 +15,8 @@
       # 0020 dropped: 其 loong64 源集清单是旧版生成物；改用 xnnpack-loong64-riscv-scalar.patch
       #   （复用 158 自带 riscv64 的 141 个标量回退源集，2026-12-09 实测 gn gen/ninja/符号核对通过）
       ./patches/abbs/0021-rebased.patch ./patches/abbs/lsx-compiler-cpu-abi.patch
+      # LoongArch：syscall_sets.cc 的 IsMmap 架构条件补 __loongarch__（沙箱 mmap 被 seccomp 拒的修复，1 行）
+      ./patches/abbs/0023-loongarch-is-mmap-syscall-set.patch
       # 0022 dropped: 158 原生 v8 loong64 后端已含更优修复（code-generator-loong64.cc:1433 实测）
     ];
     chromiumLoong = pkgs.chromium.browser.overrideAttrs (o: { patches = (o.patches or []) ++ abbsPatches ++ [ ./patches/llvm10-loong64-emptydeps.patch ./patches/ffmpeg-config41.patch ./patches/abbs/dawn-cipd-loongarch.patch ./patches/xnnpack-loong64-riscv-scalar.patch ]; });

@@ -1,0 +1,15 @@
+# LoongArch：syscall_sets.cc 的 IsMmap 架构条件补 __loongarch__（1 行）。
+# 背景：IsMmap 未把 __loongarch__ 纳入，导致 mmap(222) 在龙芯上被 seccomp 策略
+# 当未知调用直接 SIGSYS（沙箱启动即崩）。同目录 0014 补丁已给 syscall_sets.cc
+# 加了 28 处（30 行）__loongarch__，唯独漏了这个函数。
+--- a/sandbox/linux/seccomp-bpf-helpers/syscall_sets.cc
++++ b/sandbox/linux/seccomp-bpf-helpers/syscall_sets.cc
+@@ -491,7 +491,7 @@
+ bool SyscallSets::IsMmap(int sysno) {
+   switch (sysno) {
+ #if defined(__i386__) || defined(__x86_64__) || defined(__mips__) || \
+-    defined(__aarch64__)
++    defined(__aarch64__) || defined(__loongarch__)
+     case __NR_mmap:
+ #endif
+ #if !defined(__LP64__)
