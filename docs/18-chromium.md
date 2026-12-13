@@ -374,3 +374,33 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 - 验证计划：重编 sandbox 库并重新链接 chromium——**构建树未保留，需要约 40 小时全量重编**，
   由主理人转 Human 决定构建窗口；重编后在构建机以非 root 复跑 headless 验证。
 - 现状：Chromium 不装进台式机（不启用）；包装层已落地不受影响。
+### 18.10.1 构建窗口手册（2026-12-13 准备；窗口由主理人批准启动）
+
+- 暂停（构建机 root，stop 不改配置不删单元，共 5 支）：
+  `systemctl stop loongarch64nix-unstable-build.timer loongarch64nix-unstable-build-cont1.timer loongarch64nix-unstable-build-cont2.timer loongarch64nix-unstable-build-heavy.timer loongarch64nix-publish.timer`
+  （夜间两段+续跑两段+每周重包+每日发布）；核对 `systemctl list-timers --all | grep -E "unstable-build|publish"`
+  这些行不再有 NEXT。rev-check / check-updates / check-lag / update / gc / weekly-readiness 不动
+  （轻量或不在窗口内触发；rev-check 会更新 rev.json 属预期）。暂停期间：预检 G 段照常可跑；夜间无运行、
+  无新发布，预检与告警应安静。
+- 部署树准备：/root/nixos 只在切换时对齐到主线——先确认它含 0023 所在的提交（不含就
+  `git -C /root/nixos fetch origin && git -C /root/nixos checkout <提交>`），再
+  `git clone /root/nixos /srv/chromium-build && cd /srv/chromium-build && git checkout <含 0023 的提交>`；`git log -1` 应看到该提交。
+- 恢复脚本与单元（/run 下，重启即清、窗口内有效；幂等；**创建后不要 start 它**——start 等于立即恢复、
+  撤销暂停）。先 `mkdir -p /run/systemd/system`；再写恢复脚本
+  `/run/systemd/system/chromium-restore-timers.sh`（内容：`set -u; for t in` 5 支 timer 名单
+  `; do systemctl is-active --quiet "$t" || systemctl start "$t"; done; echo "已恢复夜间定时器" | logger -t chromium-window; exit 0`）
+  并 `chmod +x`；再写单元文件 `/run/systemd/system/chromium-restore-timers.service`（[Unit]
+  Description=恢复夜间定时器；[Service] Type=oneshot；ExecStart=上述脚本路径）→ `systemctl daemon-reload`；
+  核对：`systemctl cat chromium-restore-timers.service`。机器若在窗口内重启：/run 单元消失，需按本节重建。
+- 兜底（/run 单元文件方式）：写 chromium-restore-fallback.timer（OnCalendar=2026-12-17 18:00:00）+
+  chromium-restore-fallback.service（ExecStart=systemctl start chromium-restore-timers.service）→
+  daemon-reload。瞬态与 /run 单元重启即丢——窗口内构建机不要重启；重启后按本节重建恢复脚本与单元。
+- 构建（独立单元，OnSuccess/OnFailure 钩子指向恢复单元，日志 append 固定路径，--keep-failed 失败留树取证）：
+  `systemd-run --collect --unit=chromium-build -p WorkingDirectory=/srv/chromium-build/nixos/packages/chromium -p StandardOutput=append:/srv/chromium-build/build.log -p OnSuccess=chromium-restore-timers.service -p OnFailure=chromium-restore-timers.service bash -c 'export NIX_CONFIG="experimental-features = nix-command flakes"; nix build --print-build-logs --keep-failed .#chromiumLoong'`
+  成功时 Nix 不保留构建目录（本轮无增量缓存，失败在 /tmp/nix-build-* 取证；增量缓存另开卡）。
+- 跟跑：`tail -f /srv/chromium-build/build.log`；`du -sh /nix/store`、`uptime`。
+- 恢复（手动）：`systemctl start` 上述同 5 支定时器（幂等，重复 start 无害）+ 核对 list-timers
+  回到下一次触发。
+- 自动收窗：构建单元的 OnSuccess/OnFailure 钩子触发恢复脚本（幂等）；机器重启后 /run 单元消失需按上节重建。
+- 验证：非 root headless **不带 --no-sandbox** 运行（预期不再有 seccomp 拒绝、dump-dom 正常）；通过后按
+  docs/18 既有即时发布流程签名发布到缓存。
