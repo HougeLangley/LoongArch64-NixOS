@@ -26,6 +26,9 @@
     # 日常使用包装（2026-12-13 加，第一阶段）：可执行入口 + .desktop + 图标 + 沙箱接线，零 Chromium 构建。
     # 沙箱接线：sandbox 输出里若有 chrome_sandbox（setuid）则设 CHROME_DEVEL_SANDBOX 指向它；
     # 当前该输出为空 → chromium 走用户命名空间沙箱（内核 user.max_user_namespaces 已启用，实测见 docs/18）。
+    # 沙箱助手实际路径：sandbox 输出下的 bin/__chromium-suid-sandbox（browser.nix 从构建树
+    # out/Release/chrome_sandbox 复制而来；nix store 会剥掉 setuid 位，非 root 实测时需临时副本
+    # chmod 4755 或由 security.wrappers 提供）。
     chromiumLoongWrapped = pkgs.runCommand "chromium-loong-wrapped-${chromiumLoong.version}" {
       unwrapped = chromiumLoong.out;
       sandbox = chromiumLoong.sandbox or null;
@@ -34,9 +37,9 @@
       meta = { description = "chromiumLoong 的日常使用包装（.desktop、图标、沙箱接线）"; };
     } ''
       mkdir -p $out/bin $out/share/applications
-      if [ -n "$sandbox" ] && [ -f "$sandbox/libexec/chrome_sandbox" ]; then
+      if [ -n "$sandbox" ] && [ -f "$sandbox/bin/__chromium-suid-sandbox" ]; then
         makeWrapper $unwrapped/libexec/chromium/chromium $out/bin/chromium \
-          --set CHROME_DEVEL_SANDBOX $sandbox/libexec/chrome_sandbox
+          --set CHROME_DEVEL_SANDBOX $sandbox/bin/__chromium-suid-sandbox
       else
         makeWrapper $unwrapped/libexec/chromium/chromium $out/bin/chromium
       fi
