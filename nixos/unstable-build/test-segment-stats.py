@@ -95,8 +95,27 @@ def _main():
     d8 = json.loads(out8)
     chk("T8 --rev 过滤：段只剩 2 条、dup 仍 2 个", rc8 == 0 and len(d8.get("segments", [])) == 2 and len(d8.get("dup_ok_same_rev", [])) == 2, str(d8.get("segments")))
     rc9, out9 = run_tool(["--base", base, "--rev", "b" * 40, "--json"])
-    d9 = json.loads(out9)
-    chk("T8b 不存在的 rev → 段 0、dup 0、不崩溃", rc9 == 0 and d9.get("segments") == [] and d9.get("dup_ok_same_rev") == [], out9[:200])
+    chk("T8b 不存在的 rev → 明确报错（不再输出假干净）", rc9 == 2 and "没有匹配 rev 前缀" in out9, out9[-200:])
+
+    # --rev 前缀：≥6 位、唯一匹配才过滤；无匹配/歧义要明确报错，不能输出「无重复」
+    rc10, out10 = run_tool(["--base", base, "--rev", rev[:10], "--json"])
+    d10 = json.loads(out10) if rc10 == 0 else {}
+    chk("T9 --rev 前缀（10 位）可过滤：dup 2 个、rev_resolved 为完整哈希",
+        rc10 == 0 and len(d10.get("dup_ok_same_rev", [])) == 2 and d10.get("rev_resolved") == rev, out10[:200])
+    rc11, out11 = run_tool(["--base", base, "--rev", "deadbe"])
+    chk("T10 无匹配前缀 → 明确报错，不输出「无重复」假干净",
+        rc11 == 2 and "没有匹配 rev 前缀" in out11 and "无重复——GC 根修复生效后的预期状态" not in out11, out11[-300:])
+    rc12, out12 = run_tool(["--base", base, "--rev", "a" * 4])
+    chk("T11 前缀过短 → 明确报错", rc12 == 2 and "前缀太短" in out12, out12[-200:])
+
+    # 歧义前缀：临时复制一份 base，追加第二个 rev 的记录
+    base2 = os.path.join(root, "base2")
+    os.makedirs(base2)
+    with open(os.path.join(base2, "state.jsonl"), "w", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": "2026-12-12T17:00:10Z", "pkg": "pkg-z", "rev": "a" * 39 + "b", "status": "ok", "duration_s": 1}) + "\n")
+        f.write(json.dumps({"ts": "2026-12-12T17:00:10Z", "pkg": "pkg-a", "rev": rev, "status": "ok", "duration_s": 1}) + "\n")
+    rc13, out13 = run_tool(["--base", base2, "--rev", "a" * 8])
+    chk("T12 歧义前缀 → 明确报错", rc13 == 2 and "有歧义" in out13, out13[-300:])
 
     rc3, out3 = run_tool(["--base", os.path.join(root, "missing")])
     chk("T7 文件不存在不崩溃、退出码 0", rc3 == 0, out3[-300:])

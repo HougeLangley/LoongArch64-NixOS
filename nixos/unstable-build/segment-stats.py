@@ -59,7 +59,7 @@ def main():
     ap.add_argument("--queue", default="/srv/unstable-build/queue.jsonl")
     ap.add_argument("--json", action="store_true", help="输出 JSON 而非表格")
     ap.add_argument("--top", type=int, default=10, help="每段耗时 Top N（默认 10）")
-    ap.add_argument("--rev", default=None, help="只看这个 rev 的数据（默认全部；核对 GC 根修复时指定当夜 rev）")
+    ap.add_argument("--rev", default=None, help="只看这个 rev：可给完整 40 位或 ≥6 位前缀（默认全部；核对 GC 根修复时指定当夜 rev）")
     args = ap.parse_args()
     if args.base:
         args.state = args.state if args.state != "/srv/unstable-build/state.jsonl" else f"{args.base}/state.jsonl"
@@ -70,8 +70,21 @@ def main():
     segments, seg_bad = load_jsonl(args.segments)
     queue, queue_bad = load_jsonl(args.queue)
     if args.rev:
-        state = [r for r in state if r.get("rev") == args.rev]
-        segments = [r for r in segments if r.get("rev") == args.rev]
+        prefix = args.rev
+        if len(prefix) < 6:
+            print(f"✗ --rev 前缀太短（{len(prefix)} 位）：请给完整 40 位或至少 6 位前缀", file=sys.stderr)
+            return 2
+        revs = {str(r.get("rev")) for r in state + segments if isinstance(r.get("rev"), str) and r["rev"].startswith(prefix)}
+        if not revs:
+            print(f"✗ 没有匹配 rev 前缀 {prefix!r} 的记录（数据里没有这个 rev）："
+                  f"不能据此判断有无重复构建，请给完整 40 位或正确前缀", file=sys.stderr)
+            return 2
+        if len(revs) > 1:
+            print(f"✗ rev 前缀 {prefix!r} 有歧义，匹配到 {len(revs)} 个 rev：{', '.join(sorted(revs))}；请给更长前缀", file=sys.stderr)
+            return 2
+        full_rev = revs.pop()
+        state = [r for r in state if r.get("rev") == full_rev]
+        segments = [r for r in segments if r.get("rev") == full_rev]
     _valid = [r for r in state if r.get("pkg") and r.get("status") and parse_ts(r.get("ts"))]
     state_bad += len(state) - len(_valid)
     state = _valid
@@ -153,6 +166,7 @@ def main():
     if args.json:
         print(json.dumps({
             "queue_total": q_total, "skipped_lines": skipped,
+            "rev_filter": args.rev, "rev_resolved": full_rev if args.rev else None,
             "total_ok_seconds": total_seconds,
             "segments": seg_rows, "seg_top": seg_top,
             "dup_ok_same_rev": dup,
