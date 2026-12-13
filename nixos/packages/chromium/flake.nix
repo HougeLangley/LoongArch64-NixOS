@@ -30,11 +30,15 @@
       pkgsBuildBuild = prev.pkgsBuildBuild // {
         rustc = prev.pkgsBuildBuild.rustc // {
           llvmPackages = let l = prev.pkgsBuildBuild.rustc.llvmPackages; in l // {
-            stdenv = final.ccacheStdenv.override { cc = l.stdenv.cc; };
+            stdenv = final.ccacheStdenv.override { stdenv = l.stdenv; };
           };
         };
       };
     });
+    ccacheGuardHook = pkgs.runCommand "ccache-guard-hook" { } ''
+      mkdir -p $out/nix-support
+      echo 'source ${./ccache-guard.sh}' > $out/nix-support/setup-hook
+    '';
     chromiumLoong = ccachePkgs.chromium.browser.overrideAttrs (o: {
       patches = (o.patches or []) ++ abbsPatches ++ [ ./patches/llvm10-loong64-emptydeps.patch ./patches/ffmpeg-config41.patch ./patches/abbs/dawn-cipd-loongarch.patch ./patches/xnnpack-loong64-riscv-scalar.patch ];
       # 缓存目录在构建机本地；只有在允许写它的构建方式下才真正生效（现实中需要
@@ -44,6 +48,8 @@
       CCACHE_MAXSIZE = "50G";
       CCACHE_BASEDIR = "/srv/chromium-build";
       CCACHE_IGNOREOPTIONS = "-frandom-seed=*";
+      # 默认沙箱里 /srv 不可写；守卫经 setup hook 注入（不依赖 buildPhase），不可用则 CCACHE_DISABLE=1。
+      nativeBuildInputs = (o.nativeBuildInputs or []) ++ [ ccacheGuardHook ];
       CCACHE_COMPRESS = "true";
     });
     # chromiumGoogle 已摒弃：Human 2026-12-12 决定彻底放弃「带 Google 凭证的 chromium」（带凭证也达不到

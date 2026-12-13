@@ -411,21 +411,27 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 - **接在哪**：nixpkgs 的 chromium 在 `common.nix` 用 `overrideCC llvmPackages.stdenv (...)` 自建
   `buildPlatformLlvmStdenv`（lld），其中 `llvmPackages` 来自 chromium 那个包集的 `pkgsBuildBuild`。
   子 flake 用 `pkgs.extend` 只改这个包集的 `pkgsBuildBuild.rustc.llvmPackages.stdenv`
-  （换成 `ccacheStdenv.override { cc = 原 stdenv.cc; }`），并给 chromiumLoong 设
-  `CCACHE_DIR=/srv/chromium-ccache`、`CCACHE_MAXSIZE=50G`、`CCACHE_IGNOREOPTIONS="-frandom-seed=*"`。
-  已核对 chromium 派生的输入里出现 `ccache-links-wrapper-4.14.3`；未用 `replaceStdenv`，包集 stdenv 不动。
-- **范围**：原配方 dry-run 28 个待建；接缓存后仍 28 个，drv 清单只差 chromium 自身（gnrt 同哈希仅顺序不同）
-  ——依赖全部命中二进制缓存，不会因换编译器重编依赖。
-- **为什么 IGNOREOPTIONS**：Nix stdenv 给每条编译加按派生变化的 `-frandom-seed`，ccache 默认算进 key，
-  换派生必 miss；忽略后同一编译命令可命中（实测同一套 stdenv 的两个小 C 派生：h5 miss、h6 hit，
-  `Cacheable 13→15 / Hits 4→5 / Misses 9→10`）。
-- **沙箱现实（重要）**：默认 `sandbox=true` 的构建看不到 `/srv`；`--option sandbox relaxed` 实测仍只读；
-  `__sandboxMode = "disabled"` 这个派生属性在当前 Nix 上不生效（实测写入仍失败）；`__noChroot` 在
-  sandbox=true 下被直接拒绝。**只有 `nix build --option sandbox false`（root/trusted）能写
-  `/srv/chromium-ccache`**——这是安全让步：构建脚本可读写宿主文件系统，信任边界从 Nix 沙箱退到
-  “源码+nixpkgs 可信”。只在构建机临时关沙箱跑 Chromium，跑完立即恢复；不做 daemon 级持久改动。
-- **替代**：坚持沙箱开启时缓存留不下来（Nix 无派生级 relaxed 沙箱；构建后导出也无法用于下一次预取），
-  只能放弃跨次编译缓存。
-- **怎么用（构建机，root）**：`mkdir -p /srv/chromium-ccache`（已建，1777）；`CCACHE_DIR=... ccache -z`
-  清计数；`nix build --option sandbox false .#chromiumLoong`（子 flake 目录）；构建后 `ccache -s` 看命中。
-  默认沙箱构建仍能成功，只是 ccache 因目录不可写退化成普通编译。
+  （换成 `ccacheStdenv.override { stdenv = 原 stdenv; extraConfig = "source ccache-guard.sh"; }`），
+  并给 chromiumLoong 设 `CCACHE_DIR=/srv/chromium-ccache`、`CCACHE_MAXSIZE=50G`、
+  `CCACHE_IGNOREOPTIONS="-frandom-seed=*"`。已核对 chromium 派生输入里出现
+  `ccache-links-wrapper-4.14.3`；未用 `replaceStdenv`，包集 stdenv 不动。
+- **周一窗口（默认沙箱）必须成功**：默认沙箱里 `/srv/chromium-ccache` 不可写，ccache 4.x 会以
+  `ccache: error: Permission denied` **让编译失败**（实测 rc=1）——这会让 40 小时窗口在第一处编译中断。
+  `ccache-guard.sh` 经 **setup hook** 注入（`ccache-guard-hook` 派生写 `nix-support/setup-hook`，
+  加入 chromium 的 `nativeBuildInputs`；不依赖 buildPhase，因此 Chromium 这种自定义 buildPhase 的
+  派生也会执行）：缓存目录建不出或不可写就 `export CCACHE_DISABLE=1`，整个构建里 ccache 退化为
+  普通编译器、照常成功，产物与不接 ccache 时逐字节相同（实测默认沙箱 rc=0、DISABLED=1、sha256 一致；
+  无守卫时 rc=1、日志 `ccache: error: Permission denied`）。
+  守卫有测试：目录可写 → 保持启用；不可写/建不出 → 自动禁用。
+- **范围**：原配方 dry-run 28 个待建；接缓存后仍 28 个，drv 清单只差 chromium 自身
+  （gnrt 同哈希仅顺序不同）——依赖全部命中二进制缓存。
+- **命中**：`CCACHE_IGNOREOPTIONS=-frandom-seed=*` 中和 Nix stdenv 按派生变化的随机种子；
+  同一套 ccache 包装 stdenv 的两个小 C 派生连编两次：h5 miss、h6 hit（Hits 4→5）。
+- **关沙箱跑（只允许有人值守）**：只有 `nix build --option sandbox false` 能让缓存真正落盘
+  （默认 sandbox 与 relaxed 都写不进 /srv；`__sandboxMode="disabled"` 在当前 Nix 不生效）。
+  今天实际发生过一次关沙箱实验构建把宿主机 `/dev/null` 变成普通文件的事故；因此关沙箱构建
+  只允许有人值守，跑前跑后必须核对核心设备节点（预检「J. 核心设备节点」一段），发现不符立即
+  按该段修法重建。**周一 40 小时窗口用默认沙箱，不关沙箱**，缓存自动关闭、构建不受影响。
+- **替代**：坚持沙箱开启时没有跨次缓存；要缓存就得接受上述关沙箱的安全让步。
+- **怎么用**：默认沙箱直接 `nix build .#chromiumLoong`（缓存自动关闭、必须成功）；
+  想利用缓存才在有人值守下 `nix build --option sandbox false .#chromiumLoong`，跑前跑后核对设备节点。
