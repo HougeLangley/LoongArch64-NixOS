@@ -133,6 +133,12 @@ else
   bad "heavy 保留台账不是自己的"
 fi
 
+echo "== c3.4 周更单元切换期间不被重启断言（2026-12-13 加）=="
+for want in "restartIfChanged" "stopIfChanged"; do
+  v=$(ssh -o BatchMode=yes "$DESKTOP" "cd ${SCRATCH}/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-update\".$want'" 2>&1 | tail -1)
+  [ "$v" = "false" ] && ok "周更单元 $want=false（切换不再重启/停止）" || bad "周更单元 $want 异常：$v"
+done
+
 echo "== c3.5 段末发布独立单元断言（2026-12-13 加）=="
 # 生成 publish-segment 的脚本文本到远端工作目录（与其他实例同一求值方式）
 ssh -o BatchMode=yes "$DESKTOP" "cd ${SCRATCH}/workspace/nixos && NIX_CONFIG='experimental-features = nix-command flakes' nix eval --raw '.#nixosConfigurations.loongarch64-laptop.config.systemd.services.\"loongarch64nix-unstable-publish-segment\".script' > $SCRATCH/dsh214-script-publish-segment.txt" || { echo "生成 publish-segment 脚本失败"; exit 1; }

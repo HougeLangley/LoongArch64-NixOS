@@ -79,6 +79,13 @@ in
 
   systemd.services.loongarch64nix-update = {
     description = "LoongArch64 NixOS binary cache: switch this node to the freshly built system (reboot only if kernel changed)";
+    # 本机切换期间不被重启/停止（2026-12-13 加）：本次切换里 update 单元自身文件也变了，
+    # switch-to-configuration 重启本单元 → 主进程 SIGTERM → 立刻第二次启动 → 撞上仍在收尾的
+    # 瞬态切换单元 exit 1 → OnFailure 发了假告警（系统实际已切到新代次）。restartIfChanged=false
+    # + stopIfChanged=false：切换跳过本单元，本次按旧定义跑完；单元文件变化到下次启动或手动
+    # `systemctl restart loongarch64nix-update.service` 才生效（可接受：下次运行前文件本就是新的）。
+    restartIfChanged = false;
+    stopIfChanged = false;
     serviceConfig = { Type = "oneshot"; };
     # 失败告警（2026-12-12 起）：切换失败时 OnFailure 触发告警单元（12-06 曾以退出 4
     # 失败且无人知晓，事后翻日志才发现）；文案点明失败与退出状态，与「落后主线」告警可区分。
