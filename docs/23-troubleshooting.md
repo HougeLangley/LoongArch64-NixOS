@@ -4,7 +4,7 @@
 > 不要凭感觉往错误方向排查（比如把凭证问题当成浏览器坏了、把缓存延迟当成网络坏了）。
 > 每行四项：看到什么现象、实际是什么问题、现在怎么办、详细说明在哪个文档的哪一节。
 > 内容全部出自已有文档；表里没收录的现象，再查 [`00-overview.md`](00-overview.md) §9 排错索引。
-> 最后更新：2026-12-11。
+> 最后更新：2026-12-15。
 
 ## 台式机：桌面与应用
 
@@ -52,6 +52,7 @@
 
 | 看到什么现象 | 实际是什么 | 现在怎么办 | 详细位置 |
 |---|---|---|---|
+| Chromium 重编窗口 `start` 之后 5 支夜间定时器又变成 active（`status` 显示窗口已被自动收窗） | 构建单元秒败，OnFailure 触发恢复单元把定时器全部恢复；本次根因是单元 ExecStart 写了 `/bin/bash`（这台机器没有该路径），脚本已修（主线 2b50927：真实解释器路径 + 启动后 3 秒核对，未起来即明确报错） | 看 `journalctl -u chromium-build --no-pager \| tail` 与 `build-window.sh status` 确认；修正原因后重新 `open` → `start`；**开窗后与每次跟跑都必须用 status 确认 5 支定时器为 inactive** | [`18-chromium.md`](18-chromium.md) §18.10.1、[`build-window.sh`](../nixos/unstable-build/build-window.sh) |
 | 周日 18:00 后收到「周更失败」告警，但系统看起来已切到新代次 | 周更单元自身文件也变了，switch-to-configuration 重启它造成假失败（2026-12-13 实例：SIGTERM → 第二次运行撞瞬态单元 exit 1；系统实际已切到第 40 代）。2026-12-13 修复后该单元在切换期间不再被重启/停止，此情形不会再出现 | 判读：看 `/run/current-system` 与 `systemctl status loongarch64nix-update`——代次已前进、新单元在位即实际成功；处置：`systemctl reset-failed loongarch64nix-update` 清掉失败标记即可 | 本节与 [`modules/cache-node.nix`](../modules/cache-node.nix) 内注释 |
 | 刚发布的新包，一小时内在这台机器上拉取提示「路径无效 / not valid」，但别的机器、用 curl 查都正常 | Nix 把「缓存里查不到」的结果在本地缓存了一小时（查询负缓存），不是网络问题也不是签名问题 | 确认没有 nix 进程在跑时，删掉 `~/.cache/nix/binary-cache-v8.sqlite` 再试；或换一台没参与构建的机器验证。本项目的机器已把负缓存设为 60 秒（已入库，生效以各机器切换为准），请以发布脚本末尾的「narinfo HTTP 200 + 签名」为完成标志再拉 | [`13-binary-cache.md`](13-binary-cache.md) §13.10、[`20-instant-update.md`](20-instant-update.md) §20.9 |
 | 状态页出现失败记录，或收到一条构建失败告警 | 管线按设计发现了失败，告警链路在正常工作 | 按运行手册走「发现 → 诊断 → 修复 → 定向重跑 → 验证 → 发布」；里面有常见失败速查。告警经团队自用的 ntfy 私有频道触达（演练已验证） | [`../nixos/unstable-build/RUNBOOK.md`](../nixos/unstable-build/RUNBOOK.md)、[`15-unstable.md`](15-unstable.md) §15.19 |
