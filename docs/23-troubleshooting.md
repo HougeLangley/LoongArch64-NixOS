@@ -11,6 +11,7 @@
 | 看到什么现象 | 实际是什么 | 现在怎么办 | 详细位置 |
 |---|---|---|---|
 | 双击 DSH 桌面停在启动失败页 | 桌面应用只用随包内核（2026-12-11 起），与「这台机器执行过 `npm update -g @deepseek-ai/dsh`」无关 | 看桌面日志里内核进程入口是否指向包内 `resources/dsh`；仍起不来按文档排查 | [`20-dsh-desktop.md`](20-dsh-desktop.md) §20.9、[`21-known-issues.md`](21-known-issues.md) §21.6（已关闭） |
+| 桌面应用「设置 → 模型」右侧内容区整片空白、无法新增模型配置 | 桌面应用 deepseek-harness-desktop 0.34.0（随包内核 0.2.3-alpha.2）的已知缺陷，调查中。确认：与台式机截图现象一致（设置 → 模型右侧整片空白）；应用日志无相关报错属预期。只影响新增/修改模型配置，已配置的模型与会话不受影响；笔记本上 npm 全局的 0.3.0-rc.2 同一页正常 | 暂无临时办法，等修复；计划随 2026-12-20 的系统更新修复 | [`21-known-issues.md`](21-known-issues.md) §21.15 |
 | 插图区域出现雪花噪点（历史现象） | 曾因 Electron 43.7.7 的 GPU 进程在 Wayland 下启动即崩、退回软件渲染；**已本地修复（2026-12-11）**：默认改走 X11 后端，GPU 加速保留 | 若再现此现象，先确认桌面包版本，再按维护指引检查启动参数 | [`21-known-issues.md`](21-known-issues.md) §21.1（已修复）、[`20-dsh-desktop.md`](20-dsh-desktop.md) §20.8 |
 | 想找「带 Google 登录」的 chromium，或台式机菜单里 Chromium（Google 登录）入口不见了 | 带凭证的版本已于 2026-12-11 彻底放弃并全部删除；台式机默认浏览器是 Firefox | 不要再找；需要浏览器用 Firefox，需要常规 chromium 从二进制缓存安装 | [`21-known-issues.md`](21-known-issues.md) §21.3、[`18-chromium.md`](18-chromium.md) |
 | 常规 chromium 启动就崩（SIGILL，或装了沙箱助手后子进程被杀） | 龙芯移植版的沙箱问题：带沙箱启动崩在取沙箱路径（SIGILL），setuid 助手装上后 seccomp-BPF 层又杀沙箱子进程 | 装 setuid 沙箱助手并加 `--disable-seccomp-filter-sandbox` 启动（保留第一层沙箱）；真正的修法在移植版的 seccomp 策略 | [`21-known-issues.md`](21-known-issues.md) §21.10、[`../nixos/scripts/chromium/README.md`](../nixos/scripts/chromium/README.md)「已知问题」一节 |
