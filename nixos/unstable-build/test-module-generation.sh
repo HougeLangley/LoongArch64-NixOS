@@ -173,6 +173,53 @@ else
   ok "publish-segment 无定时器（由段脚本触发）"
 fi
 
+echo "== c4. Chromium 第二阶段开关（2026-12-15 加）=="
+# 用临时副本里的台式机配置求值：关闭时无助手/入口；打开时助手与入口出现且字段正确。
+# 不改模块、不切换任何机器；只做 nix eval（不构建系统闭包）。
+cat > /tmp/dsh214-chrome-eval.sh <<'REMOTE'
+#!/usr/bin/env bash
+set -u
+export NIX_CONFIG="experimental-features = nix-command flakes"
+cd ${SCRATCH:-/root/dsh214-tmp}/workspace/nixos
+nix eval --json --impure --expr '
+let
+  f = builtins.getFlake (toString ./.);
+  c = f.nixosConfigurations.loongarch64;
+  c2 = c.extendModules { modules = [ { desktop.chromiumLoong.enable = true; } ]; };
+  names = cfg: map (p: p.name or "") cfg.config.environment.systemPackages;
+  w = c2.config.security.wrappers."__chromium-suid-sandbox";
+in {
+  offW = c.config.security.wrappers ? "__chromium-suid-sandbox";
+  offEntry = builtins.any (n: n == "chromium-loong-desktop-entry") (names c);
+  onW = c2.config.security.wrappers ? "__chromium-suid-sandbox";
+  onEntry = builtins.any (n: n == "chromium-loong-desktop-entry") (names c2);
+  source = w.source;
+  setuid = w.setuid;
+  owner = w.owner;
+  group = w.group;
+}' > ${SCRATCH:-/root/dsh214-tmp}/dsh214-chrome.json
+echo CHROMEEVALDONE
+REMOTE
+scp -q /tmp/dsh214-chrome-eval.sh "$DESKTOP:$SCRATCH/dsh214-chrome-eval.sh"
+CHROME_OUT=$(ssh -o BatchMode=yes "$DESKTOP" "SCRATCH=$SCRATCH bash $SCRATCH/dsh214-chrome-eval.sh" 2>&1)
+grep -q CHROMEEVALDONE <<< "$CHROME_OUT" || { echo "Chromium 开关求值失败"; printf '%s\n' "$(echo "$CHROME_OUT" | tail -8)"; exit 1; }
+CHROME_JSON=$(ssh -o BatchMode=yes "$DESKTOP" "cat $SCRATCH/dsh214-chrome.json")
+chrome_bool() { printf '%s' "$CHROME_JSON" | python3 -c "import json,sys; print(str(json.load(sys.stdin).get('$1')).lower())"; }
+chrome_str() { printf '%s' "$CHROME_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin).get('$1',''))"; }
+[ "$(chrome_bool offW)" = false ] && ok "Chromium 关闭：无 __chromium-suid-sandbox 助手" || bad "Chromium 关闭：不应有助手"
+[ "$(chrome_bool offEntry)" = false ] && ok "Chromium 关闭：无 chromium-loong-desktop-entry" || bad "Chromium 关闭：不应有入口"
+[ "$(chrome_bool onW)" = true ] && ok "Chromium 打开：security.wrappers 有 __chromium-suid-sandbox" || bad "Chromium 打开：缺助手"
+[ "$(chrome_bool onEntry)" = true ] && ok "Chromium 打开：系统包含 chromium-loong-desktop-entry" || bad "Chromium 打开：缺入口"
+[ "$(chrome_bool setuid)" = true ] && ok "Chromium 打开：setuid=true" || bad "Chromium 打开：setuid 异常"
+[ "$(chrome_str owner)" = root ] && ok "Chromium 打开：owner=root" || bad "Chromium 打开：owner 异常"
+[ "$(chrome_str group)" = root ] && ok "Chromium 打开：group=root" || bad "Chromium 打开：group 异常"
+SRC="$(chrome_str source)"
+if [[ "$SRC" == *"/bin/__chromium-suid-sandbox" && "$SRC" == *"-sandbox/bin/__chromium-suid-sandbox" ]]; then
+  ok "Chromium 打开：助手 source 指向 chromiumLoongWrapped.sandbox 的 __chromium-suid-sandbox"
+else
+  bad "Chromium 打开：助手 source 异常（$SRC）"
+fi
+
 echo "== d. 反例：故意改坏重包副本（恢复发布步骤），断言检查会失败 =="
 ssh -o BatchMode=yes "$DESKTOP" "cp '$HF' $SCRATCH/broken-heavy && sed -i 's|STEP=retention|STEP=publish|' $SCRATCH/broken-heavy"
 neg_found=0
