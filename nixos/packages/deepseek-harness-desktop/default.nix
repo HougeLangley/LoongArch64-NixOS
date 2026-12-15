@@ -299,6 +299,30 @@ rustPlatform.buildRustPackage {
     mkdir -p "$app/resources/dsh"
     cp -a "${dsh-core-loongarch64}/lib/." "$app/resources/dsh/"
 
+    # 客户端插件层：官方 x64 桌面包把 @deepseek-ai/dsh-client-ui-* 等客户端包（设置页
+    # 各服务与各页面的提供方，版本与内核一致）打进 asar 内核；龙芯目录型内核的依赖树把它们
+    # 放在内核 node_modules 顶层的 @deepseek-ai 下，而桌面 profile 从自己的目录向上解析时
+    # 到不了那里，模型页的插件拿不到所需服务就不注册，设置页右侧只剩一个空格子（2026-12-15 修）。
+    # 不复制、不从 x64 包取 JS：在 resources/node_modules/@deepseek-ai 下为内核依赖树里声明了
+    # 客户端入口的包建立相对符号链接，让 Node 解析到随包内核的同一棵依赖树。
+    kernel_scope="$app/resources/dsh/node_modules/@deepseek-ai"
+    mkdir -p "$app/resources/node_modules/@deepseek-ai"
+    for pkg in "$kernel_scope"/*; do
+      test -f "$pkg/package.json" || continue
+      grep -q '"platform"[[:space:]]*:[[:space:]]*"web"' "$pkg/package.json" || continue
+      name="$(basename "$pkg")"
+      if [ ! -e "$app/resources/node_modules/@deepseek-ai/$name" ] && [ ! -L "$app/resources/node_modules/@deepseek-ai/$name" ]; then
+        ln -s "../../dsh/node_modules/@deepseek-ai/$name" \
+          "$app/resources/node_modules/@deepseek-ai/$name"
+      fi
+    done
+    for pkg in dsh-client-ui-settings dsh-client-ui-renderer dsh-client-ui-settings-models; do
+      test -e "$app/resources/node_modules/@deepseek-ai/$pkg/package.json" || {
+        echo "客户端插件层缺少 $pkg（内核树 $kernel_scope 没有同版本包？）" >&2
+        exit 1
+      }
+    done
+
     # 龙芯的 @tailwindcss/oxide 原生模块（内置插件 dsh-taiwind 依赖）
     install -Dm555 "${tailwindcss-oxide-loongarch64}/tailwindcss-oxide.linux-loong64-gnu.node" \
       "$app/resources/node_modules/@tailwindcss/oxide/tailwindcss-oxide.linux-loong64-gnu.node"

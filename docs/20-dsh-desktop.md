@@ -33,7 +33,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 | Electron 运行时 | `darkyzhou/electron-loong64` v43.7.7（sha256 `cdd64fb1…f8875`，与发布页 SHASUMS256.txt 一致） | 官方 Electron 没有 loongarch64 包；龙芯社区最新只到 43.7.7 |
 | 壳层脚本 `shell.mjs` | 从同一提交用 `pnpm build:shell` 构建（sha256 `29167942…1d74`），压缩后放 `nixos/packages/deepseek-harness-desktop/prebuilt/shell.mjs.xz` | 宿主编译期 `include_str!` 内嵌；完整前端 vite 构建在龙芯还卡着，所以单独预构建 |
 | 应用资源（manifest.jsonc + node_modules） | 官方同版本发行包 `Deepseek.Harness.Desktop_0.34.0_arm64.deb`（sha256 `dec3001a…31a4`）里的 `usr/lib/DSH Tauri/resources/` | 25MB，全是架构无关的 JS，直接复用 |
-| dsh 内核 `@deepseek-ai/dsh` | npm 包（Human 机器上已有 0.2.3-alpha.2，`~/.local/lib/node_modules/@deepseek-ai/dsh`） | 官方「内核发行版」只有 x64 / arm64；桌面壳在龙芯上必须用本地内核 |
+| dsh 内核 `@deepseek-ai/dsh` | npm 包（本仓钉 0.2.2-rc.5；Human 机器上的本地 dsh 是 0.2.3-alpha.2，`~/.local/lib/node_modules/@deepseek-ai/dsh`，桌面自 2026-12-11 起只用随包内核，见 20.9） | 官方「内核发行版」只有 x64 / arm64；桌面壳在龙芯上必须用本地内核 |
 | 内核的原生插件（require-builtin、flock） | 两个仓库补丁 + 源码构建：`nixos/patches/dsh-node-addon-loongarch/` | 见 20.5 |
 | `@tailwindcss/oxide` 原生模块 | 源码 `tailwindlabs/tailwindcss` v4.3.3 的 `crates/node` | 见 20.5 |
 
@@ -85,7 +85,7 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 | 输出 | 内容 | 构建方式 |
 |---|---|---|
 | `tailwindcss-oxide-loongarch64` | @tailwindcss/oxide 4.3.3 的龙芯 N-API 模块 | 源码 + 仓库自带的 Cargo.lock，`buildRustPackage`，离线可重建 |
-| `dsh-core-loongarch64` | dsh 内核 = npm 包 `@deepseek-ai/dsh@0.2.3-alpha.2`（按锁文件 `npm ci` 的固定输出，整棵 node_modules）+ 两个龙芯原生平台包（都从源码构建：`node-addon-require-builtin-loongarch64`、`node-addon-system-loongarch64`）+ node-pty 沙箱内编译 | `npm.nix` 固定输出；`default.nix` 纯组装；仓库里不再有入库二进制 |
+| `dsh-core-loongarch64` | dsh 内核 = npm 包 `@deepseek-ai/dsh@0.2.2-rc.5`（按锁文件 `npm ci` 的固定输出，整棵 node_modules）+ 两个龙芯原生平台包（都从源码构建：`node-addon-require-builtin-loongarch64`、`node-addon-system-loongarch64`）+ node-pty 沙箱内编译 | `npm.nix` 固定输出；`default.nix` 纯组装；仓库里不再有入库二进制 |
 | `deepseek-harness-desktop` | Rust 宿主（源码 + 3 个龙芯补丁）+ Electron 43.7.7 运行时 + 官方离线包的清单/内置插件/捆绑 pnpm + 上面的内核与 oxide 模块；布局同官方离线包 | `buildRustPackage`，启动包装里补 `libGL` 等运行库与托盘图标库 |
 
 踩过的打包写法问题（都已修）：`env` 里的 `$` 不展开；flakes 里新文件要先 `git add -N`；`fetchgit` 不收 `shallow`；补丁路径相对 flake 根；`cargoLock.outputHashes` 的键是「包名-版本」；许可证要放开 unfree；路径字面量里不能有 `@`；GitHub 源码包用 `fetchzip`（哈希是解压后的 NAR 哈希）；固定输出里 node 要显式给 CA 证书包；属性名带连字符不能 `inherit`，包集要用 `rec`；GitHub 源码包的哈希以 fetchzip 实际产出为准；`cargoBuildHook` 的产物目录在源码根的 `target/` 下（不是构建顶目录）；固定输出里 node-gyp 编出来的 `.node` 带 RPATH（引用商店路径）→ 原生模块放到普通派生项里编；拷贝商店里的目录后要 `chmod -R u+w` 才能补文件；路径字面量引用的目录进商店后会改名，拷贝时目标名要写全；预编译包里不能有悬空软链；Nix 字符串里的注释不能带 `${…}`；官方离线包的桌面项文件名带空格（`DSH Tauri.desktop`），要按通配符取；rustc 1.99 在龙芯上偶发栈溢出崩溃，把 `RUST_MIN_STACK` 调到 64MB。
@@ -174,3 +174,58 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
 （`bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh`）4 项全过；真实 Wayland 会话
 15 秒到主界面。升级 Electron 或 dsh 内核时仍要过该断言，但不必再手工替换本机 dsh 的插件文件。
 原先「先不要升级本机 dsh」的提醒可以改成：桌面应用不依赖本机 dsh。
+
+## 20.10 「设置 → 模型」空白的打包原因与修法（2026-12-15）
+
+- 现象：deepseek-harness-desktop 0.34.0 的桌面应用「设置 → 模型」右栏空白，已配置的模型与会话不受影响。
+- 原因（两层）：① 官方 x64 包把 `dsh.client` 客户端插件打进 asar 内核；龙芯包改用目录型 `dsh-core-loongarch64`
+  后，`resources/node_modules` 没有这些插件，桌面 bundles 解析不到，`dsh-tauri-model` 缺 `configForms`/`settingsScope`
+  服务时静默跳过，`settings.section` 无活条目（`data-slot-error=settings.section`）。② 桌面专用插件按官方桌面
+  0.34.0 所带内核 **0.2.2-rc.5** 的接口编写，本仓曾钉 0.2.3-alpha.2，其 primitives 无 `rankByName`，补链后仍渲染崩溃。
+- 修法：`deepseek-harness-desktop` 装配时在 `resources/node_modules/@deepseek-ai/` 下，为随包内核依赖树里声明了
+  `dsh.client`（`platform: "web"`）的 `@deepseek-ai` 包建立相对符号链接（同一份随包内核、版本一致、架构无关 JS，
+  不从 x64 包复制）；同时把 `dsh-core-loong64` 对齐到 0.2.2-rc.5。Node 从桌面内置插件所在的
+  `resources/node_modules` 向上解析即可找到客户端插件层，与官方 asar 顶层形态等价；插件依赖仍由内核树解析。
+- 验证：静态 `require.resolve`；台式机 Xvfb + 临时 HOME 的包级冒烟（先在测试副本上预验证，再在真实构建产物上
+  复核：设置→模型出现模型页文本、无 `data-slot-error`、日志无 `rankByName` 报错）；该断言已加入
+  `smoke-test-nix-package.sh`。已知问题 21.15 待随更新上线验证。
+
+## 20.11 随包内核对齐到官方桌面 0.34.0 所带的 0.2.2-rc.5（2026-12-15）
+
+- 依据：官方 0.34.0 离线包的 asar 索引（只读解析 `/usr/lib/DSH Tauri/resources/dsh/*.asar`）里
+  `@deepseek-ai/dsh`、`dsh-web-app`、`dsh-client-ui-settings`、`dsh-client-ui-settings-models`、
+  `dsh-client-ui-renderer` 都是 **0.2.2-rc.5**；npm 上 `@deepseek-ai/dsh@0.2.2-rc.5` 的依赖树里 327 个
+  `@deepseek-ai/dsh-*` 也全为 0.2.2-rc.5。0.2.2-rc.5 的客户端 JS 里有 `rankByName`（20 个文件），
+  0.2.3-alpha.2 全树 0 处；桌面专用插件按 0.2.2-rc.5 接口编写，所以补插件链接后仍报 `rankByName is not a function`。
+- 锁文件：在构建机用 npm 11.19.1 对 `@deepseek-ai/dsh@0.2.2-rc.5` 跑 `npm install --package-lock-only`
+  生成 `package-lock.json`（全量 resolved 走 npmmirror）；台式机 `npm ci --ignore-scripts` 实测 663 个包。
+  固定输出哈希按「重放 npm ci 的树 → `nix hash path`」计算（用旧锁同法复算得到原 `npm.nix` 的哈希，
+  方法先校验过），新值为 `sha256-iujRF5nXIyCtu2/6yfCvXdNwy/0pGrTX3D4D4UqPVcc=`，写入 `npm.nix`。
+  两个龙芯原生平台包的版本没变（require-builtin 0.1.10、node-addon-system 0.1.2、node-pty 1.2.0-beta.15）；
+  `src/flock.c`/`src/main.c` 在 0.2.3-alpha.2 与 0.2.2-rc.5 树里 sha256 逐字节相同，node-addon 三个补丁无需 rebase。
+- 布局变化（这次最容易踩）：0.2.2-rc.5 的 `npm ci` 把依赖**全部提升到顶层** `node_modules`
+  （旧 0.2.3-alpha.2 树的部分依赖在 `dsh/node_modules` 下）：91 个 `platform: "web"` 客户端包、node-pty、
+  两个原生插件入口包都在顶层。因此 `dsh-core-loong64` 把 node-addon-system 平台包放到顶层
+  `@deepseek-ai/`、node-pty 改从顶层编译；桌面 profile 的客户端插件链接源改为内核顶层的
+  `resources/dsh/node_modules/@deepseek-ai`（目标相对链接不变）。
+- Electron 白名单：0.2.2-rc.5 树里的 `node-addon-require-builtin` 仍是 0.1.10，其源码指纹表（a58d359）和
+  x64 预编译件都不认 Electron 43.7.7（只有 43.0.0 / 44.0.0 / 44.7.0 / 45-alpha），所以 `0002`（指纹表）与
+  `0003`（龙芯 getter 形状）两个补丁继续保留，`check-electron-whitelist.sh` 4/4 通过。
+- 真实构建与验证（2026-12-16）：在**构建机**上对主线同历史的克隆副本构建
+  `nix build .#deepseek-harness-desktop -L`（23:12–00:33，低优先级、4 核）成功（DSH342_EXIT=0，输出
+  `/nix/store/fp9116id0kvh13c3fslyy8jfsn3c4m7j-deepseek-harness-desktop-0.34.0`）；产物随后 `nix copy` 进台式机商店
+  （不切换、不进系统闭包）做冒烟——台式机不做本地构建；
+  新固定输出 `/nix/store/ahyr93g6jhza0jbsa6k13k72kmsg3gbp-dsh-core-npm-0.2.2-rc.5` 的 `nix hash path`
+  等于写入 `npm.nix` 的 `sha256-iujRF5n…`；dsh 内核输出 `/nix/store/fdhd6myqs42hw6p54c2mf2j9gn22w4cq-dsh-core-loongarch64-0.2.2-rc.5`。
+  真实产物上：顶层两个原生平台包与已编译 node-pty 在位；91 个客户端插件链接，`dsh-client-ui-settings(-models)`/
+  `renderer` 都 `require.resolve` 到 0.2.2-rc.5；`dsh --version` = 0.2.2-rc.5；`verify-system-addon.mjs` 的
+  flock/Landlock 通过；require-builtin 从顶层平台包加载。
+  `smoke-test-nix-package.sh`（Xvfb + 临时 HOME，root）**SMOKE_RC=0**：`model-page.json` 的 `ok: true`、
+  `settingsFound: true`、`dataSlotErrors: []`、`hasModelText: true`（对话框文本含「添加模型提供商」）；
+  app.log 有 `Harness process spawned`、`dsh web`、`running 0.2.2-rc.5`，
+  `rankByName|slot entry crashed|data-slot-error|settings.section` 命中 0。证据在台式机
+  `/root/dsh342-real-smoke-20261216/`。
+- 教训：换内核版本不只是改 `package.json`——npm 的**安装布局**（提升/嵌套）也会变，所有硬编码的依赖位置
+  （原生平台包、node-pty、客户端插件链接源）都要按新锁实际装入的树复核；官方桌面自带的 asar 索引是「它到底
+ 按哪个内核版本打包」的权威依据，不要拿 npm 的最新版代替；固定输出哈希要在真实 `npm ci` 的树上算并用旧锁
+  复算验证方法，最后用真实 Nix 构建复核。

@@ -23,7 +23,7 @@ let
   version = "0.1.2";
   # 纯 JS 的 dsh 树（固定输出），只为取其中的 node-addon-system 源码与 LICENSE
   core = callPackage ../dsh-core-loong64/npm.nix { };
-  entry = "${core}/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/node-addon-system";
+  entry = "${core}/lib/node_modules/@deepseek-ai/node-addon-system";
 in
 stdenv.mkDerivation {
   pname = "node-addon-system-linux-loong64";

@@ -4,6 +4,6 @@
   "private": true,
   "description": "Only used to pin the dependency tree of @deepseek-ai/dsh for the Nix fixed-output derivation (see npm.nix). Not a real package.",
   "dependencies": {
-    "@deepseek-ai/dsh": "0.2.3-alpha.2"
+    "@deepseek-ai/dsh": "0.2.2-rc.5"
   }
 }

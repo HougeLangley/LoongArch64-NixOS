@@ -9,9 +9,9 @@
 # 它认可的版本集合原样透传给 deepseek-harness-desktop 做求值期断言，不改 installPhase，产物路径不受影响。
 #
 # 布局：$out/lib/node_modules 是一棵完整的 node_modules 树——入口是 node_modules/@deepseek-ai/dsh/lib/bin.js，
-# 它的依赖有的在 dsh/node_modules/ 下面，有的被 npm 提升到这一层（2026-12-11 实测：带锁文件安装后
-# @deepseek-ai/cordis、node-addon-native-custom-loader、undici、zod 等被提升到顶层）。所以这里必须整棵树一起带走：
-# 第一版只拷了 @deepseek-ai/dsh 这一个目录，提升到顶层的依赖丢了，内核启动就报
+# 它的依赖（含 @deepseek-ai/dsh 自己的依赖、node-pty、两个原生插件的入口包）由 npm ci 提升到顶层，
+# dsh/node_modules 下没有嵌套副本。所以这里必须整棵树一起带走：第一版只拷了 @deepseek-ai/dsh 这一个目录，
+# 提升到顶层的依赖丢了，内核启动就报
 # `Cannot find package '@deepseek-ai/cordis'`。DSH 桌面的清单把内核入口写成
 # `node_modules/@deepseek-ai/dsh/lib/bin.js`、托管根写成 `$Resources/dsh`，桌面包把这里的 lib/ 整个放到
 # resources/dsh/ 即可。
@@ -63,20 +63,19 @@ stdenv.mkDerivation {
     top="$out/lib/node_modules"
     nm="$top/@deepseek-ai/dsh/node_modules"
 
-    # 覆盖/补上两个龙芯原生平台包。放哪里取决于「谁按名字去 require 它」：
-    #   - require-builtin 的平台包是被 node-addon-native-custom-loader 按名字 require 的，这个加载器在带锁文件的
-    #     树里被提升到了顶层，所以平台包也放顶层（从加载器的位置向上找，第一站就是顶层的 node_modules）。
-    #     为了稳妥，dsh/node_modules 下原本可能有的同名目录一并清掉，避免解析到没打补丁的那份。
-    #   - node-addon-system 的平台包是被 dsh 自己按名字 require 的（它就在 dsh/node_modules 下），放回原位。
+    # 覆盖/补上两个龙芯原生平台包。npm ci 把两个插件的入口包都提升到了顶层，平台包必须放在同一个
+    # 顶层 node_modules 下（Node 从入口包的位置向上解析）：
+    #   - require-builtin 的平台包由 node-addon-native-custom-loader 按名字 require；
+    #   - node-addon-system 的平台包由顶层 @deepseek-ai/node-addon-system 按名字 require。
+    # 旧位置（dsh/node_modules 下的嵌套副本）也清掉，避免解析到一份没打补丁的同名包。
     rm -rf "$top/node-addon-require-builtin-linux-loong64-gnu" "$nm/node-addon-require-builtin-linux-loong64-gnu"
     rm -rf "$top/@deepseek-ai/node-addon-system-linux-loong64" "$nm/@deepseek-ai/node-addon-system-linux-loong64"
     # 目标名要写全（cp 进目标目录时自己起名）
     cp -a "${node-addon-require-builtin-loongarch64}/node-addon-require-builtin-linux-loong64-gnu" "$top/node-addon-require-builtin-linux-loong64-gnu"
-    cp -a "${node-addon-system-loongarch64}/@deepseek-ai/node-addon-system-linux-loong64" "$nm/@deepseek-ai/node-addon-system-linux-loong64"
-    rmdir "$top/@deepseek-ai" 2>/dev/null || true
+    cp -a "${node-addon-system-loongarch64}/@deepseek-ai/node-addon-system-linux-loong64" "$top/@deepseek-ai/node-addon-system-linux-loong64"
 
     test -f "$top/node-addon-require-builtin-linux-loong64-gnu/prebuilt/linux-loong64-gnu-napi-v9.node"  || { echo "require-builtin 平台包里没有 .node"; exit 1; }
-    test -f "$nm/@deepseek-ai/node-addon-system-linux-loong64/bin/glibc/system.node" || { echo "system 平台包里没有 system.node"; exit 1; }
+    test -f "$top/@deepseek-ai/node-addon-system-linux-loong64/bin/glibc/system.node" || { echo "system 平台包里没有 system.node"; exit 1; }
 
     runHook postInstall
   '';
@@ -99,7 +98,7 @@ stdenv.mkDerivation {
     export npm_config_cache="$TMPDIR/npm-cache"
     export npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
     export npm_config_nodedir="${nodejs}"
-    pty="$out/lib/node_modules/@deepseek-ai/dsh/node_modules/node-pty"
+    pty="$out/lib/node_modules/node-pty"
     [ -f "$pty/binding.gyp" ] || { echo "找不到 node-pty 的 binding.gyp"; exit 1; }
     env="$TMPDIR/env"
     mkdir -p "$env"
