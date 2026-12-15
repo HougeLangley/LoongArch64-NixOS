@@ -38,6 +38,16 @@ in
           chmod +x $out/bin/chromium
           grep -q 'CHROME_DEVEL_SANDBOX="/run/wrappers/bin/__chromium-suid-sandbox"' $out/bin/chromium
           cp -r ${chromiumLoongWrapped}/share/. $out/share/
+          chmod -R u+w $out/share
+          # 2026-12-15：.desktop 的 Exec 也要指向入口自己的脚本；否则从 GNOME 点图标会
+          # 直接执行包装层自己的 chromium，绕过 /run/wrappers 下的 setuid 沙箱助手。
+          find $out/share -type f -name '*.desktop' -exec sed -i \
+            -e "s|${chromiumLoongWrapped}/bin/chromium|$out/bin/chromium|g" {} +
+          # 自检：所有 Exec 行必须指向 $out/bin/chromium（不再出现包装层路径）。
+          if grep -rEh '^Exec=' $out/share | grep -vF "Exec=$out/bin/chromium" >/dev/null; then
+            echo "desktop-entry: .desktop 的 Exec 仍指向包装层路径" >&2
+            exit 1
+          fi
         '')
     ];
     security.wrappers."__chromium-suid-sandbox" = {

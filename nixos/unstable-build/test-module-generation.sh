@@ -19,13 +19,19 @@
 # 运行条件：本机能 ssh 到台式机（DESKTOP 环境变量覆盖）、台式机上有 nix。
 set -u
 DESKTOP="${DESKTOP:-root@192.168.50.14}"
+# c4b 的小派生构建必须在构建机（不在台式机构建）；台式机那条线只做求值。
+BUILD_HOST="${BUILD_HOST:-root@192.168.50.244}"
 SSHOPTS="-o BatchMode=yes -o ConnectTimeout=10"
 SCRATCH="/root/dsh214-tmp-$$"
+BUILD_SCRATCH="/root/dsh338-tmp-$$"
 
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "ok $PASS - $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $FAIL - $1"; }
-cleanup() { ssh -o BatchMode=yes "$DESKTOP" "rm -rf $SCRATCH" 2>/dev/null; }
+cleanup() {
+  ssh -o BatchMode=yes "$DESKTOP" "rm -rf $SCRATCH" 2>/dev/null
+  ssh -o BatchMode=yes "$BUILD_HOST" "rm -rf $BUILD_SCRATCH" 2>/dev/null
+}
 trap cleanup EXIT
 
 # 本测试只面向台式机（root@192.168.50.14）。构建机（loongarch64-laptop）是夜间管线
@@ -218,6 +224,59 @@ if [[ "$SRC" == *"/bin/__chromium-suid-sandbox" && "$SRC" == *"-sandbox/bin/__ch
   ok "Chromium 打开：助手 source 指向 chromiumLoongWrapped.sandbox 的 __chromium-suid-sandbox"
 else
   bad "Chromium 打开：助手 source 异常（$SRC）"
+fi
+
+echo "== c4b. Chromium 打开：desktop-entry 的 .desktop Exec 指向入口自己的脚本（2026-12-15 加）=="
+# 用替身 wrapped 产物（含带旧 Exec 的 .desktop）在构建机构建模块真实产生的 desktop-entry；
+# 只构建 fake-wrapped/fake-sandbox/entry（秒级，nice -n 19），不触发 Chromium 构建，不在台式机构建。
+cat > /tmp/dsh214-chrome-build.sh <<'REMOTE'
+#!/usr/bin/env bash
+set -u
+export NIX_CONFIG="experimental-features = nix-command flakes"
+cd ${SCRATCH:-/root/dsh214-tmp}/workspace/nixos
+cat > ${SCRATCH:-/root/dsh214-tmp}/dsh214-chrome-build.nix <<'NIX'
+let
+  f = builtins.getFlake (toString ./.);
+  pkgs = f.inputs.nixpkgs.legacyPackages.loongarch64-linux;
+  fakeBase = pkgs.runCommand "fake-wrapped" { } ''
+    mkdir -p $out/bin $out/share/applications
+    printf '#!/bin/sh\nexport CHROME_DEVEL_SANDBOX=/old/sandbox\nexit 0\n' > $out/bin/chromium
+    chmod +x $out/bin/chromium
+    cat > $out/share/applications/fake.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Fake
+Exec=$out/bin/chromium %U
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;
+EOF
+  '';
+  fakeSandbox = pkgs.runCommand "fake-sandbox" { } ''
+    mkdir -p $out/bin
+    touch $out/bin/__chromium-suid-sandbox
+  '';
+  fake = fakeBase // { sandbox = fakeSandbox; };
+  c = f.nixosConfigurations.loongarch64;
+  c2 = c.extendModules { specialArgs = { chromiumLoongWrapped = fake; }; modules = [ { desktop.chromiumLoong.enable = true; } ]; };
+  entry = builtins.head (builtins.filter (p: (p.name or "") == "chromium-loong-desktop-entry") c2.config.environment.systemPackages);
+in entry
+NIX
+nice -n 19 nix build --impure --no-link --print-out-paths --expr "$(cat ${SCRATCH}/dsh214-chrome-build.nix)" > ${SCRATCH}/dsh214-entry-path.txt
+echo CHROMEBUILDDONE
+REMOTE
+# 小派生只在构建机构建：先把当前工作区副本同步到构建机，再构建。
+ssh -o BatchMode=yes "$BUILD_HOST" "rm -rf $BUILD_SCRATCH && mkdir -p $BUILD_SCRATCH/workspace" || { echo "构建机工作目录创建失败"; exit 1; }
+tar -C . -cf - --exclude=.git nixos | ssh -o BatchMode=yes "$BUILD_HOST" "tar -xf - -C $BUILD_SCRATCH/workspace" || { echo "同步工作区副本到构建机失败"; exit 1; }
+scp -q /tmp/dsh214-chrome-build.sh "$BUILD_HOST:$BUILD_SCRATCH/dsh214-chrome-build.sh"
+BUILD_OUT=$(ssh -o BatchMode=yes "$BUILD_HOST" "SCRATCH=$BUILD_SCRATCH bash $BUILD_SCRATCH/dsh214-chrome-build.sh" 2>&1)
+grep -q CHROMEBUILDDONE <<< "$BUILD_OUT" || { echo "Chromium desktop-entry 小派生构建失败"; printf '%s\n' "$(echo "$BUILD_OUT" | tail -8)"; exit 1; }
+ENTRY_PATH=$(ssh -o BatchMode=yes "$BUILD_HOST" "cat $BUILD_SCRATCH/dsh214-entry-path.txt" 2>/dev/null | tail -1)
+EXEC_LINES=$(ssh -o BatchMode=yes "$BUILD_HOST" "grep -rh '^Exec=' '$ENTRY_PATH/share' 2>/dev/null || true")
+EXEC_BAD=$(ssh -o BatchMode=yes "$BUILD_HOST" "grep -rh '^Exec=' '$ENTRY_PATH/share' 2>/dev/null | grep -vF 'Exec=$ENTRY_PATH/bin/chromium' || true")
+if [ -n "$ENTRY_PATH" ] && [ -n "$EXEC_LINES" ] && [ -z "$EXEC_BAD" ]; then
+  ok "Chromium 打开：desktop-entry 的 .desktop 的 Exec 全部指向入口自己的 /bin/chromium"
+else
+  bad "Chromium 打开：desktop-entry 的 .desktop Exec 未指向入口自己的脚本（$EXEC_BAD）"
 fi
 
 echo "== d. 反例：故意改坏重包副本（恢复发布步骤），断言检查会失败 =="
