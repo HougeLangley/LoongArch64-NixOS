@@ -388,8 +388,10 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   换 --repo 或先 fetch+checkout）→ 暂停 5 支定时器 → 写 /run 恢复脚本与 oneshot 单元（幂等 start 5 支 +
   logger；**创建后不 start**）→ daemon-reload → 建兜底 timer → 核对 `systemctl cat chromium-restore-timers.service`。
 - start：`build-window.sh start --dest /srv/chromium-build`（起构建单元：工作目录为 flake 子目录、
-  OnSuccess/OnFailure 自动收窗、日志 append、--keep-failed）。开窗标记写在 /run（window-opened），
-  status 从同一处读已用时长，收窗时清理。
+  OnSuccess/OnFailure 自动收窗、日志 append、--keep-failed；解释器写本机绝对路径
+  （如 /run/current-system/sw/bin/bash——这台机器没有 /bin/bash）。开窗标记写在 /run
+  （window-opened），status 从同一处读已用时长，收窗时清理。start 后用 status 确认
+  5 支定时器仍是 stopped；若显示 active，说明 start 失败触发了自动收窗（需修正后重新 open）。
 - status：`build-window.sh status`（只读：5 支定时器/构建单元/恢复单元/兜底/日志末 20 行/已用时长）。
 - close：`build-window.sh close`（幂等恢复 5 支定时器 + 清理 /run 单元 + daemon-reload）。
 

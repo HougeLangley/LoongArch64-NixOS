@@ -25,6 +25,7 @@ LOG="${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
 echo "systemctl $*" >> "$LOG"
 case "$1" in
   is-active)
+    [ "$2" = "chromium-build" ] && [ "${STUB_BUILD_INACTIVE:-0}" != 1 ] && { echo active; exit 0; }
     f="${STUB_STATE_DIR:-/tmp/nx315-state}/$2.state"
     if [ -f "$f" ]; then cat "$f"; else echo inactive; fi
     exit 0 ;;
@@ -240,6 +241,28 @@ if [ $rc -ne 0 ] && [ "$starts" -ge 5 ] && printf '%s' "$out" | grep -q '开窗�
   ok "T6c 停后失败：自动收窗（start ≥5、/run 已清、提示已打印）"
 else bad "T6c（rc=$rc starts=$starts）out=$(printf '%s' "$out" | tail -3 | tr '\n' '|')"; fi
 unset STUB_DAEMON_RELOAD_FAIL
+
+echo "== T3b 解释器绝对路径=="
+rm -rf "$T/dest-t3b"
+PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-t3b" --commit abc >/dev/null 2>&1
+: > "$STUB_LOG"
+PATH="$BIN:$PATH" "$BW" start --dest "$T/dest-t3b" >/dev/null 2>&1
+got=$(grep '^systemd-run ' "$STUB_LOG" | head -1)
+if printf '%s' "$got" | grep -vqE '(^| )bash -c' && printf '%s' "$got" | grep -qE '(^| )/[^ ]*bash -c'; then
+  ok "T3b ExecStart 解释器为绝对路径（不含裸 bash）"
+else bad "T3b ExecStart 仍含裸 bash：$(printf '%s' "$got" | grep -oE '(^| )[^ ]*bash -c' | head -1)"; fi
+
+rm -rf "$T/dest-t3b"
+
+echo "== T3c 构建单元秒败检测 =="
+rm -rf "$T/dest-t3c"
+PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-t3c" --commit abc >/dev/null 2>&1
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" STUB_BUILD_INACTIVE=1 "$BW" start --dest "$T/dest-t3c" 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q '构建单元未起来' && printf '%s' "$out" | grep -q '需重新 open'; then
+  ok "T3c 构建单元未起来：报错（含 journal 提示与需重新 open）+ rc 非零"
+else bad "T3c（rc=$rc）out=$(printf '%s' "$out" | tail -2 | tr '\n' '|')"; fi
+rm -rf "$T/dest-t3c"
 
 echo "== T4 close 两次幂等 =="
 export STUB_TIMERS_NEXT=1

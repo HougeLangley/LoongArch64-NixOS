@@ -185,12 +185,32 @@ cmd_start() {
   [ -f "$RESTORE_SH" ] && [ -f "$RESTORE_UNIT_FILE" ] || die "恢复单元不存在（先 open）"
   # 构建成功才登记 GC 根（--out-link 直接建在 gcroots 下：失败时 nix 不会创建链接）；
   # 目录由本单元（root）创建；OnSuccess/OnFailure 钩子行为不变。
+  # 解释器必须写绝对路径（2026-12-15 修）：这台 NixOS 机器没有 /bin/bash，
+  # systemd-run 的 ExecStart 写裸 bash 会被 systemd 解析为 /bin/bash 而秒败
+  # （日志「Unable to locate executable '/bin/bash'」）；运行时用 command -v 解析
+  # 本机真实路径写进单元。Environment 显式给 PATH（sw/bin 在前），单元内 nix 可用。
+  BASH_BIN=$(command -v bash)
+  [ -x "$BASH_BIN" ] || die "找不到 bash 解释器" 2
   run systemd-run --collect --unit=chromium-build \
     -p WorkingDirectory="$DEST/nixos/packages/chromium" \
     -p StandardOutput=append:"$DEST/build.log" \
+    -p Environment=PATH=/run/current-system/sw/bin:/run/current-system/sw/sbin:/usr/bin:/bin \
     -p OnSuccess=$RESTORE_UNIT \
     -p OnFailure=$RESTORE_UNIT \
-    bash -c "export NIX_CONFIG='experimental-features = nix-command flakes'; mkdir -p $GC_ROOT_DIR && nix build --print-build-logs --keep-failed --out-link $GC_ROOT_DIR/$GC_ROOT_NAME .#chromiumLoong"
+    "$BASH_BIN" -c "export NIX_CONFIG='experimental-features = nix-command flakes'; mkdir -p $GC_ROOT_DIR && nix build --print-build-logs --keep-failed --out-link $GC_ROOT_DIR/$GC_ROOT_NAME .#chromiumLoong"
+  # 秒败检测（2026-12-15 加）：单元一旦失败，OnFailure 会触发恢复单元把窗口悄悄收掉
+  # （定时器全部重新 active），操作者会误以为窗口还开着。等 3 秒核一次 is-active，
+  # 不 active 就明确报错退出（附 journal 末行），提示需重新 open。
+  if [ "$DRY_RUN" != 1 ]; then
+    sleep "${CHROMIUM_CHECK_WAIT:-3}"
+    UNIT_STATE=$(systemctl is-active chromium-build 2>/dev/null || true)
+    if [ "$UNIT_STATE" != "active" ]; then
+      JLAST=$(journalctl -u chromium-build --no-pager 2>/dev/null | tail -1)
+      echo "错误：构建单元未起来（journal 末行：${JLAST:-无}）" >&2
+      echo "恢复单元已触发、定时器已恢复——修正后需重新 open" >&2
+      exit 1
+    fi
+  fi
   log "构建单元已启动（chromium-build）；收窗用 close 或等 OnSuccess/OnFailure 自动恢复"
   log "产物 GC 根（构建成功后生成）：$GC_ROOT_DIR/$GC_ROOT_NAME"
 }
