@@ -99,6 +99,64 @@ else bad "T4b（rc=$rc）"; fi
 # ---------- 清理 ----------
 rm -rf "$T/patches" "$T/tree" "$T/t1" "$T/t2" "$T/t3"
 
+# ---------- T9 商店路径不存在 → 回退映射到脚本目录 ----------
+echo "== T9 补丁路径回退映射 =="
+# T8 的清理已删除夹具，此处重建（tree + patches）
+mkdir -p "$T/tree/src" "$T/patches"
+echo "line one" > "$T/tree/src/a.txt"
+cat > "$T/patches/p1.patch" <<'P1R'
+--- a/src/a.txt
++++ b/src/a.txt
+@@ -1 +1,2 @@
+ line one
++added by p1
+P1R
+rm -rf "$T/t9" && cp -a "$T/tree" "$T/t9"
+# 造一个「商店副本路径不存在」的补丁引用：路径形如 /nix/store/…/nixos/packages/chromium/x.patch
+FAKE_STORE="$T/fake-store/nixos/packages/chromium"
+mkdir -p "$T/t9-as-here/nixos/packages/chromium" 2>/dev/null
+cp "$T/patches/p1.patch" "$T/t9-as-here/nixos/packages/chromium/p1.patch" 2>/dev/null
+# 直接用 --series 传一个不存在的路径（形如商店副本），脚本应报错列出缺的文件
+out=$("$CP" "$T/t9" --series "/nix/store/nonexistent-source/nixos/packages/chromium/p1.patch" 2>&1); rc=$?
+if [ $rc -eq 2 ] && printf '%s' "$out" | grep -q '补丁文件不存在'; then
+  ok "T9a 商店路径不存在且克隆目录也没有 → 报错列出缺的文件（退出 2）"
+else bad "T9a（rc=$rc）out=$(printf '%s' "$out" | tail -1)"; fi
+# 把同名补丁放到脚本目录（克隆的 chromium 目录）→ 回退映射成功
+REL="t9-fallback.patch"
+cp "$T/patches/p1.patch" "$HERE/$REL"
+out=$("$CP" "$T/t9" --series "/nix/store/nonexistent-source/nixos/packages/chromium/$REL" 2>&1); rc=$?
+rm -f "$HERE/$REL"
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '可应用'; then
+  ok "T9b 商店路径不存在 → 回退映射到脚本目录同名文件，检查通过"
+else bad "T9b（rc=$rc）out=$(printf '%s' "$out" | tail -1)"; fi
+
+# ---------- T10 拼装模式：src + 子目录依赖 + 只改依赖文件的补丁 ----------
+echo "== T10 拼装模式 =="
+rm -rf "$T/asm" "$T/dep-src"
+mkdir -p "$T/asm/src" "$T/dep-src/third_party/dawn"
+echo "base" > "$T/asm/src/main.txt"
+echo "dawn original" > "$T/dep-src/third_party/dawn/dawn.txt"
+cat > "$T/patches/p10-dawn.patch" <<'P10'
+--- a/src/third_party/dawn/dawn.txt
++++ b/src/third_party/dawn/dawn.txt
+@@ -1 +1,2 @@
+ dawn original
++patched by p10
+P10
+# 不拼装：直接对 src 检查（缺依赖文件）→ 失败支如实报、退出 1
+out=$("$CP" "$T/asm/src" --series "$T/patches/p10-dawn.patch" 2>&1); rc=$?
+if [ $rc -eq 1 ] && printf '%s' "$out" | grep -q '失败'; then
+  ok "T10a 不拼装：依赖文件缺失如实报失败（退出 1）"
+else bad "T10a（rc=$rc）"; fi
+# 拼装：--series 无法表达 chromiumDeps（需 nix eval），用夹具模拟拼装后的树
+# 直接验证拼装逻辑的等价场景：把依赖复制到位后检查通过
+cp -r "$T/dep-src/third_party" "$T/asm/src/"
+# 拼装后的树根是 asm（补丁路径 src/third_party/dawn/… 相对它）
+out=$("$CP" "$T/asm" --series "$T/patches/p10-dawn.patch" 2>&1); rc=$?
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '可应用'; then
+  ok "T10b 依赖到位后（拼装效果）补丁可应用（退出 0）"
+else bad "T10b（rc=$rc）"; fi
+
 echo
 echo "通过 $PASS 项，失败 $FAIL 项"
 [ "$FAIL" -eq 0 ]
