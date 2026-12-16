@@ -393,6 +393,16 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   （window-opened），status 从同一处读已用时长，收窗时清理。start 后用 status 确认
   5 支定时器仍是 stopped；若显示 active，说明 start 失败触发了自动收窗（需修正后重新 open）。
 - status：`build-window.sh status`（只读：5 支定时器/构建单元/直跑的构建进程/编译进度/恢复单元/兜底/日志末 20 行/已用时长；判断窗口是否仍在，以 `status` 的「直跑的构建进程」行为准——构建单元 inactive 不代表构建没在跑）。
+- **2026-12-16 16:38 链接失败（Argument list too long，exit 126）**：最后一步 `LINK ./chrome` 用
+  `@chrome.rsp`，cc-wrapper 先把响应文件展开成参数；普通 `clang-wrapper` 的 `bin/clang++` 第 274 行
+  默认 `NIX_CC_USE_RESPONSE_FILE:-1`，会再写回新响应文件；`ccache-links-wrapper` 默认 `:-0`，于是直接
+  exec 展开后的全部参数，超过本机 ARG_MAX（2,097,152）→ E2BIG/exit 126。27 小时编译产物随失败的
+  沙箱构建树丢失（手工启动的命令没带 `--keep-failed`）。修法：`chromiumLoong` 派生 env 设
+  `NIX_CC_USE_RESPONSE_FILE = "1"`，让 ccache 包装与普通 wrapper 一样走响应文件；不撤销缓存接线。
+  已用同一条 wrapper 链、链接参数来自超过 ARG_MAX 响应文件的微型派生验证（不设 → 126；设了 → 链接
+  成功、产物可执行）。重跑必须走 `build-window.sh start`（带 `--keep-failed`、`--print-build-logs`，
+  以真实退出码为准），不要手工 `nohup … | tee`——`tee` 会把失败退出码变成 0，且漏 `--keep-failed`
+  会丢失构建树。
 - close：`build-window.sh close`（幂等恢复 5 支定时器 + 清理 /run 单元 + daemon-reload）。
 
 - 手工兜底（脚本不可用时照旧手敲；5 支=unstable-build/cont1/cont2/heavy/publish 四段定时器+publish）：

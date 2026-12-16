@@ -12,6 +12,7 @@ chk 'ccache-guard-hook' '守卫经 setup hook 派生注入'
 chk 'CCACHE_DIR = "/srv/chromium-ccache"' 'CCACHE_DIR 指向构建机缓存目录'
 chk 'CCACHE_MAXSIZE' '设有缓存上限'
 chk 'CCACHE_IGNOREOPTIONS' '忽略 per-派生 -frandom-seed 才能命中'
+chk 'NIX_CC_USE_RESPONSE_FILE = "1"' '派生 env 设置 NIX_CC_USE_RESPONSE_FILE=1（ccache wrapper 走响应文件）'
 if grep -q 'replaceStdenv' "$here/flake.nix"; then echo "FAIL - 不应改整个包集的 stdenv"; fail=1; else echo "ok - 未改包集 stdenv"; fi
 # 守卫：目录可写 → 不设 CCACHE_DISABLE；不可写/建不出 → CCACHE_DISABLE=1
 TMPG=$(mktemp -d); trap 'rm -rf "$TMPG"' EXIT
@@ -22,5 +23,5 @@ outr=$(CCACHE_DIR="/proc/ccache-guard-test" bash -c 'source '"$here"'/ccache-gua
 [ "$outr" = "1" ] && echo "ok - 守卫：不可写目录自动禁用" || { echo "FAIL - 守卫：不可写目录未禁用"; fail=1; }
 touch "$TMPG/afile"; outn=$(CCACHE_DIR="$TMPG/afile/child" bash -c 'source '"$here"'/ccache-guard.sh; echo "${CCACHE_DISABLE:-0}"')
 [ "$outn" = "1" ] && echo "ok - 守卫：建不出的目录自动禁用" || { echo "FAIL - 守卫：建不出的目录未禁用"; fail=1; }
-echo "SUMMARY pass=$((10-fail)) fail=$fail"
+echo "SUMMARY pass=$((11-fail)) fail=$fail"
 exit "$fail"

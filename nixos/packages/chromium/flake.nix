@@ -51,6 +51,12 @@
       # 默认沙箱里 /srv 不可写；守卫经 setup hook 注入（不依赖 buildPhase），不可用则 CCACHE_DISABLE=1。
       nativeBuildInputs = (o.nativeBuildInputs or []) ++ [ ccacheGuardHook ];
       CCACHE_COMPRESS = "true";
+      # 2026-12-16 最终链接失败（Argument list too long，exit 126）的根因：链接用 @chrome.rsp，
+      # cc-wrapper 会先把响应文件展开成参数；普通 clang wrapper 默认 NIX_CC_USE_RESPONSE_FILE:-1，
+      # 会把展开后的参数再写回新的响应文件；ccache 包装的 wrapper 默认 :-0（clang-wrapper-23.1.5
+      # 与 ccache-links-wrapper-4.14.3 的 bin/clang++ 第 274 行），直接把全部参数 exec，超过本机
+      # ARG_MAX（2,097,152）→ E2BIG。让 ccache 包装也默认走响应文件；不撤销缓存接线。
+      NIX_CC_USE_RESPONSE_FILE = "1";
     });
     # chromiumGoogle 已摒弃：Human 2026-12-12 决定彻底放弃「带 Google 凭证的 chromium」（带凭证也达不到
     # Chrome 的登录体验）；今后只保留纯 Chromium（chromiumLoong，笔记本构建、经分发服务器分发、不带任何
