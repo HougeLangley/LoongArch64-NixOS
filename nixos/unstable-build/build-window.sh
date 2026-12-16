@@ -111,15 +111,38 @@ cmd_open() {
   fi
   # ① 克隆检出（来源树可能是游离 HEAD，故不带 --branch；不依赖定时器停没停，
   #    失败在停定时器之前暴露，避免「暂停了却没开起来」）
+  # 本地来源先在来源树核对提交：dry-run 不创建 $DEST 也能得到结论。URL 来源
+  # （如 --repo https://…）不能做 git -C 目录核对，跳过前置、保留克隆后核对。
+  case "$REPO" in
+    *://*)
+      if [ "$DRY_RUN" = 1 ]; then
+        echo "DRY-RUN: URL 来源：提交将在克隆后核对（$REPO）"
+      fi
+      ;;
+    *)
+      if ! ro git -C "$REPO" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+        die "提交 $COMMIT 在来源树 $REPO 中不可解析（来源可能是浅克隆或未对齐）：用 --repo 指向远端仓库，或先对齐来源树；换 --repo 指向含该提交的树，或先在该树 fetch+checkout"
+      fi
+      if [ -d "$REPO" ]; then
+        shallow=$(ro git -C "$REPO" rev-parse --is-shallow-repository 2>/dev/null || true)
+        if [ "$shallow" = "true" ] && ! ro git -C "$REPO" merge-base --is-ancestor "$COMMIT" HEAD 2>/dev/null; then
+          if [ "$DRY_RUN" = 1 ]; then
+            echo "DRY-RUN: 来源是浅克隆：刚 fetch 进来、HEAD 不可达的提交可能带不到克隆里；如 checkout 报「无法读取树」请改用 --repo 指向远端"
+          else
+            log "来源是浅克隆：刚 fetch 进来、HEAD 不可达的提交可能带不到克隆里；如 checkout 报「无法读取树」请改用 --repo 指向远端"
+          fi
+        fi
+      fi
+      ;;
+  esac
   run git clone "$REPO" "$DEST"
   run git -C "$DEST" checkout "$COMMIT"
-  # 克隆树必须真的含有指定提交（部署树可能停在旧提交；不可解析就拒绝并提示换源或先对齐）
-  if ! ro git -C "$DEST" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
-    die "提交 $COMMIT 在 $REPO 树中不可解析——换 --repo 指向含该提交的树，或先在该树 fetch+checkout"
-  fi
   if [ "$DRY_RUN" = 1 ]; then
     echo "DRY-RUN: git -C $DEST log -1（检出后核对，应看到 $COMMIT）"
   else
+    if ! ro git -C "$DEST" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+      die "提交 $COMMIT 检出后在 $DEST 中不可解析（来源可能是浅克隆或未对齐）：用 --repo 指向远端仓库，或先对齐来源树"
+    fi
     log "git log -1 核对（应看到 $COMMIT）：$(ro git -C "$DEST" log -1 --format=%H)"
   fi
   # ② 暂停 5 支定时器；此后任何一步失败都自动收窗（等价 close：start 5 支、
@@ -380,7 +403,7 @@ cmd_status() {
   for t in "${TIMERS[@]}"; do echo "  $t: $(unit_state "$t")"; done
   log "构建单元: $(unit_state chromium-build.service)"
   status_build_process
-  log "口径：直跑的构建进程按命令行 nix build .#chromiumLoong 匹配；构建单元 inactive 不代表构建没在跑，判断窗口是否仍在以本行为准。"
+  log "口径：单元方式看构建单元行，直跑方式看直跑行，结论以「结果」行为准；构建单元 inactive 不代表构建没在跑；直跑行按命令行 nix build .#chromiumLoong 匹配。"
   status_result
   log "结果口径：单元方式读 systemctl show 的 Result/ExecMainStatus；直跑方式读 build.log 的 Nix error/ninja FAILED 与 result 链接，RESULT= 由 start 自己写、可信，不采信可能来自管道的 BUILD_EXIT=。"
   status_progress
