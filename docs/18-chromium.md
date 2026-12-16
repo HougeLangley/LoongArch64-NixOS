@@ -392,7 +392,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   （如 /run/current-system/sw/bin/bash——这台机器没有 /bin/bash）。开窗标记写在 /run
   （window-opened），status 从同一处读已用时长，收窗时清理。start 后用 status 确认
   5 支定时器仍是 stopped；若显示 active，说明 start 失败触发了自动收窗（需修正后重新 open）。
-- status：`build-window.sh status`（只读：5 支定时器/构建单元/恢复单元/兜底/日志末 20 行/已用时长）。
+- status：`build-window.sh status`（只读：5 支定时器/构建单元/直跑的构建进程/编译进度/恢复单元/兜底/日志末 20 行/已用时长；判断窗口是否仍在，以 `status` 的「直跑的构建进程」行为准——构建单元 inactive 不代表构建没在跑）。
 - close：`build-window.sh close`（幂等恢复 5 支定时器 + 清理 /run 单元 + daemon-reload）。
 
 - 手工兜底（脚本不可用时照旧手敲；5 支=unstable-build/cont1/cont2/heavy/publish 四段定时器+publish）：

@@ -117,6 +117,13 @@ cat > "$BIN/logger" <<'L'
 echo "logger $*" >> "${STUB_LOG:-/tmp/nx315-stub-systemctl.log}"
 exit 0
 L
+cat > "$BIN/ps" <<'P'
+#!/bin/sh
+if [ "${STUB_PS_BUILD:-0}" = 1 ]; then
+  echo "4242 3600 nix nix build .#chromiumLoong"
+fi
+exit 0
+P
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
 export CHROMIUM_WINDOW_RUN_DIR="$T/run"
@@ -370,6 +377,34 @@ out=$(PATH="$BIN:$PATH" "$BW" open --dry-run --repo "$T/fake-repo" --dest "$T/de
 if printf '%s' "$out" | grep -q '未实际停，核对跳过'; then
   ok "T5e dry-run 核对提示跳过"
 else bad "T5e 未提示跳过"; fi
+
+echo "== T10 status：直跑进程与编译进度 =="
+rm -rf "$T/dest-t10"
+PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-t10" --commit abc >/dev/null 2>&1
+printf '# ninja log v7\n' > "$T/ninja.log"
+for i in $(seq 1 10); do
+  printf '%s\t%s\t%s\tout-%s.o\taction-%s\n' "$i" "$((i + 1))" "$i" "$i" "$i" >> "$T/ninja.log"
+done
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=1 CHROMIUM_WINDOW_NINJA_LOG="$T/ninja.log" \
+  CHROMIUM_WINDOW_NINJA_TOTAL=100 CHROMIUM_WINDOW_NINJA_FIRST_ROUND=5 \
+  "$BW" status --dest "$T/dest-t10" 2>&1)
+if printf '%s' "$out" | grep -q '直跑的构建进程：在（已运行 1 小时 0 分）' \
+   && printf '%s' "$out" | grep -q '编译进度：按动作哈希分组去重后的边数（减首轮 5）5 / 100 ≈ 5%'; then
+  ok "T10a 有直跑进程：显示在 + 已运行时长 + 近似进度"
+else bad "T10a status 输出不符：$(printf '%s' "$out" | grep -E '直跑|编译进度' | tr '\n' '|')"; fi
+if ! grep -qE '^systemctl (start|stop|daemon-reload)' "$STUB_LOG"; then
+  ok "T10b status 只读（无 start/stop/daemon-reload）"
+else bad "T10b status 执行了写操作：$(grep -E '^systemctl (start|stop|daemon-reload)' "$STUB_LOG" | head -1)"; fi
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=0 "$BW" status --dest "$T/dest-t10" 2>&1)
+if printf '%s' "$out" | grep -q '直跑的构建进程：不在' \
+   && printf '%s' "$out" | grep -q '编译进度：读不到进度'; then
+  ok "T10c 无直跑进程：显示不在 + 读不到进度"
+else bad "T10c status 输出不符：$(printf '%s' "$out" | grep -E '直跑|编译进度' | tr '\n' '|')"; fi
+if printf '%s' "$out" | grep -q '单元 inactive 不代表构建没在跑'; then
+  ok "T10d 口径说明：单元 inactive 不代表构建没在跑"
+else bad "T10d 缺少口径说明"; fi
 
 echo
 echo "通过 $PASS 项，失败 $FAIL 项"

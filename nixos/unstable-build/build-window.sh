@@ -51,6 +51,13 @@ DEST=/srv/chromium-build
 COMMIT=
 FALLBACK_AT=
 OPEN_EPOCH=0
+# status 的编译进度近似口径：ninja 日志按动作哈希去重后的边数，减去启动首轮的基线条数，
+# 再除以计划总边数。两个值允许测试用环境变量替换；生产默认：总边数 57231 的依据是 docs/18 §18.6
+# 「Chromium 全量约 5.7 万条构建边」（上一轮实测的约数，本轮可能略超，百分比因此封顶 100%）；
+# 首轮基线 72 是 2026-12-15 实测：ninja 启动后的第一轮（14:14:05–14:14:22，chrome_sandbox、libc++ 等）
+# 在日志里是单独的一组 72 条边。
+NINJA_TOTAL_EDGES=${CHROMIUM_WINDOW_NINJA_TOTAL:-57231}
+NINJA_FIRST_ROUND=${CHROMIUM_WINDOW_NINJA_FIRST_ROUND:-72}
 
 log() { echo "[build-window] $*"; }
 die() { echo "[build-window] 错误：$*" >&2; exit 1; }
@@ -221,10 +228,81 @@ unit_state() { # 单值状态：inactive/active/…；单元不存在时才输�
   if [ -z "$st" ]; then st=not-found; fi
   echo "$st"
 }
+
+# 只认直接启动的 nix 构建进程（comm=nix，命令行精确匹配 nix build .#chromiumLoong）；
+# 不匹配外层 bash -c 包装，避免把 shell 当成构建进程。
+build_processes() {
+  ps -eo pid=,etimes=,comm=,args= 2>/dev/null | awk '
+    $3 == "nix" && $0 ~ /(^|[[:space:]])nix[[:space:]]+build[[:space:]]+\.#chromiumLoong([[:space:]]|$)/ {
+      print $1, $2
+    }
+  '
+}
+
+ninja_log_path() {
+  local p f
+  if [ -n "${CHROMIUM_WINDOW_NINJA_LOG:-}" ] && [ -r "$CHROMIUM_WINDOW_NINJA_LOG" ]; then
+    printf '%s\n' "$CHROMIUM_WINDOW_NINJA_LOG"
+    return 0
+  fi
+  # nix 与 ninja 可能在不同挂载命名空间：两种入口都试（root 与 cwd）。
+  for p in $(build_processes | awk '{print $1}') \
+           $(ps -eo pid=,comm=,args= 2>/dev/null | awk '$2 == "ninja" {print $1}'); do
+    for f in "/proc/$p/root/build/src/out/Release/.ninja_log" \
+             "/proc/$p/cwd/.ninja_log"; do
+      if [ -r "$f" ]; then
+        printf '%s\n' "$f"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+status_build_process() {
+  local p pid et h m
+  p=$(build_processes | head -1)
+  if [ -n "$p" ]; then
+    read -r pid et <<< "$p"
+    if [[ "$et" =~ ^[0-9]+$ ]]; then
+      h=$((et / 3600))
+      m=$(((et % 3600) / 60))
+      log "直跑的构建进程：在（已运行 ${h} 小时 ${m} 分）"
+    else
+      log "直跑的构建进程：在（已运行时长读不到）"
+    fi
+  else
+    log "直跑的构建进程：不在"
+  fi
+}
+
+status_progress() {
+  local f completed percent
+  if ! f=$(ninja_log_path); then
+    log "编译进度：读不到进度（非 root 读不到 /proc/<构建进程>/root 时属预期，不代表构建停了）"
+    return 0
+  fi
+  completed=$(awk -F '\t' 'NR > 1 && NF >= 5 && $5 != "" { seen[$5] = 1 } END { print length(seen) }' "$f")
+  if [[ ! "$completed" =~ ^[0-9]+$ ]]; then
+    log "编译进度：读不到进度（日志格式与预期不符）"
+    return 0
+  fi
+  completed=$(( completed > NINJA_FIRST_ROUND ? completed - NINJA_FIRST_ROUND : 0 ))
+  percent=0
+  if [ "$NINJA_TOTAL_EDGES" -gt 0 ]; then
+    percent=$(( completed * 100 / NINJA_TOTAL_EDGES ))
+    [ "$percent" -gt 100 ] && percent=100
+  fi
+  log "编译进度：按动作哈希分组去重后的边数（减首轮 ${NINJA_FIRST_ROUND}）${completed} / ${NINJA_TOTAL_EDGES} ≈ ${percent}%（近似口径，不是日志行数）"
+}
+
 cmd_status() {
   log "5 支定时器状态："
   for t in "${TIMERS[@]}"; do echo "  $t: $(unit_state "$t")"; done
   log "构建单元: $(unit_state chromium-build.service)"
+  status_build_process
+  log "口径：直跑的构建进程按命令行 nix build .#chromiumLoong 匹配；构建单元 inactive 不代表构建没在跑，判断窗口是否仍在以本行为准。"
+  status_progress
   log "恢复单元: $(unit_state $RESTORE_UNIT)"
   log "兜底定时器: $(unit_state chromium-restore-fallback.timer)"
   if [ -e "$GC_ROOT_DIR/$GC_ROOT_NAME" ]; then
