@@ -80,3 +80,35 @@ bash nixos/scripts/dsh-desktop/check-electron-whitelist.sh --expect-path /nix/st
 
 升级注意：换 Electron 版本后要重新确认这一条——若上游修好了 Wayland 导入路径，可以去掉这个默认值。
 验证命令：真机会话启动后日志里 `GPU process exited unexpectedly` 应为 0；页面里 `webgl2` 的 UNMASKED_RENDERER 应是 AMD 硬件渲染器。
+
+## 启动包装回写依赖映射、渲染层导出补丁与冒烟回归（2026-12-16）
+
+宿主启动时优先使用用户目录 `~/.local/share/dsh-tauri/dependencies.json` 里的旧内核绝对路径；
+Nix 换包后旧 store 路径仍在时，已有安装会继续用旧内核。`deepseek-harness-desktop` 的启动包装现在
+在宿主前运行 `.dsh-fixdeps`，用包闭包里的 jq 只把 `dsh`/`pnpm` 改回当前包，保留其它字段，按时间戳
+备份并原子替换；JSON 无效或键缺失时不改并写日志。完整说明与背景见
+[`docs/20-dsh-desktop.md`](../../../docs/20-dsh-desktop.md) §20.12。
+
+`installPhase` 还在内核拷入后镜像了官方桌面 0.34.0 对同版本内核的 33 字节 renderer 补丁：
+在 `resources/dsh/node_modules/@deepseek-ai/dsh-client-ui-renderer/lib/client.js` 的
+`exports.apply=apply;` 后插入 ` exports.SlotOutlet = SlotOutlet;`（锚点允许空白，要求恰好一次且
+尚无已有导出；否则构建失败暴露漂移）。没有它 dsh-tauri-ui 的桌面设置侧栏不会启用，模型页会落在
+官方回退对话框。测试副本上插入结果与官方 asar 的内核文件逐字节一致。
+
+回归脚本：
+
+- `smoke-test-nix-package.sh`：常规包级冒烟。可选 `SEED_BACKUP=<换包前备份根>`、`SEED_HOME=<整理好的
+  HOME 副本>`、`STALE_DSH`/`STALE_PNPM`（注入旧映射）、`STORE_TEMPLATE`（给全新 HOME 放 `.store.dat`）、
+  `SMOKE_PORT=<端口>`（配合已有 `.store.dat` 用隔离端口）。除页面文本外，还直接断言内核进程实际
+  `bin.js` 入口与 `dsh --version` 属于当前包、`dependencies.json` 的 dsh/pnpm 已回写、设置页无
+  `data-slot-error`，设置容器必须带 `data-slot-sidebar="dsh-tauri-ui"` 和「返回应用」桌面文案
+  （不是官方回退对话框），并实际添加一个提供商（openai + 假密钥）保存、检查凭据/设置文件、再打开
+  编辑。frontend 日志中的 renderer patch 缺失、`rankByName`/slot crash/`ERROR` 都视为失败。
+- `smoke-test-stale-deps.sh`：自包含的旧映射回归（先跑 `test-fixdeps.sh`，再启动当前包对着一个已知
+  存在的假旧内核路径，断言内核实际入口/版本和依赖回写）。构建机可直接用它；在用户可能有应用运行的
+  机器上同时给 `STORE_TEMPLATE=<某副本的 .store.dat>` 与 `SMOKE_PORT=3199`，或改用 `SEED_BACKUP`。
+- `test-fixdeps.sh`：`.dsh-fixdeps` 的 JSON 行为单测（只改两个键、保留其它字段、时间戳备份、无效
+  JSON/缺键不改并写日志、重复运行幂等）。
+
+测试实例不要与用户正在运行的应用共用内核路径、端口或 PID 记录；`smoke-test-nix-package.sh` 在旧映射
+指向 `/nix/store/...` 且当前包没有启动包装改写时，会在启动前直接拒绝，避免误用商店旧路径。

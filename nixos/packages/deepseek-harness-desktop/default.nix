@@ -34,6 +34,8 @@
   dpkg,
   unzip,
   xz,
+  # 启动包装用 jq 解析并改写用户目录里的 dependencies.json
+  jq,
   pkg-config,
   # ---- Rust 宿主：编译期经 pkg-config 找到的库 ----
   glib,
@@ -299,6 +301,42 @@ rustPlatform.buildRustPackage {
     mkdir -p "$app/resources/dsh"
     cp -a "${dsh-core-loongarch64}/lib/." "$app/resources/dsh/"
 
+    # 镜像官方桌面 0.34.0 对同版本内核的补丁（架构无关 JS）：官方离线包的 asar 内核在
+    # @deepseek-ai/dsh-client-ui-renderer/lib/client.js 的 exports.apply = apply; 后多一行
+    # ` exports.SlotOutlet = SlotOutlet;`。dsh-tauri-ui 的桌面渲染层（设置侧栏等）按设计依赖这个
+    # 导出；缺它时插件保持关闭并落到官方回退对话框。npm 0.2.2-rc.5 的压缩文件实际写成
+    # `exports.apply=apply;`（无空格），这里按官方 patches/dsh-client-ui-renderer.mjs 的等价锚点
+    # （允许锚点中间空白）计数；仅当至少能找到 SlotOutlet 定义、锚点恰好一处且文件里尚未导出
+    # SlotOutlet 时插入，否则让构建失败并打印原因，避免内核升级后静默漂移。
+    renderer_client="$app/resources/dsh/node_modules/@deepseek-ai/dsh-client-ui-renderer/lib/client.js"
+    if [ ! -f "$renderer_client" ]; then
+      echo "缺少内核渲染器文件: $renderer_client" >&2
+      exit 1
+    fi
+    if grep -qE 'exports\.SlotOutlet[[:space:]]*=[[:space:]]*SlotOutlet;' "$renderer_client"; then
+      echo "内核渲染器已经导出 SlotOutlet，官方补丁锚点与预期不符: $renderer_client" >&2
+      exit 1
+    fi
+    if ! grep -qE 'function SlotOutlet[[:space:]]*\(' "$renderer_client"; then
+      echo "内核渲染器里找不到 function SlotOutlet，官方补丁需要重写: $renderer_client" >&2
+      exit 1
+    fi
+    renderer_anchor_count="$(grep -oE 'exports\.apply[[:space:]]*=[[:space:]]*apply;' "$renderer_client" | wc -l | tr -d ' ')"
+    if [ "$renderer_anchor_count" -ne 1 ]; then
+      echo "内核渲染器锚点 exports.apply = apply; 命中 $renderer_anchor_count 次（期望 1 次）；上游可能已变化: $renderer_client" >&2
+      exit 1
+    fi
+    # 固定输出的 npm 树带只读权限（目录不可写），sed -i 要在同目录建临时文件：先放开该目录与该文件的写权限。
+    chmod u+w "$(dirname "$renderer_client")" "$renderer_client"
+    sed -i -E 's|exports\.apply[[:space:]]*=[[:space:]]*apply;|& exports.SlotOutlet = SlotOutlet;|' "$renderer_client" || {
+      echo "写入 SlotOutlet 导出失败: $renderer_client" >&2
+      exit 1
+    }
+    if [ "$(grep -oF 'exports.SlotOutlet = SlotOutlet;' "$renderer_client" | wc -l | tr -d ' ')" -ne 1 ]; then
+      echo "写入后 SlotOutlet 导出计数不是 1，官方补丁没有按预期生效: $renderer_client" >&2
+      exit 1
+    fi
+
     # 客户端插件层：官方 x64 桌面包把 @deepseek-ai/dsh-client-ui-* 等客户端包（设置页
     # 各服务与各页面的提供方，版本与内核一致）打进 asar 内核；龙芯目录型内核的依赖树把它们
     # 放在内核 node_modules 顶层的 @deepseek-ai 下，而桌面 profile 从自己的目录向上解析时
@@ -342,6 +380,61 @@ rustPlatform.buildRustPackage {
   '';
 
   postFixup = ''
+    # 依赖入口自愈（2026-12-16）：宿主按用户目录 ~/.local/share/dsh-tauri/dependencies.json
+    # 里记录的绝对路径拉起内核（dsh）与 pnpm；Nix 下每次重打包路径都变，而已有安装记录的
+    # 旧路径只要还在商店里就不会触发宿主的 healing——已有安装会一直用旧内核。上游把这两个
+    # 字段设计为可覆盖（manifest 的 dependencies.dsh.overridable 为 true），这里在启动包装层
+    # 做 Nix 路径适配：每次启动宿主前把 dsh/pnpm 两个键改写为当前包 resources 下的路径
+    #（先按时间戳备份；JSON 无效或键缺失时原样保留并写一行日志；临时文件 + rename 原子替换）。
+    cat > "$out/bin/.dsh-fixdeps" <<'FIXDEPS'
+    #!__SHELL__
+    PKG_ROOT='__PKG_ROOT__'
+    JQ='__JQ__'
+    DEPS_FILE="''${XDG_DATA_HOME:-$HOME/.local/share}/dsh-tauri/dependencies.json"
+    log() { printf '[dsh-fixdeps] %s\n' "$*" >&2; }
+    [ -f "$DEPS_FILE" ] || exit 0
+    if ! "$JQ" -e 'type == "object"' "$DEPS_FILE" >/dev/null 2>&1; then
+      log "skip: invalid JSON in $DEPS_FILE; left unchanged"
+      exit 0
+    fi
+    if ! "$JQ" -e 'has("dsh") and has("pnpm")' "$DEPS_FILE" >/dev/null 2>&1; then
+      log "skip: $DEPS_FILE lacks dsh or pnpm; left unchanged"
+      exit 0
+    fi
+    want_dsh="$PKG_ROOT/lib/DSH Tauri/resources/dsh"
+    want_pnpm="$PKG_ROOT/lib/DSH Tauri/resources/pnpm"
+    have_dsh="$("$JQ" -r '.dsh // ""' "$DEPS_FILE" 2>/dev/null)" || exit 0
+    have_pnpm="$("$JQ" -r '.pnpm // ""' "$DEPS_FILE" 2>/dev/null)" || exit 0
+    if [ "$have_dsh" = "$want_dsh" ] && [ "$have_pnpm" = "$want_pnpm" ]; then
+      exit 0
+    fi
+    backup="$DEPS_FILE.bak-$(date +%Y%m%d-%H%M%S)"
+    if ! cp -p "$DEPS_FILE" "$backup"; then
+      log "skip: cannot backup $DEPS_FILE"
+      exit 0
+    fi
+    tmp="$(mktemp "$DEPS_FILE.tmp.XXXXXX")" || { log "skip: cannot create temp file"; exit 0; }
+    if "$JQ" --arg dsh "$want_dsh" --arg pnpm "$want_pnpm" '.dsh = $dsh | .pnpm = $pnpm' "$DEPS_FILE" > "$tmp"; then
+      chmod --reference="$DEPS_FILE" "$tmp" 2>/dev/null || true
+      if ! mv -f "$tmp" "$DEPS_FILE"; then
+        rm -f "$tmp"
+        log "skip: cannot replace $DEPS_FILE"
+        exit 0
+      fi
+      log "updated dsh/pnpm in $DEPS_FILE (backup: $backup)"
+    else
+      rm -f "$tmp"
+      log "skip: JSON rewrite failed for $DEPS_FILE"
+    fi
+    exit 0
+    FIXDEPS
+    sed -i \
+      -e "s|__SHELL__|${stdenv.shell}|g" \
+      -e "s|__PKG_ROOT__|$out|g" \
+      -e "s|__JQ__|${jq}/bin/jq|g" \
+      "$out/bin/.dsh-fixdeps"
+    chmod +x "$out/bin/.dsh-fixdeps"
+
     # 显卡栈由系统会话提供（/run/opengl-driver），这里只把 Electron 会按需 dlopen 的几类库
     # 和宿主的托盘图标库放进搜索路径
     #
@@ -353,6 +446,7 @@ rustPlatform.buildRustPackage {
     # 所以包装层默认给宿主传入 --ozone-platform=x11，走 XWayland 避开这条 Wayland 导入路径。
     # 想用原生 Wayland 的人用环境变量 TAURI_RUNTIME_ELECTRON_ARGS 覆盖即可（--set-default 不覆盖已有环境变量）。
     wrapProgram "$out/bin/deepseek-harness-desktop" \
+      --run "$out/bin/.dsh-fixdeps" \
       --set-default TAURI_RUNTIME_ELECTRON_ARGS "--ozone-platform=x11" \
       --suffix LD_LIBRARY_PATH : ${lib.makeLibraryPath ([
         libGL

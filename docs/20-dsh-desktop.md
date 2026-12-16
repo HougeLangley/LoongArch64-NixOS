@@ -227,5 +227,71 @@ Human 原话：「dsh 需要完全使用按照 dsh桌面的要求封装打包发
   `/root/dsh342-real-smoke-20261216/`。
 - 教训：换内核版本不只是改 `package.json`——npm 的**安装布局**（提升/嵌套）也会变，所有硬编码的依赖位置
   （原生平台包、node-pty、客户端插件链接源）都要按新锁实际装入的树复核；官方桌面自带的 asar 索引是「它到底
- 按哪个内核版本打包」的权威依据，不要拿 npm 的最新版代替；固定输出哈希要在真实 `npm ci` 的树上算并用旧锁
-  复算验证方法，最后用真实 Nix 构建复核。
+按哪个内核版本打包」的权威依据，不要拿 npm 的最新版代替；固定输出哈希要在真实 `npm ci` 的树上算并用旧锁
+ 复算验证方法，最后用真实 Nix 构建复核。
+
+## 20.12 换包后旧依赖路径粘住旧内核：启动包装回写 dependencies.json（2026-12-16）
+
+- 现象与根因：宿主按用户目录 `~/.local/share/dsh-tauri/dependencies.json` 记录的绝对路径选内核
+  （`config/dependencies.rs` 的 `active_root_from`：manifest 的 `dependencies.dsh.overridable` 为
+  `true` 且映射路径存在时优先用映射；启动时的 `record_mappings` 又把当前 active root 写回）。
+  Nix 每次重打包 store 路径都会变，而旧包路径只要还在 store 里，已有安装就会一直用旧内核。真实日志在
+  2026-12-16 05:33、05:43、05:49 三次启动都写 `running 0.2.3-alpha.2`（宿主已是新包 fp9116）；05:33
+  前端资产因此仍是旧内核的 `index-BtxxnGTn.js`，新桌面插件调用 `rankByName` 时报
+  `is not a function`，settings.section 空。20.11 那次真实产物冒烟用的是全新临时 HOME，不带用户已有的
+  `dependencies.json`，所以没有暴露这个问题。此前「第一次空白、之后正常」不能作为已修复依据：真实实例
+  在换包后仍会沿用旧内核，必须直接检查内核入口/版本。
+- 修法（`nixos/packages/deepseek-harness-desktop/default.nix` 的 `postFixup`）：启动包装
+  `wrapProgram --run "$out/bin/.dsh-fixdeps"` 在宿主进程之前执行 helper。helper 用包闭包里的 jq
+  （`${jq}/bin/jq`，不依赖 PATH）只改 `dsh`/`pnpm` 两个键，保留 `node` 与其它字段；发生改动前按
+  `dependencies.json.bak-时间戳` 备份，写临时文件后 rename 原子替换；JSON 无法解析或两个键缺失时原样
+  保留并写一行日志；重复启动幂等。这是 Nix 下 store 路径随包变化的适配（上游把 `overridable` 设计为
+  可覆盖）。jq 已加入包的函数参数，字符串插值会把它的 store 路径写进 helper；测试副本上的 helper 实际
+  使用 `/nix/store/…-jq-1.8.2-bin/bin/jq`，单测在没有把 jq 放进 PATH 的情况下也能跑通；真实构建的闭包
+  可在出包后用 `nix-store -q --references` 复核。
+- 验证（2026-12-16，台式机 Xvfb，临时 HOME + 换包前数据副本；测试实例使用独立端口与独立内核副本，
+  不占用用户正在运行的内核路径、端口或 PID 记录）：先用「当前包 + 同款 helper/渲染层补丁」的测试
+  副本，在「旧 profile 链接 + 旧 `dependencies.json` + 旧 Electron 缓存」副本上首次启动，再跑全新
+  HOME 回归：
+  - 内核进程命令行的 `bin.js` 入口 = 当前包 `resources/dsh/.../lib/bin.js`，`dsh --version` =
+    `0.2.2-rc.5`；`dependencies.json` 的 dsh/pnpm = 当前包。
+  - 设置 → 模型：`settingsFound=true`、`desktopSidebarFound=true`（设置容器带
+    `data-slot-sidebar="dsh-tauri-ui"`）、`desktopReturnToApp=true`（桌面壳的「返回应用」文案）、
+    `dataSlotErrors=[]`、文本含「添加模型提供商」、`rendererPatchMissing=false`；frontend 日志无
+    renderer patch 缺失、`rankByName`/`slot entry crashed`、无 `ERROR` 行。
+  - 实际点「添加模型提供商」→ 选内置提供商 openai + 填假密钥 → 保存：列表出现 openai，点「编辑 openai」
+    能打开编辑表单；`.dsh/.credentials.yaml` 出现对应 `OPENAI_API_KEY: <假密钥>`，
+    `profiles/desktop/cordis.patch.yml` 出现 `openai` 提供商记录。这验证了用户可见的「新增配置」动作，
+    不只是页面有文字。
+  - 回归入口：`smoke-test-nix-package.sh` 新增 `SEED_BACKUP`/`SEED_HOME`/`STALE_DSH`/`STORE_TEMPLATE`/
+    `SMOKE_PORT`，直接断言内核入口/版本、`dependencies.json` 回写、桌面侧栏标记、无 renderer/rankByName
+    报错、添加/编辑动作；`smoke-test-stale-deps.sh` 是自包含的旧映射回归（先注入已知存在的旧内核路径，
+    再跑同一套断言）；`test-fixdeps.sh` 覆盖 helper 的 JSON 改写、幂等和无效 JSON/缺键保护。在用户可能
+    有应用运行的机器上，使用 `SEED_BACKUP`+`SMOKE_PORT` 或 `STORE_TEMPLATE`+`SMOKE_PORT` 隔离内核路径
+    与端口。
+  - 真实重建产物 `/nix/store/z0ghl8d54drpdld14p4zp113krbxqdd5-deepseek-harness-desktop-0.34.0`
+    （`nix hash path` = `sha256-Y3zdjfhiKa8flhQRESNwU8Swvw5ZPcw9XOn76gwXXrg=`）于 2026-12-16 出包并复制
+    到台式机；同一套严格命令在换包前副本（`final-preswap`）与全新 HOME（`final-fresh`，
+    `STORE_TEMPLATE`+`SMOKE_PORT=3199`）各跑一遍，均 RC=0：`rendererPatchMissing=false`、
+    `desktopSidebarFound=true`、`desktopReturnToApp=true`、`dataSlotErrors=[]`、添加→保存→列表→编辑全过、
+    frontend ERROR=0、内核入口/版本为产物路径/z0gh…/0.2.2-rc.5、deps 回写；`test-fixdeps` 对真实 helper
+    通过，产物 `nix-store -q --references` 含 jq 商店路径。证据在台式机
+    `/tmp/dsh343-repro/final-preswap/`、`/tmp/dsh343-repro/final-fresh/`。此前测试副本的验证仍成立，但
+    上线凭据以这轮真实产物为准。
+- 渲染层导出补丁（2026-12-16 授权并入）：npm 0.2.2-rc.5 的
+  `@deepseek-ai/dsh-client-ui-renderer/lib/client.js` 没有导出 `SlotOutlet`，导致 `dsh-tauri-ui` 的
+  桌面设置侧栏保持关闭、模型页落到官方回退对话框。与官方 0.34.0 桌面离线包的 asar 内核比较
+  （同版本 0.2.2-rc.5；范围是 renderer 包、web-frontend 的 index 资产与相关 patch）：只有该
+  `lib/client.js` 不同（官方 53,779B、npm 53,746B，差 33 字节 ` exports.SlotOutlet = SlotOutlet;`），
+  官方在 `patches/dsh-client-ui-renderer.mjs` 的 `exports.apply = apply;` 后插入；web-frontend 两个
+  index 资产 hash 相同，双方都没有 `dsh-client-ui-primitives` 包。桌面包装的 installPhase 现在在内核
+  拷入 `resources/dsh` 后对副本做同样的定点插入（npm 固定输出树目录/文件只读，先在 `sed` 前
+  `chmod u+w` 目标目录与文件）：要求存在 `function SlotOutlet(`、锚点（允许锚点中间
+  空白；npm 压缩文件实际写成 `exports.apply=apply;`）恰好命中一次、且文件里尚无 `SlotOutlet` 导出，
+  否则让构建失败并打印原因；写入后再核对导出恰好一次。这是官方桌面 0.34.0 同版本内核的架构无关 JS
+  补丁，目的是让桌面壳渲染层（dsh-tauri-ui）按设计启用，不再落到官方回退对话框（设置容器带
+  `data-slot-sidebar="dsh-tauri-ui"` 和「返回应用」文案）。已在 npm 文件副本上验证插入结果与官方 asar
+  补丁后文件逐字节相同，重复运行会被拒绝。
+- 教训：只跑全新 HOME 的冒烟覆盖不了已有安装的 `dependencies.json`；桌面换包验证必须带旧映射、旧
+  profile 链接和旧缓存，并直接断言实际内核入口与版本，不能只看页面文字；测试实例不得与用户实例共用
+  内核路径、端口或 PID 记录。
