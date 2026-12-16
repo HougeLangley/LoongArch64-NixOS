@@ -38,7 +38,8 @@ RESTORE_UNIT_FILE=$RUN_DIR/chromium-restore-timers.service
 # （deploy-gate.sh，DEPLOY_DIR 默认 /root/deploy）。
 # 窗口构建产物的 GC 根（发布到缓存前保住产物；某次回收不认窗口构建单元，独立保险）
 GC_ROOT_DIR=${CHROMIUM_WINDOW_GCROOTS:-/nix/var/nix/gcroots/chromium-window}
-GC_ROOT_NAME=chromium-window-build-$(date +%Y%m%d%H%M%S)
+GC_ROOT_NAME=${CHROMIUM_WINDOW_GC_ROOT_NAME:-chromium-window-build-$(date +%Y%m%d%H%M%S)}
+GC_ROOT_NAME_FILE=$RUN_DIR/gc-root-name
 NIGHTLY_LOCK=${CHROMIUM_WINDOW_NIGHTLY_LOCK:-/srv/unstable-build/lock}
 DEPLOY_LOCK=${CHROMIUM_WINDOW_DEPLOY_DIR:-/root/deploy}/deploy.lock
 RESTORE_SH=$RUN_DIR/chromium-restore-timers.sh
@@ -179,6 +180,7 @@ USH
     # ③ 兜底定时器（若定时器仍暂停则强制恢复）
     run systemd-run --unit=chromium-restore-fallback --on-calendar="$(date -d "@$fb" '+%Y-%m-%d %H:%M:%S')" systemctl start $RESTORE_UNIT
     printf '%s\n' "$OPEN_EPOCH" > "$RUN_DIR/window-opened"
+    printf '%s\n' "$GC_ROOT_NAME" > "$GC_ROOT_NAME_FILE"
   fi
   trap - ERR
   local est=$(( OPEN_EPOCH + 40 * 3600 ))
@@ -190,6 +192,12 @@ USH
 
 cmd_start() {
   [ -f "$RESTORE_SH" ] && [ -f "$RESTORE_UNIT_FILE" ] || die "恢复单元不存在（先 open）"
+  # 根名由 open 写入，start 与后续 status/close 共用同一个名字（不能各按当前时间重算）。
+  if [ -z "${CHROMIUM_WINDOW_GC_ROOT_NAME:-}" ] && [ -s "$GC_ROOT_NAME_FILE" ]; then
+    GC_ROOT_NAME=$(head -1 "$GC_ROOT_NAME_FILE")
+  elif [ -z "${CHROMIUM_WINDOW_GC_ROOT_NAME:-}" ]; then
+    printf '%s\n' "$GC_ROOT_NAME" > "$GC_ROOT_NAME_FILE"
+  fi
   # 构建成功才登记 GC 根（--out-link 直接建在 gcroots 下：失败时 nix 不会创建链接）；
   # 目录由本单元（root）创建；OnSuccess/OnFailure 钩子行为不变。
   # 解释器必须写绝对路径（2026-12-15 修）：这台 NixOS 机器没有 /bin/bash，
@@ -204,7 +212,7 @@ cmd_start() {
     -p Environment=PATH=/run/current-system/sw/bin:/run/current-system/sw/sbin:/usr/bin:/bin \
     -p OnSuccess=$RESTORE_UNIT \
     -p OnFailure=$RESTORE_UNIT \
-    "$BASH_BIN" -c "export NIX_CONFIG='experimental-features = nix-command flakes'; mkdir -p $GC_ROOT_DIR && nix build --print-build-logs --keep-failed --out-link $GC_ROOT_DIR/$GC_ROOT_NAME .#chromiumLoong"
+    "$BASH_BIN" -c "set -o pipefail; export NIX_CONFIG='experimental-features = nix-command flakes'; mkdir -p $GC_ROOT_DIR; nix build --print-build-logs --keep-failed --out-link $GC_ROOT_DIR/$GC_ROOT_NAME .#chromiumLoong; rc=\$?; echo RESULT=\$rc; exit \$rc"
   # 秒败检测（2026-12-15 加）：单元一旦失败，OnFailure 会触发恢复单元把窗口悄悄收掉
   # （定时器全部重新 active），操作者会误以为窗口还开着。等 3 秒核一次 is-active，
   # 不 active 就明确报错退出（附 journal 末行），提示需重新 open。
@@ -296,12 +304,85 @@ status_progress() {
   log "编译进度：按动作哈希分组去重后的边数（减首轮 ${NINJA_FIRST_ROUND}）${completed} / ${NINJA_TOTAL_EDGES} ≈ ${percent}%（近似口径，不是日志行数）"
 }
 
+resolve_gc_root_name() {
+  local latest
+  if [ -n "${CHROMIUM_WINDOW_GC_ROOT_NAME:-}" ]; then
+    GC_ROOT_NAME=$CHROMIUM_WINDOW_GC_ROOT_NAME
+    return 0
+  fi
+  if [ -s "$GC_ROOT_NAME_FILE" ]; then
+    GC_ROOT_NAME=$(head -1 "$GC_ROOT_NAME_FILE")
+    return 0
+  fi
+  latest=$(ls -1dt "$GC_ROOT_DIR"/chromium-window-build-* 2>/dev/null | head -1 || true)
+  if [ -n "$latest" ]; then
+    GC_ROOT_NAME=$(basename "$latest")
+  fi
+}
+
+result_link_path() {
+  local f
+  for f in "$DEST/result" "$DEST/nixos/packages/chromium/result" "$GC_ROOT_DIR/$GC_ROOT_NAME"; do
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done
+  return 1
+}
+
+status_result() {
+  local info load active result code tail failure marker marker_success=0 marker_failure=0 rlink
+  info=$(systemctl show chromium-build.service -p LoadState -p ActiveState -p Result -p ExecMainStatus 2>/dev/null || true)
+  load=$(printf '%s\n' "$info" | awk -F= '$1 == "LoadState" { print $2; exit }')
+  active=$(printf '%s\n' "$info" | awk -F= '$1 == "ActiveState" { print $2; exit }')
+  result=$(printf '%s\n' "$info" | awk -F= '$1 == "Result" { print $2; exit }')
+  code=$(printf '%s\n' "$info" | awk -F= '$1 == "ExecMainStatus" { print $2; exit }')
+  if [ -n "$load" ] && [ "$load" != "not-found" ]; then
+    case "${active:-}" in
+      active|activating|reloading)
+        log "结果：进行中（构建单元 ${active}）" ;;
+      *)
+        if [ "$result" = "success" ] && [ "${code:-1}" = "0" ]; then
+          log "结果：成功（单元方式：Result=success，ExecMainStatus=0）"
+        else
+          log "结果：失败（单元方式：Result=${result:-未知}，ExecMainStatus=${code:-未知}）"
+        fi ;;
+    esac
+    return 0
+  fi
+  if [ -n "$(build_processes)" ]; then
+    log "结果：进行中（直跑的构建进程在）"
+    return 0
+  fi
+  tail=$(tail -n 300 "$DEST/build.log" 2>/dev/null || true)
+  failure=$(printf '%s\n' "$tail" | grep -E 'error: Cannot build|builder failed with exit code|ninja: build stopped' | tail -1 || true)
+  marker=$(printf '%s\n' "$tail" | awk -F= '/^RESULT=/ { v=$0; sub(/^RESULT=/, "", v) } END { print v }')
+  case "${marker:-}" in
+    0|success|ok|OK|true|done) marker_success=1 ;;
+    '' ) ;;
+    *) marker_failure=1 ;;
+  esac
+  if [ -n "$failure" ]; then
+    log "结果：失败（直跑日志：${failure}）"
+  elif [ "$marker_failure" = 1 ]; then
+    log "结果：失败（RESULT=${marker}）"
+  elif rlink=$(result_link_path) || [ "$marker_success" = 1 ]; then
+    log "结果：成功（直跑：result 链接 ${rlink:-未见}，RESULT=${marker:-未见}）"
+  else
+    log "结果：未知（无单元结果；build.log 末尾无 Nix error/ninja failed，result 链接也不在位）"
+  fi
+}
+
 cmd_status() {
+  resolve_gc_root_name
   log "5 支定时器状态："
   for t in "${TIMERS[@]}"; do echo "  $t: $(unit_state "$t")"; done
   log "构建单元: $(unit_state chromium-build.service)"
   status_build_process
   log "口径：直跑的构建进程按命令行 nix build .#chromiumLoong 匹配；构建单元 inactive 不代表构建没在跑，判断窗口是否仍在以本行为准。"
+  status_result
+  log "结果口径：单元方式读 systemctl show 的 Result/ExecMainStatus；直跑方式读 build.log 的 Nix error/ninja FAILED 与 result 链接，RESULT= 由 start 自己写、可信，不采信可能来自管道的 BUILD_EXIT=。"
   status_progress
   log "恢复单元: $(unit_state $RESTORE_UNIT)"
   log "兜底定时器: $(unit_state chromium-restore-fallback.timer)"
@@ -332,18 +413,60 @@ timer_next_count() {
   done
   echo "$c"
 }
+
+list_window_artifacts() {
+  local f found=0 units
+  echo "  /run 单元与标记文件："
+  for f in "$RUN_DIR/chromium-build.service" "$RUN_DIR"/chromium-restore-timers.* \
+           "$RUN_DIR/chromium-restore-fallback.timer" "$RUN_DIR/chromium-restore-fallback.service" \
+           "$RUN_DIR/window-opened" "$GC_ROOT_NAME_FILE"; do
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      echo "    $f"
+      found=1
+    fi
+  done
+  [ "$found" = 1 ] || echo "    （无）"
+  echo "  transient 单元："
+  units=$(ro systemctl list-units --all --no-legend 2>/dev/null | awk '$1 ~ /^(chromium-build|chromium-restore-timers|chromium-restore-fallback)\./ { print $1 " [" $3 "]" }' || true)
+  if [ -n "$units" ]; then
+    printf '%s\n' "$units" | sed 's/^/    /'
+  else
+    echo "    （无）"
+  fi
+}
+
 cmd_close() {
+  resolve_gc_root_name
   for t in "${TIMERS[@]}"; do run systemctl start "$t"; done
   log "核对：仍有下次触发的相关定时器 $(timer_next_count) 个（应为 5）"
   # 兜底是 systemd-run 建的瞬态 timer（不在 /run 文件里），提前收窗也要停掉
   if ro systemctl list-units chromium-restore-fallback.timer --no-legend 2>/dev/null | grep -q .; then
     run systemctl stop chromium-restore-fallback.timer
   fi
-  run rm -f "$RESTORE_SH" "$RESTORE_UNIT_FILE" "$FALLBACK_TIMER" "$FALLBACK_SERVICE" "$RUN_DIR/window-opened"
+  # 启动失败留下的 chromium-build.service 等也要清掉，否则下次 open 会看到残留单元。
+  run systemctl stop chromium-build.service 2>/dev/null || true
+  log "清理前："
+  list_window_artifacts
+  run rm -f "$RUN_DIR/chromium-build.service" "$RESTORE_SH" "$RESTORE_UNIT_FILE" \
+    "$RUN_DIR"/chromium-restore-timers.* "$FALLBACK_TIMER" "$FALLBACK_SERVICE" \
+    "$RUN_DIR"/chromium-restore-fallback.* "$RUN_DIR/window-opened" "$GC_ROOT_NAME_FILE"
   run systemctl daemon-reload
+  log "清理后："
+  list_window_artifacts
   log "收窗完成（幂等：重复执行无害）"
-  log "产物 GC 根保留中（发布到缓存前必须保住 40 小时的成果，本脚本不删它）：$GC_ROOT_DIR/$GC_ROOT_NAME"
-  log "发布完成后的清理命令：rm $GC_ROOT_DIR/$GC_ROOT_NAME —— 先确认已签名发布到缓存再清理"
+  local has_gc=0 has_result=0 rlink=""
+  if [ -e "$GC_ROOT_DIR/$GC_ROOT_NAME" ] || [ -L "$GC_ROOT_DIR/$GC_ROOT_NAME" ]; then has_gc=1; fi
+  if rlink=$(result_link_path); then has_result=1; fi
+  if [ "$has_gc" = 1 ] && [ "$has_result" = 1 ]; then
+    log "收口结果：成功（GC 根与 result 在位）"
+    log "产物 GC 根保留中（发布到缓存前必须保住 40 小时的成果，本脚本不删它）：$GC_ROOT_DIR/$GC_ROOT_NAME"
+    log "发布完成后的清理命令：rm $GC_ROOT_DIR/$GC_ROOT_NAME —— 先确认已签名发布到缓存再清理"
+  elif [ "$has_gc" = 0 ] && [ "$has_result" = 0 ]; then
+    log "收口结果：失败（GC 根与 result 均不在位）"
+    log "构建失败，无产物；若用了 --keep-failed，保留树的路径见 Nix 日志"
+  else
+    log "收口结果：未知（GC 根=$has_gc，result=$has_result；请查看日志）"
+  fi
 }
 
 usage() {

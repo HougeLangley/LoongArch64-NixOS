@@ -54,6 +54,23 @@ case "$1" in
   list-units)
     [ "${STUB_FALLBACK_PRESENT:-1}" = 1 ] && echo "chromium-restore-fallback.timer loaded active" && exit 0
     exit 0 ;;
+  show)
+    case "$2" in
+      chromium-build.service)
+        if [ "${STUB_UNIT_PRESENT:-0}" = 1 ]; then
+          echo "LoadState=${STUB_UNIT_LOAD:-loaded}"
+          echo "ActiveState=${STUB_UNIT_ACTIVE:-inactive}"
+          echo "Result=${STUB_UNIT_RESULT:-success}"
+          echo "ExecMainStatus=${STUB_UNIT_EXEC:-0}"
+        else
+          echo "LoadState=not-found"
+          echo "ActiveState=inactive"
+          echo "Result=success"
+          echo "ExecMainStatus=0"
+        fi ;;
+      *) echo "LoadState=not-found" ;;
+    esac
+    exit 0 ;;
   daemon-reload)
     [ "${STUB_DAEMON_RELOAD_FAIL:-0}" = 1 ] && { echo "daemon-reload failed" >&2; exit 1; }
     exit 0 ;;
@@ -203,7 +220,9 @@ if printf '%s' "$got" | grep -qF -- '--collect --unit=chromium-build' \
    && printf '%s' "$got" | grep -qF -- '--keep-failed' \
    && printf '%s' "$got" | grep -qF -- '--out-link' \
    && printf '%s' "$got" | grep -qF -- 'mkdir -p ' \
-   && printf '%s' "$got" | grep -qF -- '.#chromiumLoong'; then
+   && printf '%s' "$got" | grep -qF -- '.#chromiumLoong' \
+   && printf '%s' "$got" | grep -qF -- 'set -o pipefail' \
+   && printf '%s' "$got" | grep -qF -- 'RESULT='; then
   ok "T3 start 的 systemd-run 参数与手册一致（工作目录/钩子/日志/--keep-failed/属性）"
 else bad "T3 systemd-run 参数不符：$got"; fi
 
@@ -390,9 +409,10 @@ out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=1 CHROMIUM_WINDOW_NINJA_LOG="$T/ninja.log"
   CHROMIUM_WINDOW_NINJA_TOTAL=100 CHROMIUM_WINDOW_NINJA_FIRST_ROUND=5 \
   "$BW" status --dest "$T/dest-t10" 2>&1)
 if printf '%s' "$out" | grep -q '直跑的构建进程：在（已运行 1 小时 0 分）' \
-   && printf '%s' "$out" | grep -q '编译进度：按动作哈希分组去重后的边数（减首轮 5）5 / 100 ≈ 5%'; then
+   && printf '%s' "$out" | grep -q '编译进度：按动作哈希分组去重后的边数（减首轮 5）5 / 100 ≈ 5%' \
+   && printf '%s' "$out" | grep -q '结果：进行中（直跑的构建进程在）'; then
   ok "T10a 有直跑进程：显示在 + 已运行时长 + 近似进度"
-else bad "T10a status 输出不符：$(printf '%s' "$out" | grep -E '直跑|编译进度' | tr '\n' '|')"; fi
+else bad "T10a status 输出不符：$(printf '%s' "$out" | grep -E '直跑|编译进度|结果' | tr '\n' '|')"; fi
 if ! grep -qE '^systemctl (start|stop|daemon-reload)' "$STUB_LOG"; then
   ok "T10b status 只读（无 start/stop/daemon-reload）"
 else bad "T10b status 执行了写操作：$(grep -E '^systemctl (start|stop|daemon-reload)' "$STUB_LOG" | head -1)"; fi
@@ -405,6 +425,79 @@ else bad "T10c status 输出不符：$(printf '%s' "$out" | grep -E '直跑|编�
 if printf '%s' "$out" | grep -q '单元 inactive 不代表构建没在跑'; then
   ok "T10d 口径说明：单元 inactive 不代表构建没在跑"
 else bad "T10d 缺少口径说明"; fi
+
+echo "== T11 status：结果行三态 =="
+rm -rf "$T/dest-t11"
+mkdir -p "$T/dest-t11"
+out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=0 STUB_UNIT_PRESENT=1 STUB_UNIT_ACTIVE=inactive \
+  STUB_UNIT_RESULT=success STUB_UNIT_EXEC=0 "$BW" status --dest "$T/dest-t11" 2>&1)
+if printf '%s' "$out" | grep -q '结果：成功（单元方式：Result=success，ExecMainStatus=0）'; then
+  ok "T11a 单元成功：结果行读取 Result/ExecMainStatus 判定成功"
+else bad "T11a 结果行不符：$(printf '%s' "$out" | grep '结果' | tr '\n' '|')"; fi
+out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=0 STUB_UNIT_PRESENT=1 STUB_UNIT_ACTIVE=inactive \
+  STUB_UNIT_RESULT=exit-code STUB_UNIT_EXEC=126 "$BW" status --dest "$T/dest-t11" 2>&1)
+if printf '%s' "$out" | grep -q '结果：失败（单元方式：Result=exit-code，ExecMainStatus=126）'; then
+  ok "T11b 单元失败：结果行读取 Result/ExecMainStatus 判定失败"
+else bad "T11b 结果行不符：$(printf '%s' "$out" | grep '结果' | tr '\n' '|')"; fi
+printf 'error: Cannot build /nix/store/x.drv\nbuilder failed with exit code 126\nninja: build stopped: subcommand failed.\nBUILD_EXIT=0\n' > "$T/dest-t11/build.log"
+out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=0 STUB_UNIT_PRESENT=0 "$BW" status --dest "$T/dest-t11" 2>&1)
+if printf '%s' "$out" | grep -q '结果：失败（直跑日志：' \
+   && ! printf '%s' "$out" | grep -q '结果：成功' \
+   && printf '%s' "$out" | grep -q '不采信可能来自管道的 BUILD_EXIT='; then
+  ok "T11c 直跑失败：读日志 Nix error/ninja failed 判失败，不采信 BUILD_EXIT=0"
+else bad "T11c 结果行不符：$(printf '%s' "$out" | grep '结果' | tr '\n' '|')"; fi
+printf 'BUILD_EXIT=0\n' > "$T/dest-t11/build.log"
+ln -s /nix/store/fake-result "$T/dest-t11/result"
+out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=0 STUB_UNIT_PRESENT=0 "$BW" status --dest "$T/dest-t11" 2>&1)
+if printf '%s' "$out" | grep -q '结果：成功（直跑：result 链接'; then
+  ok "T11d 直跑成功：result 链接在位时判成功"
+else bad "T11d 结果行不符：$(printf '%s' "$out" | grep '结果' | tr '\n' '|')"; fi
+printf 'RESULT=0\n' > "$T/dest-t11/build.log"
+rm -f "$T/dest-t11/result"
+out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=0 STUB_UNIT_PRESENT=0 "$BW" status --dest "$T/dest-t11" 2>&1)
+if printf '%s' "$out" | grep -q '结果：成功（直跑：result 链接 未见，RESULT=0）'; then
+  ok "T11e 直跑成功：start 写的 RESULT=0 被认作可信结果"
+else bad "T11e 结果行不符：$(printf '%s' "$out" | grep '结果' | tr '\n' '|')"; fi
+
+echo "== T12 close：失败清理 /run 单元与成功文案 =="
+rm -rf "$T/dest-t12" "$T/gcroots"/* 2>/dev/null
+mkdir -p "$T/dest-t12"
+printf 'ninja: build stopped: subcommand failed.\nBUILD_EXIT=0\n' > "$T/dest-t12/build.log"
+touch "$T/run/chromium-build.service" "$T/run/chromium-restore-timers.service" "$T/run/window-opened"
+: > "$STUB_LOG"
+out=$(PATH="$BIN:$PATH" "$BW" close --dest "$T/dest-t12" 2>&1); rc=$?
+if [ $rc -eq 0 ] \
+   && printf '%s' "$out" | grep -q '收口结果：失败（GC 根与 result 均不在位）' \
+   && printf '%s' "$out" | grep -q '构建失败，无产物；若用了 --keep-failed，保留树的路径见 Nix 日志' \
+   && ! printf '%s' "$out" | grep -q 'GC 根保留中' \
+   && printf '%s' "$out" | grep -q '清理前：' \
+   && printf '%s' "$out" | grep -q '清理后：' \
+   && [ ! -e "$T/run/chromium-build.service" ] \
+   && [ ! -e "$T/run/chromium-restore-timers.service" ] \
+   && [ ! -e "$T/run/window-opened" ]; then
+  ok "T12a 失败场景：不打印成功文案，清理 chromium-build.service 等 /run 文件并列出前后"
+else bad "T12a close 输出/清理不符（rc=$rc）out=$(printf '%s' "$out" | tail -8 | tr '\n' '|')"; fi
+rm -rf "$T/dest-t12s" "$T/gcroots"/*
+mkdir -p "$T/dest-t12s"
+ln -s /nix/store/fake-result "$T/gcroots/fixed-root"
+ln -s /nix/store/fake-result "$T/dest-t12s/result"
+out=$(PATH="$BIN:$PATH" CHROMIUM_WINDOW_GC_ROOT_NAME=fixed-root "$BW" close --dest "$T/dest-t12s" 2>&1); rc=$?
+if [ $rc -eq 0 ] \
+   && printf '%s' "$out" | grep -q '收口结果：成功（GC 根与 result 在位）' \
+   && printf '%s' "$out" | grep -q '产物 GC 根保留中' \
+   && printf '%s' "$out" | grep -q '发布完成后的清理命令'; then
+  ok "T12b 成功场景：保留 GC 根文案与清理命令"
+else bad "T12b close 成功输出不符（rc=$rc）out=$(printf '%s' "$out" | grep -E '收口|GC 根|清理命令' | tr '\n' '|')"; fi
+
+rm -rf "$T/dest-t12c" "$T/gcroots"/*
+PATH="$BIN:$PATH" "$BW" open --repo "$T/fake-repo" --dest "$T/dest-t12c" --commit abc >/dev/null 2>&1
+PATH="$BIN:$PATH" "$BW" start --dest "$T/dest-t12c" >/dev/null 2>&1
+out=$(PATH="$BIN:$PATH" "$BW" close --dest "$T/dest-t12c" 2>&1); rc=$?
+if [ $rc -eq 0 ] \
+   && printf '%s' "$out" | grep -q '收口结果：成功（GC 根与 result 在位）' \
+   && printf '%s' "$out" | grep -q '产物 GC 根保留中'; then
+  ok "T12c open→start→另起一次 close（不带覆盖变量）仍认到同一 GC 根并判成功"
+else bad "T12c 跨调用 GC 根名不符（rc=$rc）out=$(printf '%s' "$out" | grep -E '收口|GC 根' | tr '\n' '|')"; fi
 
 echo
 echo "通过 $PASS 项，失败 $FAIL 项"
