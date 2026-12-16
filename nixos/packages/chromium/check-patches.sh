@@ -5,6 +5,7 @@
 # 单一出处保证：清单只从 flake.nix 读，不手抄。对每支补丁在临时副本上按顺序
 # 真实应用后 dry-run 下一支（保证顺序语义），输出：序号、文件名、结果（可应用/
 # 偏移 N 行/失败+hunk 摘要）、耗时；任一失败退出 1；全程只读（源码树用临时副本）。
+# 源码树可为商店只读树（目录 555、文件 444）：非拼装模式先拷到临时副本并放开 u+w，原树不动。
 set -Eeuo pipefail
 die() { echo "错误：$*" >&2; exit "${2:-1}"; }
 
@@ -119,6 +120,10 @@ if [ "$ASSEMBLE" = 1 ]; then
   PATCH_DIR="$WORK/tree/src"
 else
   cp -a "$SRC/." "$WORK/tree/"
+  # 商店路径是只读权限位（555/444），cp -a 原样保留——patch 写 .rej / 建临时文件需要目录可写
+  # （2026-12-16 教训：只读权限位下写临时文件会 Permission denied；非拼装模式先给临时副本
+  # 放开 u+w，原源码树保持不动；测试夹具必须保留只读权限位才能覆盖这一点）
+  chmod -R u+w "$WORK/tree"
   PATCH_DIR="$WORK/tree"
 fi
 
