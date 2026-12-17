@@ -95,6 +95,11 @@
   boot.tmp.cleanOnBoot = true;
   zramSwap.enable = true;
 
+  # ---------- Chromium 第二阶段（重编验证通过并发布到稳定缓存后启用；求值对比见 docs/18 §18.10.1）----------
+  # Chromium 包装层与沙箱本体来自稳定缓存；入口、安全包装和系统单元是台式机侧小派生，
+  # 不会触发 Chromium 构建。默认浏览器相关配置不动。
+  desktop.chromiumLoong.enable = true;
+
   # ---------- 可选：重型应用（thunderbird / krita / telegram-desktop）----------
   # 不放进默认配置：NixOS 会把 specialisation 的 toplevel 一起构建进主系统的 toplevel，
   # 放 specialisation 等于每次都要本地重编译几小时。改成单独的 flake 输出（见 flake.nix）：

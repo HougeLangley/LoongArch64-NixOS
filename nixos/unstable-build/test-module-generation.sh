@@ -190,13 +190,16 @@ cd ${SCRATCH:-/root/dsh214-tmp}/workspace/nixos
 nix eval --json --impure --expr '
 let
   f = builtins.getFlake (toString ./.);
+  lib = f.inputs.nixpkgs.lib;
   c = f.nixosConfigurations.loongarch64;
+  # 台式机配置现在已打开开关；关闭态必须显式压回，不能拿「原样」当关闭态。
+  c_off = c.extendModules { modules = [ { desktop.chromiumLoong.enable = lib.mkForce false; } ]; };
   c2 = c.extendModules { modules = [ { desktop.chromiumLoong.enable = true; } ]; };
   names = cfg: map (p: p.name or "") cfg.config.environment.systemPackages;
   w = c2.config.security.wrappers."__chromium-suid-sandbox";
 in {
-  offW = c.config.security.wrappers ? "__chromium-suid-sandbox";
-  offEntry = builtins.any (n: n == "chromium-loong-desktop-entry") (names c);
+  offW = c_off.config.security.wrappers ? "__chromium-suid-sandbox";
+  offEntry = builtins.any (n: n == "chromium-loong-desktop-entry") (names c_off);
   onW = c2.config.security.wrappers ? "__chromium-suid-sandbox";
   onEntry = builtins.any (n: n == "chromium-loong-desktop-entry") (names c2);
   source = w.source;

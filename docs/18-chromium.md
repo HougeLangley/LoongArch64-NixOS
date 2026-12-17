@@ -343,7 +343,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 
 ## 18.9 包装层与日常使用（2026-12-13，第一阶段）
 
-- 第二阶段开关（2026-12-13 预置，默认关闭）：`desktop.chromiumLoong.enable`（nixos/modules/desktop/chromium-loong.nix）。开启后把 chromiumLoongWrapped 加进台式机系统包（入口/图标），并由 security.wrappers 提供 setuid 沙箱助手（/run/wrappers/bin/__chromium-suid-sandbox，入口经二级包装把 CHROME_DEVEL_SANDBOX 指向该路径）。默认关闭时台式机与笔记本系统闭包哈希与未加模块完全一致（构建机对照求值证实）。**由主理人在重编窗口验证通过后打开**（开启要等重编完成，当前 chromiumLoong 仍是旧输出）。
+- 第二阶段开关（2026-12-13 预置，默认关闭）：`desktop.chromiumLoong.enable`（nixos/modules/desktop/chromium-loong.nix）。开启后把 chromiumLoongWrapped 加进台式机系统包（入口/图标），并由 security.wrappers 提供 setuid 沙箱助手（/run/wrappers/bin/__chromium-suid-sandbox，入口经二级包装把 CHROME_DEVEL_SANDBOX 指向该路径）。默认关闭时台式机与笔记本系统闭包哈希与未加模块完全一致（构建机对照求值证实）。**由主理人在重编窗口验证通过后打开**（开启要等重编完成；2026-12-17 重编验证已通过并打开，见 §18.10.1）。
 - 求值/取回：`nix build nixos/packages/chromium#chromiumLoongWrapped`——包装层只引用已发布的 out
   （k02vl0k5…，libexec 下真身）与 sandbox 输出（ydq4zh0r…，当前为空），构建只需替代取回 sandbox
   （7.1 KiB）加一次秒级小派生，**零 Chromium 构建**。
@@ -355,7 +355,7 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   - 内核设置两台机器相同且无碍：user.max_user_namespaces 已启用（台式机 259930、构建机 129622），
     无 unprivileged_userns_clone 限制；失败原因不在内核开关，疑在 loongarch 移植的沙箱/崩溃处理代码
     （abbs 0013 沙箱补丁覆盖面），待另查。
-- **结论：沙箱验证不过 → 不启用（第二阶段暂缓）**；台式机默认浏览器仍为 Firefox。临时使用请自知
+- **结论：沙箱验证不过 → 不启用（第二阶段暂缓）**（后续修复与 2026-12-17 启用见 §18.10.1）；台式机默认浏览器仍为 Firefox。临时使用请自知
   `--no-sandbox` 风险，不建议日常如此。
 
 ## 18.10 沙箱「非法指令」崩溃调查（2026-12-13，含修复进展）
@@ -377,7 +377,9 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
 
 - 验证计划：重编 sandbox 库并重新链接 chromium——**构建树未保留，需要约 40 小时全量重编**，
   由主理人转 Human 决定构建窗口；重编后在构建机以非 root 复跑 headless 验证。
-- 现状：Chromium 不装进台式机（不启用）；包装层已落地不受影响。
+- 现状（2026-12-13 调查阶段）：Chromium 不装进台式机（不启用）；包装层已落地不受影响。
+  2026-12-17 已重编验证并在第二阶段启用（见 §18.10.1）。
+
 ### 18.10.1 构建窗口手册（2026-12-13 起优先用脚本；手工命令为兜底）
 
 - 脚本：`nixos/unstable-build/build-window.sh`（全部子命令支持 --dry-run，只打印不改状态）。
@@ -415,6 +417,15 @@ nix build .#chromiumLoong --cores 8 --print-build-logs
   5. 恢复（手动）：`systemctl start` 5 支定时器 + 清理 /run 单元 + daemon-reload。
 - 验证：非 root headless **不带 --no-sandbox** 运行（预期不再有 seccomp 拒绝、dump-dom 正常）；通过后按
   docs/18 既有即时发布流程签名发布到缓存。
+- 第二阶段启用清单（2026-12-17）：① 窗口验证通过后，Chromium 包装层闭包 108 个路径经
+  `check-published.sh` 全在稳定缓存；② 台式机主机配置已设 `desktop.chromiumLoong.enable = true`
+  （默认浏览器相关配置不动）；③ 开关前后对台式机系统各做 `nix build --dry-run` 对比（临时 flake
+  副本）：按名字新增待建 5 个台式机侧小派生（security-wrapper-__chromium-suid-sandbox、
+  suid-sgid-wrappers 单元脚本/服务、chromium-loong-desktop-entry 及其 fish 补全），另有 22 个系统
+  顶层/装配件派生因开关换哈希（均为系统装配件，不含其它软件包），新增待取 15 个路径（3 个 Chromium
+  产物 + 12 个包装/安全助手的直接依赖）；无 chromium-unwrapped/chromium-loong-wrapped/ccache 待建；
+  ④ GNOME 可见性只读核对：包内 `.desktop` 的 `Categories` 含 `WebBrowser`，`MimeType` 含
+  `x-scheme-handler/http` 与 `x-scheme-handler/https`；⑤ 已知问题 21.10（Chromium 沙箱）与 21.13 已同步。
 
 ## 18.11 编译缓存（ccache，2026-12-13）
 
