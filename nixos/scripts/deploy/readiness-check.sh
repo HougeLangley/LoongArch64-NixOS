@@ -265,9 +265,11 @@ if [ -n "$DESKTOP_HOST" ]; then
     fail "默认浏览器配置读取失败：ssh 不通"
   fi
 
-  if df_out=$(ssh_read 'df -Pk /nix /boot 2>/dev/null'); then
-    nix_kb=$(printf '%s\n' "$df_out" | awk '$6 == "/nix" { print $4; exit }')
-    boot_kb=$(printf '%s\n' "$df_out" | awk '$6 == "/boot" { print $4; exit }')
+  # /nix 可能不是独立挂载点（台式机上就在根文件系统上，df 的「挂载点」列是 / 而不是 /nix），
+  # 所以两次单独查询、各取最后一行的「可用」列，不按挂载点名字匹配。
+  if df_nix=$(ssh_read 'df -Pk /nix 2>/dev/null') && df_boot=$(ssh_read 'df -Pk /boot 2>/dev/null'); then
+    nix_kb=$(printf '%s\n' "$df_nix" | tail -n 1 | awk '{ print $4 }')
+    boot_kb=$(printf '%s\n' "$df_boot" | tail -n 1 | awk '{ print $4 }')
     nix_need=$((MIN_NIX_FREE_GIB * 1024 * 1024))
     boot_need=$((MIN_BOOT_FREE_MIB * 1024))
     if [[ "$nix_kb" =~ ^[0-9]+$ ]] && [[ "$boot_kb" =~ ^[0-9]+$ ]] \

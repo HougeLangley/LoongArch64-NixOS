@@ -136,9 +136,12 @@ case "$*" in
       user) echo "/home/someone/.config/mimeapps.list:5:x-scheme-handler/http=chromium.desktop" ;;
       *)    echo "/etc/xdg/mimeapps.list:3:x-scheme-handler/http=firefox.desktop" ;;
     esac ;;
-  *"df -Pk /nix /boot"*)
+  *"df -Pk /nix 2>/dev/null"*)
+    # 模拟 /nix 在根文件系统上（挂载点列是 /），脚本不应按挂载点名字匹配
     echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-    echo "/dev/test 1099511627776 1000 1048576000 1% /nix"
+    echo "/dev/test 1099511627776 1000 1048576000 1% /" ;;
+  *"df -Pk /boot 2>/dev/null"*)
+    echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
     echo "/dev/boot 1048576 100 1048476 1% /boot" ;;
   *"systemctl --failed"*)
     : ;;
