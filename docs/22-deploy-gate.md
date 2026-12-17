@@ -256,3 +256,22 @@ release → 人工三查 → switch 链（那条链为有人盯着的切换设�
 OK/FAIL/ROLLBACK，与手工放行的行可区分）；切换后做健康检查（系统 running、显示管理器在运行、
 失败单元数不高于切换前，带宽限 120 秒），不过就 `nixos-rebuild switch --rollback` 回到上一代
 （回滚不触发构建）并把状态记为 failed。**手工切换本条不适用，仍必须走放行脚本。**
+
+## 22.11 周更前的就绪巡检
+
+用 `nixos/scripts/deploy/readiness-check.sh` 做只读巡检（不构建、不切换、不改仓库/台式机）：
+
+```bash
+bash nixos/scripts/deploy/readiness-check.sh
+# 可选：同时检查台式机现状（主机由调用者传入，不写死在脚本/文档里）
+bash nixos/scripts/deploy/readiness-check.sh --desktop-host <ssh-host>
+```
+
+检查项：发布树 HEAD == 远端 main；在发布树求值台式机闭包（属性取自 `nixos/deploy-attr.txt`，当前 `loongarch64`）并确认 toplevel 在缓存；对 `nix-store -qR` 的每条路径核对 narinfo；加 `--desktop-host` 时再查当前代次、默认浏览器 mimeapps 配置（只有**系统级** `/etc/xdg/mimeapps.list` 的 http/https 默认指向 Chromium 才判失败；**用户级**（`~/.config/mimeapps.list`）指向 Chromium 只提示 `INFO`，因为那可能是使用者自己在 GNOME 里选的）、`/nix` 与 `/boot` 余量、失败单元数。求值时把 `nixos/` 复制到临时目录并在副本上套台式机身份，发布树零写入。每项打印 `PASS`/`FAIL`，最后一行是总结；退出码 0 全部通过、1 有失败、2 缓存不可达或查询失败。缓存 URL 从发布树 `nixos/modules/nix.nix` 的 `extra-substituters` 读稳定缓存（以 `/cache` 结尾），不手打主机名；临时覆盖用 `--cache-url`。`--paths-file`/`--toplevel` 只作离线与自测入口，正常巡检不要传。
+
+两个易错点：
+
+1. **narinfo 地址只用 32 位 store 哈希**：先去掉 `/nix/store/` 前缀，再取前 32 位，拼成 `<缓存>/<32 位哈希>.narinfo`；带包名或未去前缀会全部 404，误报成缺产物。脚本里的 `hash32` 就是这个口径。
+2. **缓存每条 narinfo 约 1–3 秒，全闭包核对必须并发并放后台跑**：默认 32 并发，可用 `--jobs N` 调整；缓存不可达时退出 2，不把网络失败误报成缺包。
+
+配套自测：`bash nixos/scripts/deploy/test-readiness-check.sh`，用本地 HTTP 替身覆盖全 200、部分 404（列缺失并退出 1）、缓存不可达（退出 2）、32 位哈希截取及桌面侧替身，并确认路径清单模式不调用 `nix`/`nix-store`（不触发构建）。
