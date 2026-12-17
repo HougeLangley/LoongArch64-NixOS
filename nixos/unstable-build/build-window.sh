@@ -40,6 +40,8 @@ RESTORE_UNIT_FILE=$RUN_DIR/chromium-restore-timers.service
 GC_ROOT_DIR=${CHROMIUM_WINDOW_GCROOTS:-/nix/var/nix/gcroots/chromium-window}
 GC_ROOT_NAME=${CHROMIUM_WINDOW_GC_ROOT_NAME:-chromium-window-build-$(date +%Y%m%d%H%M%S)}
 GC_ROOT_NAME_FILE=$RUN_DIR/gc-root-name
+CGROUP_ROOT=${CHROMIUM_WINDOW_CGROUP_ROOT:-/sys/fs/cgroup}
+PROC_ROOT=${CHROMIUM_WINDOW_PROC_ROOT:-/proc}
 NIGHTLY_LOCK=${CHROMIUM_WINDOW_NIGHTLY_LOCK:-/srv/unstable-build/lock}
 DEPLOY_LOCK=${CHROMIUM_WINDOW_DEPLOY_DIR:-/root/deploy}/deploy.lock
 RESTORE_SH=$RUN_DIR/chromium-restore-timers.sh
@@ -75,6 +77,12 @@ fallback_epoch() { # $1=开窗 epoch；输出兜底 epoch
 
 cmd_open() {
   local reasons=()
+  local pub_state
+  pub_state=$(unit_state loongarch64nix-publish.service)
+  case "$pub_state" in
+    active|activating|reloading)
+      log "提示：每日发布作业正在运行（补跑/常规），开窗不拦截；它只做网络与求值，不占 CPU（只提示不拦截）" ;;
+  esac
   # 前置 1：无段单元在跑
   for u in "${SEGMENT_UNITS[@]}"; do
     st=$(ro systemctl is-active "$u" 2>/dev/null || true)
@@ -271,16 +279,31 @@ build_processes() {
 }
 
 ninja_log_path() {
-  local p f
+  local p f cg load
   if [ -n "${CHROMIUM_WINDOW_NINJA_LOG:-}" ] && [ -r "$CHROMIUM_WINDOW_NINJA_LOG" ]; then
     printf '%s\n' "$CHROMIUM_WINDOW_NINJA_LOG"
     return 0
   fi
+  # 单元方式：ninja 在 chromium-build.service 的 cgroup 里；先由 ControlGroup 找它的 pid。
+  load=$(systemctl show chromium-build.service -p LoadState --value 2>/dev/null | head -1 || true)
+  if [ -n "$load" ] && [ "$load" != "not-found" ]; then
+    cg=$(systemctl show chromium-build.service -p ControlGroup --value 2>/dev/null | head -1 || true)
+    if [ -n "$cg" ]; then
+      for p in $(cat "$CGROUP_ROOT$cg/cgroup.procs" 2>/dev/null || true); do
+        for f in "$PROC_ROOT/$p/cwd/.ninja_log" "$PROC_ROOT/$p/root/build/src/out/Release/.ninja_log"; do
+          if [ -r "$f" ]; then
+            printf '%s\n' "$f"
+            return 0
+          fi
+        done
+      done
+    fi
+  fi
   # nix 与 ninja 可能在不同挂载命名空间：两种入口都试（root 与 cwd）。
   for p in $(build_processes | awk '{print $1}') \
            $(ps -eo pid=,comm=,args= 2>/dev/null | awk '$2 == "ninja" {print $1}'); do
-    for f in "/proc/$p/root/build/src/out/Release/.ninja_log" \
-             "/proc/$p/cwd/.ninja_log"; do
+    for f in "$PROC_ROOT/$p/root/build/src/out/Release/.ninja_log" \
+             "$PROC_ROOT/$p/cwd/.ninja_log"; do
       if [ -r "$f" ]; then
         printf '%s\n' "$f"
         return 0

@@ -57,6 +57,22 @@ case "$1" in
     [ "${STUB_FALLBACK_PRESENT:-1}" = 1 ] && echo "chromium-restore-fallback.timer loaded active" && exit 0
     exit 0 ;;
   show)
+    if printf '%s\n' "$*" | grep -q -- '--value'; then
+      prop=""; prev=""
+      for a in "$@"; do
+        [ "$prev" = "-p" ] && prop="$a"
+        prev="$a"
+      done
+      case "$2:$prop" in
+        chromium-build.service:LoadState)
+          if [ "${STUB_UNIT_PRESENT:-0}" = 1 ]; then echo "${STUB_UNIT_LOAD:-loaded}"; else echo "not-found"; fi ;;
+        chromium-build.service:ControlGroup)
+          [ -n "${STUB_CONTROL_GROUP:-}" ] && echo "${STUB_CONTROL_GROUP}" ;;
+        chromium-build.service:Result) echo "${STUB_UNIT_RESULT:-success}" ;;
+        chromium-build.service:ExecMainStatus) echo "${STUB_UNIT_EXEC:-0}" ;;
+      esac
+      exit 0
+    fi
     case "$2" in
       chromium-build.service)
         if [ "${STUB_UNIT_PRESENT:-0}" = 1 ]; then
@@ -569,6 +585,46 @@ out=$(PATH="$BIN:$PATH" STUB_STATE_DIR="$T/url-state" STUB_LOG="$STUB_LOG" \
 if [ $rc -eq 0 ] && grep -q '^git clone https://example.invalid/LoongArch64-NixOS.git' "$STUB_LOG"; then
   ok "T13d URL 来源真实模式：前置核对不拦 URL，走到 clone 且 open 成功"
 else bad "T13d（rc=$rc）out=$(printf '%s' "$out" | tail -3 | tr '\n' '|')"; fi
+
+echo "== T14 status：单元方式通过 cgroup 找 ninja 日志 =="
+rm -rf "$T/fake-cgroup" "$T/fake-proc" "$T/dest-t14"
+mkdir -p "$T/fake-cgroup/window" "$T/fake-proc/4243/cwd" "$T/dest-t14"
+printf '4243\n' > "$T/fake-cgroup/window/cgroup.procs"
+printf '# ninja log v7\n' > "$T/fake-proc/4243/cwd/.ninja_log"
+for i in $(seq 1 10); do
+  printf '%s\t%s\t%s\tcgroup-out-%s.o\tcgroup-action-%s\n' "$i" "$((i + 1))" "$i" "$i" "$i" >> "$T/fake-proc/4243/cwd/.ninja_log"
+done
+out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=0 STUB_UNIT_PRESENT=1 STUB_UNIT_ACTIVE=inactive \
+  STUB_UNIT_RESULT=success STUB_UNIT_EXEC=0 STUB_CONTROL_GROUP=/window \
+  CHROMIUM_WINDOW_CGROUP_ROOT="$T/fake-cgroup" CHROMIUM_WINDOW_PROC_ROOT="$T/fake-proc" \
+  CHROMIUM_WINDOW_NINJA_TOTAL=100 CHROMIUM_WINDOW_NINJA_FIRST_ROUND=5 \
+  "$BW" status --dest "$T/dest-t14" 2>&1)
+if printf '%s' "$out" | grep -q '编译进度：按动作哈希分组去重后的边数（减首轮 5）5 / 100 ≈ 5%' \
+   && printf '%s' "$out" | grep -q '结果：成功（单元方式'; then
+  ok "T14a 单元方式：由 ControlGroup → cgroup.procs → /proc/<pid>/cwd/.ninja_log 得到进度"
+else bad "T14a 输出不符：$(printf '%s' "$out" | grep -E '结果|编译进度' | tr '\n' '|')"; fi
+out=$(PATH="$BIN:$PATH" STUB_PS_BUILD=0 STUB_UNIT_PRESENT=1 STUB_UNIT_ACTIVE=inactive \
+  STUB_UNIT_RESULT=success STUB_UNIT_EXEC=0 STUB_CONTROL_GROUP=/missing \
+  CHROMIUM_WINDOW_CGROUP_ROOT="$T/fake-cgroup" CHROMIUM_WINDOW_PROC_ROOT="$T/fake-proc" \
+  "$BW" status --dest "$T/dest-t14" 2>&1)
+if printf '%s' "$out" | grep -q '编译进度：读不到进度'; then
+  ok "T14b 单元方式找不到 cgroup 日志：仍显示读不到进度"
+else bad "T14b 输出不符：$(printf '%s' "$out" | grep '编译进度' | tr '\n' '|')"; fi
+
+echo "== T15 open：每日发布作业在跑只提示不拦截 =="
+set_state loongarch64nix-publish.service active
+out=$(PATH="$BIN:$PATH" "$BW" open --dry-run --repo "$T/fake-repo" --dest "$T/dest-hint" --commit abc 2>&1); rc=$?
+if [ $rc -eq 0 ] \
+   && printf '%s' "$out" | grep -q '提示：每日发布作业正在运行（补跑/常规），开窗不拦截' \
+   && printf '%s' "$out" | grep -q '只提示不拦截' \
+   && [ ! -e "$T/dest-hint" ]; then
+  ok "T15a 每日发布作业 active：打印提示且 open 不被拦截"
+else bad "T15a（rc=$rc）out=$(printf '%s' "$out" | grep -E '提示|错误' | tr '\n' '|')"; fi
+set_state loongarch64nix-publish.service inactive
+out=$(PATH="$BIN:$PATH" "$BW" open --dry-run --repo "$T/fake-repo" --dest "$T/dest-hint" --commit abc 2>&1)
+if ! printf '%s' "$out" | grep -q '每日发布作业正在运行'; then
+  ok "T15b 每日发布作业 inactive：不打印该提示"
+else bad "T15b 空闲时仍打印提示"; fi
 
 echo "== T12d 旧版状态夹具（8fc145a0 格式）：新版 close 仍能判成功并清理 =="
 rm -rf "$T/dest-t12d" "$T/gcroots"/*
