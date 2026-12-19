@@ -25,6 +25,10 @@ P2="$T/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-chromium-unwrapped-158"
 cat > "$T/bin/nix" <<'EOF'
 #!/usr/bin/env bash
 echo "NIX $*" >> "$FIXTURE_CALLS"
+if [[ "$*" == *"derivation show"* ]]; then
+  [ -n "${FIXTURE_EVAL_JSON:-}" ] && cat "$FIXTURE_EVAL_JSON"
+  exit 0
+fi
 # copy --to file://<缓存>…：模拟落盘——为每个路径在目标缓存写带 FileSize 的 narinfo（台账口径用）
 if [[ "$*" == *"copy --to"* ]]; then
   dest=""
@@ -43,6 +47,18 @@ if [[ "$*" == *"copy --to"* ]]; then
       esac
     done
   fi
+fi
+exit 0
+EOF
+cat > "$T/bin/nix-store" <<'EOF'
+#!/usr/bin/env bash
+if [ "${FIXTURE_EVAL:-0}" = 1 ]; then
+  echo "NIXSTORE $*" >> "$FIXTURE_CALLS"
+  case "$*" in
+    *"-qR"*) echo "${FIXTURE_EVAL_RUNTIME:-$P1}"; exit 0 ;;
+    *"--deriver"*) echo "${FIXTURE_EVAL_DRV}"; exit 0 ;;
+    *"--outputs"*) echo "${FIXTURE_EVAL_FOD}"; exit 0 ;;
+  esac
 fi
 exit 0
 EOF
@@ -153,6 +169,52 @@ chk "真发布末行仍是「已发布并验证」" "env $BASEENV $PUB --cache s
 chk "dry-run 不写台账" "rm -f $L; env $BASEENV $PUB --cache both --dry-run $P1 >/dev/null 2>&1 && [ ! -e $L ]"
 chk "发布失败（超配额 rc=13）不写台账" "rm -f $L; env $BASEENV UNSTABLE_MAX_BYTES=1 $PUB --cache unstable $P1 >/dev/null 2>&1; [ ! -e $L ]"
 chk "--version 覆盖版本解析" "rm -f $L; env $BASEENV $PUB --cache stable --version 9.9.9 $P1 >/dev/null 2>&1 && grep -q '\"9.9.9\"' $L"
+
+# 5c. 求值输入：闭包内派生的固定输出 inputDrvs（IFD 源码 FOD）随稳定缓存发布
+FOD="$T/store/dddddddddddddddddddddddddddddddd-desktop-src"
+mkdir -p "$FOD"
+TOPDRV="$T/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-top.drv"
+FODDRV="$T/store/ffffffffffffffffffffffffffffffff-fod.drv"
+: > "$TOPDRV"; : > "$FODDRV"
+python3 - "$T/eval.json" "$TOPDRV" "$FODDRV" "$FOD" <<'PY'
+import json, sys
+out, top, fod, src = sys.argv[1:5]
+json.dump({
+    top: {"env": {}, "outputs": {}, "inputDrvs": {fod: {"outputs": ["out"]}}},
+    fod: {"env": {"outputHash": "sha256-fixture"}, "outputs": {"out": {"path": src}}},
+}, open(out, "w"))
+PY
+EVALENV="FIXTURE_EVAL=1 FIXTURE_EVAL_RUNTIME=$P1 FIXTURE_EVAL_DRV=$TOPDRV FIXTURE_EVAL_FOD=$FOD FIXTURE_EVAL_JSON=$T/eval.json"
+chk "求值输入单跑 --eval-inputs-only：只发布 FOD 到稳定缓存并核对它的 narinfo" ": > $FIXTURE_CALLS; rm -f $L; env $BASEENV $EVALENV $PUB --cache stable --eval-inputs-only --closure $P1 > $T/evalonly.out 2>&1; rc=\$?; [ \$rc = 0 ] && grep '^NIX copy --to' $FIXTURE_CALLS | grep -q ' $FOD\$' && ! grep '^NIX copy --to' $FIXTURE_CALLS | grep -q ' $P1\$' && grep -q '求值输入' $T/evalonly.out && grep -q 'CURL .*dddddddddddddddddddddddddddddddd.narinfo' $FIXTURE_CALLS"
+chk "--list-eval-inputs：只把求值输入路径打印到 stdout，不签名/不同步" ": > $FIXTURE_CALLS; out=\$(env $BASEENV $EVALENV $PUB --list-eval-inputs --closure $P1 2>$T/list.err); rc=\$?; [ \$rc = 0 ] && [ \"\$out\" = \"$FOD\" ] && [ ! -s $T/list.err ] && ! grep -qE '^(NIX copy|RSYNC|CURL)' $FIXTURE_CALLS"
+# --list-eval-inputs 与 --eval-inputs-only 用同一收集函数：两入口对同一夹具
+# 列出/发布同一批求值输入（desktop-src）。eval-inputs-only 走到签名/同步阶段
+# （测试环境无私钥），故只断言计划输出含该路径，不要求 rc=0。
+ls_out="$T/list-out.txt"; on_out="$T/only-out.txt"
+rm -f "$FIXTURE_CALLS" "$ls_out" "$on_out"
+( env $EVALENV PATH="$T/bin:/run/current-system/sw/bin:/usr/bin:/bin" STORE_PREFIX="$T/store" bash "$PUB" \
+    --list-eval-inputs --closure "$TOPDRV" ) > "$ls_out" 2>&1; r1=$?
+rm -f "$FIXTURE_CALLS"
+( env $BASEENV $EVALENV bash "$PUB" \
+    --eval-inputs-only "$P1" ) > "$on_out" 2>&1; r2=$?
+if [ "$r1" = 0 ] \
+   && grep -qF "desktop-src" "$ls_out" \
+   && grep -qF "desktop-src" "$on_out"; then
+  ok "list-eval-inputs 与 eval-inputs-only 路径集合相同（含 desktop-src）"
+else
+  bad "集合相同：r1=$r1 r2=$r2 list=$(head -2 "$ls_out" 2>/dev/null | tr '\n' '|') on=$(head -3 "$on_out" 2>/dev/null | tr '\n' '|')"
+fi
+
+
+chk "正常发布 both：stable 腿带求值输入、unstable 腿不带，且 stable 核对 FOD narinfo" ": > $FIXTURE_CALLS; env $BASEENV $EVALENV $PUB --cache both $P1 > $T/evalfull.out 2>&1; rc=\$?; [ \$rc = 0 ] && python3 -c \"
+calls = open('$FIXTURE_CALLS').read().splitlines()
+copies = [l for l in calls if l.startswith('NIX copy --to')]
+assert len(copies) == 2, copies
+assert '$FOD' in copies[0] and '$P1' in copies[0], copies[0]
+assert '$P1' in copies[1] and '$FOD' not in copies[1], copies[1]
+curls = [l for l in calls if l.startswith('CURL ')]
+assert sum('dddddddddddddddddddddddddddddddd.narinfo' in l for l in curls) == 1, curls
+\""
 
 # 6. verify-pull.sh
 chk "verify-pull both --pull rc=0" ": > $FIXTURE_CALLS; env $BASEENV VERIFY_PULL_ROOT=$T/isostore $VER --cache both --pull $P1 > $T/ver.out 2>&1"

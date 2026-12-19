@@ -127,3 +127,14 @@ SRC_ROOT=/tmp/rehearse-src bash /tmp/rehearse-first-run.sh    # 场景：齐全�
 ```
 期望：两场景全部 ✓、结尾「通过 15 / 失败 0」、前后对照表显示代次与真实审计日志行数不变（真实系统零触碰）。
 何时做：首次启用前一周内一次，窗口开始前当天再各一次（脚本可重复执行、自带清理）。
+
+## 27.7 周更的求值依赖：源码固定输出必须可从缓存取到（2026-12-19 加）
+
+台式机周更在执行 `nix build --dry-run` / `nixos-rebuild dry-build --max-jobs 0` 之前，先要求值台式机系统闭包。求值阶段如果桌面包（deepseek-harness-desktop）的 IFD（如 `cargoLock` 从源码读文件）需要某个源码固定输出（fetchgit 带子模块），而台式机商店里没有它，Nix 会在**求值阶段**尝试在台式机上构建该 fetchgit（从 GitHub 克隆）；境外 DNS 不通时直接失败（`Failed to recurse into submodule path`），连「缺产物就跳过」都走不到。
+
+这类源码固定输出不在 `nix-store -qR` 的运行时闭包里，因此发布作业必须单独发布「求值输入」：
+
+- 2026-12-19 实测暴露该缺口；处置是手工把桌面包源码 FOD 与整个运行时闭包经局域网复制进台式机商店，随后求值通过（dry-run 0 待建、0 待取）。这只是应急处置，不能依赖下次。
+- 现在 `cache-node/publish-artifact.sh` 会把闭包内派生的固定输出输入（`inputDrvs` 中 `outputHash` 类派生的已实现输出）随稳定缓存一起签名、同步并校验 narinfo；单跑用 `--eval-inputs-only`（只写稳定缓存）。
+- `unstable-build/check-weekly-readiness.sh` 在完整性检查之后调用 `scripts/deploy/readiness-check.sh --eval-inputs-only`，逐条查求值输入 narinfo；缺失就按「未就绪」告警并写明缺什么，缓存不可达则报「无法判断」。
+- 排查口径：先确认发布侧的求值输入已经补发；若 `status` 显示运行时闭包齐全而求值仍失败，优先查求值输入，不要误判成运行时缺包。

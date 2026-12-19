@@ -4,7 +4,8 @@
 # 用法：
 #   readiness-check.sh [--release-tree DIR] [--cache-url URL] [--jobs N]
 #                      [--desktop-host HOST | --ssh-host HOST]
-#                      [--paths-file FILE | --toplevel PATH] [--identity FILE] [--help]
+#                      [--paths-file FILE | --toplevel PATH] [--identity FILE]
+#                      [--eval-inputs-only] [--help]
 set -uo pipefail
 
 RELEASE_TREE=${READINESS_RELEASE_TREE:-/srv/loongarch64nix-src}
@@ -13,7 +14,10 @@ JOBS=32
 DESKTOP_HOST=""
 PATHS_FILE=""
 TOPLEVEL=""
+EVAL_INPUTS_ONLY=0
 DESKTOP_IDENTITY=${READINESS_DESKTOP_IDENTITY:-/root/identity/desktop-identity.json}
+STORE_PREFIX=${READINESS_STORE_PREFIX:-/nix/store}
+EVAL_COLLECT=${READINESS_EVAL_COLLECT:-$(dirname "$(readlink -f "$0")")/../../cache-node/publish-artifact.sh}
 TIMEOUT=${READINESS_TIMEOUT:-30}
 MIN_NIX_FREE_GIB=${READINESS_MIN_NIX_FREE_GIB:-1}
 MIN_BOOT_FREE_MIB=${READINESS_MIN_BOOT_FREE_MIB:-100}
@@ -35,6 +39,7 @@ while [ $# -gt 0 ]; do
     --desktop-host|--ssh-host) DESKTOP_HOST="${2:?需要 host}"; shift 2 ;;
     --paths-file) PATHS_FILE="${2:?--paths-file 需要值}"; shift 2 ;;
     --toplevel) TOPLEVEL="${2:?--toplevel 需要值}"; shift 2 ;;
+    --eval-inputs-only) EVAL_INPUTS_ONLY=1; shift ;;
     --identity) DESKTOP_IDENTITY="${2:?--identity 需要值}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "不认识的参数：$1（用 --help 看用法）" >&2; exit 2 ;;
@@ -89,13 +94,100 @@ echo "闭包核对并发：$JOBS（缓存响应约 1–3 秒/条，耗时数分�
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/readiness-check.XXXXXX") || { echo "无法创建临时目录" >&2; exit 2; }
 trap 'rm -rf "$TMP"' EXIT
 
-# ① 发布树 HEAD 必须等于远端 origin/main。
-HEAD=$(git -C "$RELEASE_TREE" rev-parse HEAD 2>/dev/null || true)
-REMOTE_MAIN=$(timeout 20 git -C "$RELEASE_TREE" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR == 1 { print $1 }' || true)
-if [ -n "$HEAD" ] && [ -n "$REMOTE_MAIN" ] && [ "$HEAD" = "$REMOTE_MAIN" ]; then
-  pass "发布树 HEAD == 远端 main（$HEAD）"
-else
-  fail "发布树 HEAD 未对齐：HEAD=${HEAD:-读不到} origin/main=${REMOTE_MAIN:-读不到}"
+hash32() {
+  printf '%s\n' "$1" | sed "s#^${STORE_PREFIX%/}/##" | cut -c1-32
+}
+
+collect_eval_inputs() {
+  # 求值输入收集统一走 publish-artifact.sh --list-eval-inputs（单一实现，避免两份漂移）。
+  # 它按 STORE_PREFIX 调 nix-store/nix 解析闭包派生的固定输出输入并打印已实现输出路径。
+  local -a clo=()
+  local r
+  if [ ! -f "$EVAL_COLLECT" ]; then
+    echo "求值输入收集器不存在：$EVAL_COLLECT" >&2
+    return 9
+  fi
+  for r in "$@"; do clo+=(--closure "$r"); done
+  STORE_PREFIX="$STORE_PREFIX" bash "$EVAL_COLLECT" --list-eval-inputs "${clo[@]}"
+}
+
+evaluate_toplevel() {
+  local attr nix_rc
+  attr=$(tr -d '[:space:]' < "$RELEASE_TREE/nixos/deploy-attr.txt" 2>/dev/null || true)
+  [ -n "$attr" ] || attr=loongarch64
+  if [ ! -d "$RELEASE_TREE/nixos" ]; then
+    echo "发布树没有 nixos/ 目录" > "$TMP/nix-eval.err"
+    return 1
+  fi
+  mkdir -p "$TMP/tree"
+  cp -a "$RELEASE_TREE/nixos" "$TMP/tree/nixos" || {
+    echo "无法复制发布树 nixos/ 到临时目录" > "$TMP/nix-eval.err"
+    return 1
+  }
+  if [ -s "$DESKTOP_IDENTITY" ] && [ -f "$TMP/tree/nixos/scripts/apply-local-identity.sh" ]; then
+    if ! bash "$TMP/tree/nixos/scripts/apply-local-identity.sh" "$TMP/tree/nixos" "$DESKTOP_IDENTITY" >/dev/null 2>"$TMP/identity.err"; then
+      echo "套用台式机身份失败：$(head -n 2 "$TMP/identity.err" | tr '\n' ' ')" > "$TMP/nix-eval.err"
+      return 1
+    fi
+  fi
+  if ( cd "$TMP/tree/nixos" && NIX_CONFIG="experimental-features = nix-command flakes" \
+    nix eval --raw ".#nixosConfigurations.${attr}.config.system.build.toplevel.outPath" > "$TMP/toplevel.out" ) 2>"$TMP/nix-eval.err"; then
+    nix_rc=0
+  else
+    nix_rc=$?
+  fi
+  TOPLEVEL=$(tr -d '\r\n' < "$TMP/toplevel.out" 2>/dev/null || true)
+  [ "$nix_rc" -eq 0 ] && [[ "$TOPLEVEL" == "$STORE_PREFIX"/* ]]
+}
+
+check_eval_inputs() { # $1=closure toplevel
+  local top="$1" list_file="$TMP/eval-inputs.list" err_file="$TMP/eval-inputs.err"
+  local -a inputs=()
+  local p h code missing=0 queryerr=0
+  if ! collect_eval_inputs "$top" > "$list_file" 2>"$err_file"; then
+    fail "求值输入收集失败：$(head -n 2 "$err_file" | tr '\n' ' ')"
+    return 1
+  fi
+  mapfile -t inputs < <(sed '/^[[:space:]]*$/d' "$list_file")
+  if [ "${#inputs[@]}" -eq 0 ]; then
+    pass "求值输入：未发现固定输出 inputDrvs（0 条）"
+    return 0
+  fi
+  for p in "${inputs[@]}"; do
+    h=$(hash32 "$p")
+    code=$(curl -sS -L -o /dev/null -m "$TIMEOUT" -w '%{http_code}' "$CACHE_URL/$h.narinfo" 2>/dev/null || true)
+    if [ "$code" = "200" ]; then
+      continue
+    elif [ "$code" = "404" ]; then
+      missing=$((missing + 1))
+      echo "  求值输入缺失：$p（$CACHE_URL/$h.narinfo HTTP 404）"
+    else
+      queryerr=$((queryerr + 1))
+      echo "  求值输入查询失败：$p（HTTP ${code:-无}）"
+    fi
+  done
+  if [ "$queryerr" -gt 0 ]; then
+    fail "求值输入核对：${#inputs[@]} 条，查询失败 $queryerr"
+    QUERY_FAILED=1
+    return 2
+  elif [ "$missing" -gt 0 ]; then
+    fail "求值输入缺失：$missing/${#inputs[@]} 条不在缓存（周更求值会在台式机上尝试构建源码 FOD）"
+    return 1
+  else
+    pass "求值输入在缓存：${#inputs[@]}/${#inputs[@]} 全部 200"
+    return 0
+  fi
+}
+
+# ① 发布树 HEAD 必须等于远端 origin/main（--eval-inputs-only 只查求值输入，不重复做整树/主线检查）。
+if [ "$EVAL_INPUTS_ONLY" = 0 ]; then
+  HEAD=$(git -C "$RELEASE_TREE" rev-parse HEAD 2>/dev/null || true)
+  REMOTE_MAIN=$(timeout 20 git -C "$RELEASE_TREE" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR == 1 { print $1 }' || true)
+  if [ -n "$HEAD" ] && [ -n "$REMOTE_MAIN" ] && [ "$HEAD" = "$REMOTE_MAIN" ]; then
+    pass "发布树 HEAD == 远端 main（$HEAD）"
+  else
+    fail "发布树 HEAD 未对齐：HEAD=${HEAD:-读不到} origin/main=${REMOTE_MAIN:-读不到}"
+  fi
 fi
 
 # 缓存预检：不可达要停在退出码 2，不能把网络问题误报成缺产物。
@@ -106,6 +198,24 @@ if [ "$CURL_RC" -ne 0 ] || [ "$CACHE_CODE" != "200" ]; then
   summary 2
 fi
 pass "缓存可达：$CACHE_URL/nix-cache-info → 200"
+
+# --eval-inputs-only：只检查闭包的固定输出求值输入，供周更预检复用；跳过主线/全闭包例行检查。
+if [ "$EVAL_INPUTS_ONLY" = 1 ]; then
+  if [ -z "$TOPLEVEL" ]; then
+    if evaluate_toplevel; then
+      pass "台式机闭包 toplevel：$TOPLEVEL"
+    else
+      fail "台式机闭包求值失败：$(head -n 2 "$TMP/nix-eval.err" | tr '\n' ' ')"
+      summary 1
+    fi
+  else
+    pass "求值输入检查闭包：$TOPLEVEL"
+  fi
+  check_eval_inputs "$TOPLEVEL"; eval_rc=$?
+  if [ "$eval_rc" = 2 ]; then summary 2; fi
+  if [ "$eval_rc" != 0 ]; then summary 1; fi
+  summary 0
+fi
 
 # ② 求值台式机系统闭包；③ 展开全闭包。
 if [ -n "$PATHS_FILE" ]; then
@@ -118,31 +228,10 @@ elif [ -n "$TOPLEVEL" ]; then
 else
   ATTR=$(tr -d '[:space:]' < "$RELEASE_TREE/nixos/deploy-attr.txt" 2>/dev/null || true)
   [ -n "$ATTR" ] || ATTR=loongarch64
-  NIX_ERR="$TMP/nix-eval.err"
-  if [ -d "$RELEASE_TREE/nixos" ]; then
-    # 只读求值：复制 nixos/ 到临时目录，在副本上套台式机身份后求值，绝不改发布树。
-    mkdir -p "$TMP/tree"
-    cp -a "$RELEASE_TREE/nixos" "$TMP/tree/nixos" || { fail "无法复制发布树 nixos/ 到临时目录"; summary 1; }
-    if [ -s "$DESKTOP_IDENTITY" ] && [ -f "$TMP/tree/nixos/scripts/apply-local-identity.sh" ]; then
-      if ! bash "$TMP/tree/nixos/scripts/apply-local-identity.sh" "$TMP/tree/nixos" "$DESKTOP_IDENTITY" >/dev/null 2>"$TMP/identity.err"; then
-        fail "套用台式机身份失败：$(head -n 2 "$TMP/identity.err" | tr '\n' ' ')"
-      fi
-    fi
-    if [ "$CHECK_FAILED" = 0 ] && ( cd "$TMP/tree/nixos" && NIX_CONFIG="experimental-features = nix-command flakes" \
-      nix eval --raw ".#nixosConfigurations.${ATTR}.config.system.build.toplevel.outPath" > "$TMP/toplevel.out" ) 2>"$NIX_ERR"; then
-      NIX_RC=0
-    else
-      NIX_RC=$?
-    fi
-    TOPLEVEL=$(tr -d '\r\n' < "$TMP/toplevel.out" 2>/dev/null || true)
-  else
-    NIX_RC=1
-    echo "发布树没有 nixos/ 目录" > "$NIX_ERR"
-  fi
-  if [ "${NIX_RC:-1}" -eq 0 ] && [[ "$TOPLEVEL" == /nix/store/* ]]; then
+  if evaluate_toplevel; then
     pass "台式机闭包 toplevel（$ATTR）：$TOPLEVEL"
   else
-    fail "台式机闭包求值失败（$ATTR）：$(head -n 2 "$NIX_ERR" | tr '\n' ' ')"
+    fail "台式机闭包求值失败（$ATTR）：$(head -n 2 "$TMP/nix-eval.err" | tr '\n' ' ')"
     TOPLEVEL=""
   fi
   if [ -n "$TOPLEVEL" ]; then
@@ -151,11 +240,6 @@ else
     STORE_PATHS=()
   fi
 fi
-
-# 只按 32 位 store 哈希拼 narinfo URL：先去掉 /nix/store/ 前缀，再取前 32 位。
-hash32() {
-  printf '%s\n' "$1" | sed 's#^/nix/store/##' | cut -c1-32
-}
 
 if [ -n "$TOPLEVEL" ] && [ "${#STORE_PATHS[@]}" -gt 0 ]; then
   TOP_HASH=$(hash32 "$TOPLEVEL")
@@ -179,7 +263,7 @@ mkdir -p "$RESULTS"
 
 check_one() {
   local p="$1" hash url code rc status base
-  hash=$(printf '%s\n' "$p" | sed 's#^/nix/store/##' | cut -c1-32)
+  hash=$(hash32 "$p")
   url="${CACHE_URL%/}/$hash.narinfo"
   code=$(curl -sS -L -o /dev/null -m "$TIMEOUT" -w '%{http_code}' "$url" 2>/dev/null)
   rc=$?
@@ -194,7 +278,8 @@ check_one() {
   printf '%s\t%s\t%s\t%s\n' "$status" "$p" "${code:-000}" "$url" > "$RESULTS/$base.result"
 }
 export -f check_one
-export CACHE_URL RESULTS TIMEOUT
+export -f hash32
+export CACHE_URL RESULTS TIMEOUT STORE_PREFIX
 
 printf '%s\n' "${STORE_PATHS[@]}" | xargs -r -P "$JOBS" -n 1 bash -c 'check_one "$1"' _
 
@@ -230,6 +315,10 @@ if [ "$missing" -gt 0 ]; then
 fi
 
 pass "全闭包核对：$ok/$TOTAL 全部 200"
+
+if [ -n "$TOPLEVEL" ]; then
+  check_eval_inputs "$TOPLEVEL" || true
+fi
 
 if [ -n "$DESKTOP_HOST" ]; then
   ssh_read() {

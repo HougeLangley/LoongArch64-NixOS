@@ -8,7 +8,8 @@
 # 本脚本只管仓库/专项卡构建出的自定义产物。
 #
 # 用法：
-#   publish-artifact.sh [--cache stable|unstable|both] [--bw KBPS] [--dry-run] [--no-verify] PATH...
+#   publish-artifact.sh [--cache stable|unstable|both] [--bw KBPS] [--dry-run] [--no-verify]
+#                       [--eval-inputs-only] [--closure PATH]... PATH...
 #   publish-artifact.sh --cache both --paths-file /root/paths.txt
 #
 # 参数：
@@ -17,6 +18,9 @@
 #   --bw           rsync 限速 KB/s（默认 450；VPS 入站带宽实测 ~0.4–0.5 MB/s，docs/13 §13.4）
 #   --paths-file   从文件读路径清单（一行一个 store 路径，# 开头为注释）
 #   --dry-run      只做校验并打印执行计划，不签名、不同步、**不记台账**（测试/演练用）
+#   --eval-inputs-only  只发布闭包内派生的固定输出输入（求值输入）到稳定缓存并校验
+#   --list-eval-inputs  只列出求值输入路径（供 publish.sh 接进 nix copy），不签名/不同步
+#   --closure PATH 指定求值输入收集的闭包 toplevel（可重复；不传时用位置参数路径）
 #   --no-verify    跳过发布后的公网 narinfo 验证（离线演练用）
 #   --keep-until   YYYY-MM-DD 或 never（默认 never=长期保留；给临时性产物一个到期日，
 #                  到期后才会被保留演练列为「可议回收」——不开启手工产物删除）
@@ -53,10 +57,13 @@ BW=450
 TARGET=both
 DO_VERIFY=1
 DRY_RUN=0
+EVAL_INPUTS_ONLY=0
+LIST_EVAL_INPUTS=0
 PATHS_FILE=""
 KEEP_UNTIL=never
 VERSION_OVERRIDE=""
 MANUAL_LEDGER=${MANUAL_LEDGER:-${UNSTABLE_BASE:-/srv/unstable-build}/manual.jsonl}
+declare -a CLOSURE_ROOTS=()
 
 # 拒绝名单（docs/13「公网缓存不得包含带个人凭证的产物」一节）：分发服务器的两套公网缓存不得包含
 # 带个人凭证的产物。名单里的 store 路径一律拒绝发布；按路径的 32 位哈希比对（narinfo 文件名就是它）。
@@ -69,6 +76,111 @@ PUBLISH_DENY=(
 )
 
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
+
+# 收集闭包内派生的 inputDrvs 中固定输出（outputHash 类）派生的已实现输出。
+# 保守口径：收集闭包内派生直接 inputDrvs 里的固定输出输入（运行时闭包已有的也保留去重）。
+collect_eval_inputs() {
+  python3 - "$STORE_PREFIX" "$@" <<'PY'
+import json, os, subprocess, sys
+
+store = sys.argv[1].rstrip("/")
+roots = sys.argv[2:]
+
+def run(args):
+    try:
+        p = subprocess.run(args, text=True, capture_output=True)
+    except FileNotFoundError:
+        return None
+    if p.returncode != 0:
+        return None
+    return p.stdout
+
+def full(p):
+    if not isinstance(p, str):
+        return p
+    return p if p.startswith(store + "/") else store + "/" + p
+
+if not roots:
+    sys.exit(0)
+paths = set()
+for root in roots:
+    out = run(["nix-store", "-qR", root])
+    if out is None:
+        continue
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith(store + "/") and not line.endswith(".drv"):
+            paths.add(line)
+
+drvs = set()
+plist = sorted(paths)
+for i in range(0, len(plist), 100):
+    out = run(["nix-store", "-q", "--deriver", *plist[i:i + 100]])
+    if out is None:
+        continue
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith(store + "/") and line.endswith(".drv"):
+            drvs.add(line)
+
+def show(ds):
+    result = {}
+    ds = sorted({full(d) for d in ds if os.path.exists(full(d))})
+    for i in range(0, len(ds), 100):
+        out = run(["nix", "derivation", "show", *ds[i:i + 100]])
+        if not out:
+            continue
+        try:
+            data = json.loads(out)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        items = data.get("derivations") if isinstance(data.get("derivations"), dict) else data
+        for k, v in items.items():
+            if not isinstance(v, dict):
+                continue
+            outputs = v.get("outputs") or {}
+            for o in outputs.values():
+                if isinstance(o, dict) and isinstance(o.get("path"), str):
+                    o["path"] = full(o["path"])
+            result[full(k)] = v
+    return result
+
+closure_derivs = show(drvs)
+input_drvs = set()
+for d in closure_derivs.values():
+    if isinstance(d, dict):
+        input_drvs.update(full(k) for k in (d.get("inputDrvs") or {}).keys())
+        input_drvs.update(full(k) for k in ((d.get("inputs") or {}).get("drvs") or {}).keys())
+input_derivs = show(input_drvs)
+found = set()
+for drv, d in input_derivs.items():
+    if not isinstance(d, dict):
+        continue
+    env = d.get("env") or {}
+    outputs = d.get("outputs") or {}
+    fixed = "outputHash" in env or "outputHashAlgo" in env or any(
+        isinstance(o, dict) and ("hash" in o or "hashAlgo" in o) for o in outputs.values()
+    )
+    if not fixed:
+        continue
+    for o in outputs.values():
+        p = o.get("path") if isinstance(o, dict) else o
+        p = full(p)
+        if isinstance(p, str) and p.startswith(store + "/") and not p.endswith(".drv") and os.path.exists(p):
+            found.add(p)
+    # 固定输出派生在新版 Nix 的 JSON 里可能只给 hash、不给 path；用已实现输出查询补齐。
+    out = run(["nix-store", "-q", "--outputs", drv])
+    if out:
+        for line in out.splitlines():
+            p = full(line.strip())
+            if p.startswith(store + "/") and not p.endswith(".drv") and os.path.exists(p):
+                found.add(p)
+for p in sorted(found):
+    print(p)
+PY
+}
 
 # 失败告警钩子：复用统一入口，只用脚本旁 unstable-build/ 里那份（仓库目录运行时必在；
 # 不再找 /srv 下的旧副本；找不到就明确报错并以非零退出，不静默跳过，
@@ -91,6 +203,9 @@ while [[ $# -gt 0 ]]; do
     --bw) BW="${2:-}"; shift 2 ;;
     --paths-file) PATHS_FILE="${2:-}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --eval-inputs-only) EVAL_INPUTS_ONLY=1; shift ;;
+    --list-eval-inputs) LIST_EVAL_INPUTS=1; shift ;;
+    --closure) CLOSURE_ROOTS+=("${2:?--closure 需要 store 路径}"); shift 2 ;;
     --no-verify) DO_VERIFY=0; shift ;;
     --keep-until) KEEP_UNTIL="${2:-}"; shift 2 ;;
     --version) VERSION_OVERRIDE="${2:-}"; shift 2 ;;
@@ -116,7 +231,7 @@ if [ -n "$PATHS_FILE" ]; then
     [ -n "$line" ] && RAW_PATHS+=("$line")
   done < "$PATHS_FILE"
 fi
-[ "${#RAW_PATHS[@]}" -gt 0 ] || { echo "没有要发布的路径（PATH... 或 --paths-file）" >&2; exit 2; }
+[ "${#RAW_PATHS[@]}" -gt 0 ] || [ "${#CLOSURE_ROOTS[@]}" -gt 0 ] || { echo "没有要发布的路径（PATH... 或 --paths-file）" >&2; exit 2; }
 
 declare -a PATHS=()
 declare -A SEEN=()
@@ -143,12 +258,64 @@ for p in "${PATHS[@]}"; do
 done
 [ -z "$deny_hit" ] || { echo "拒绝发布：$deny_hit 在拒绝名单里——带个人凭证的产物不得发布到公网缓存（docs/13）；从发布清单里去掉它" >&2; exit 2; }
 
-log "发布计划：目标=$TARGET 路径数=${#PATHS[@]} bwlimit=${BW}KB/s dry_run=$DRY_RUN"
-for p in "${PATHS[@]}"; do log "  路径: $p"; done
+# 求值输入：闭包内派生的固定输出 inputDrvs（如 IFD 引用的 fetchgit 源码）。
+declare -a EVAL_ROOTS=()
+if [ "${#CLOSURE_ROOTS[@]}" -gt 0 ]; then
+  EVAL_ROOTS=("${CLOSURE_ROOTS[@]}")
+else
+  EVAL_ROOTS=("${PATHS[@]}")
+fi
+declare -a EVAL_INPUTS=()
+if [ "${#EVAL_ROOTS[@]}" -gt 0 ]; then
+  mapfile -t EVAL_INPUTS < <(collect_eval_inputs "${EVAL_ROOTS[@]}" | sed '/^[[:space:]]*$/d')
+fi
 
-# 单条缓存的发布腿：sign_leg <stable|unstable>
+for p in "${EVAL_INPUTS[@]}"; do
+  h=$(basename "$p"); h=${h:0:32}
+  for d in "${PUBLISH_DENY[@]}"; do
+    [ "$h" = "$(basename "$d" | cut -c1-32)" ] && {
+      echo "拒绝发布：求值输入 $p 在拒绝名单里——带个人凭证的产物不得发布到公网缓存（docs/13）" >&2
+      exit 2
+    }
+  done
+done
+
+if [ "$LIST_EVAL_INPUTS" = 1 ]; then
+  [ "${#EVAL_INPUTS[@]}" -gt 0 ] && printf '%s\n' "${EVAL_INPUTS[@]}"
+  exit 0
+fi
+
+declare -a RUNTIME_PATHS=("${PATHS[@]}")
+declare -a STABLE_PATHS=()
+declare -a UNSTABLE_PATHS=("${PATHS[@]}")
+if [ "$EVAL_INPUTS_ONLY" = 1 ]; then
+  if [ "${#EVAL_INPUTS[@]}" -eq 0 ]; then
+    log "没有需要单独发布的求值输入（固定输出 inputDrvs）"
+    exit 0
+  fi
+  if [ "$TARGET" = unstable ]; then
+    log "提示：--eval-inputs-only 只写稳定缓存（求值输入属于稳定侧），忽略 unstable 目标"
+  fi
+  TARGET=stable
+  RUNTIME_PATHS=()
+  PATHS=("${EVAL_INPUTS[@]}")
+  STABLE_PATHS=("${EVAL_INPUTS[@]}")
+else
+  STABLE_PATHS=("${PATHS[@]}" "${EVAL_INPUTS[@]}")
+fi
+if [ "$EVAL_INPUTS_ONLY" = 0 ] && [ "${#PATHS[@]}" -eq 0 ]; then
+  echo "没有要发布的运行时路径（PATH... 或 --paths-file）" >&2; exit 2
+fi
+
+log "发布计划：目标=$TARGET 运行时路径数=${#RUNTIME_PATHS[@]} 求值输入数=${#EVAL_INPUTS[@]} bwlimit=${BW}KB/s dry_run=$DRY_RUN"
+for p in "${PATHS[@]}"; do log "  路径: $p"; done
+for p in "${EVAL_INPUTS[@]}"; do log "  求值输入: $p"; done
+
+# 单条缓存的发布腿：sign_leg <stable|unstable> <路径...>
 sign_leg() {
   local leg="$1"
+  shift
+  local -a copy_paths=("$@")
   local cache key keyname vpsdir url
   case "$leg" in
     stable)   cache="$STABLE_CACHE";   key="$STABLE_KEY";   keyname="$STABLE_KEYNAME";   vpsdir="$STABLE_VPS_DIR";   url="$STABLE_URL" ;;
@@ -161,12 +328,12 @@ sign_leg() {
     [ -f "$cache/nix-cache-info" ] || { log "[$leg] 缓存目录缺 nix-cache-info：$cache"; return 12; }
   fi
 
-  log "[$leg] ① 签名写入 $cache（key=$keyname，完整闭包）"
+  log "[$leg] ① 签名写入 $cache（key=$keyname，${#copy_paths[@]} 个路径：运行时+求值输入）"
   if [ "$DRY_RUN" = "0" ]; then
-    nix copy --to "file://$cache?compression=zstd&compression-level=5&secret-key=$key" "${PATHS[@]}"
+    nix copy --to "file://$cache?compression=zstd&compression-level=5&secret-key=$key" "${copy_paths[@]}"
     find "$cache" ! -perm -o=r -exec chmod a+r {} +
   else
-    log "[$leg]   (dry-run) nix copy --to file://$cache?…&secret-key=$key ${PATHS[*]}"
+    log "[$leg]   (dry-run) nix copy --to file://$cache?…&secret-key=$key ${copy_paths[*]}"
   fi
 
   # 配额闸门：unstable 20 GiB（签名后、同步前检查，超限拒绝发布）
@@ -195,7 +362,7 @@ sign_leg() {
   # ③ 公网验证：每个顶层路径的 narinfo 必须 HTTP 200 且带本缓存密钥的签名行
   if [ "$DO_VERIFY" = "1" ]; then
     local h rc body
-    for p in "${PATHS[@]}"; do
+    for p in "${copy_paths[@]}"; do
       h=$(basename "$p" | cut -d- -f1)
       if [ "$DRY_RUN" = "1" ]; then
         log "[$leg]   (dry-run) curl $url/$h.narinfo 期望 200 + Sig: $keyname"
@@ -218,10 +385,10 @@ sign_leg() {
 
 rc=0
 case "$TARGET" in
-  stable)   sign_leg stable   || rc=$? ;;
-  unstable) sign_leg unstable || rc=$? ;;
-  both)     sign_leg stable   || rc=$?
-            if [ "$rc" = "0" ]; then sign_leg unstable || rc=$?; else log "stable 腿失败（rc=$rc），跳过 unstable 腿"; fi ;;
+  stable)   sign_leg stable "${STABLE_PATHS[@]}" || rc=$? ;;
+  unstable) sign_leg unstable "${UNSTABLE_PATHS[@]}" || rc=$? ;;
+  both)     sign_leg stable "${STABLE_PATHS[@]}" || rc=$?
+            if [ "$rc" = "0" ]; then sign_leg unstable "${UNSTABLE_PATHS[@]}" || rc=$?; else log "stable 腿失败（rc=$rc），跳过 unstable 腿"; fi ;;
 esac
 
 if [ "$rc" != "0" ]; then

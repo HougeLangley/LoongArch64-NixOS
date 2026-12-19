@@ -16,6 +16,8 @@ mkdir -p "$T/src/nixos" "$T/bin" "$T/base"
 printf 'loongarch64\n' > "$T/src/nixos/deploy-attr.txt"
 printf 'x\n' > "$T/identity.json"
 printf '0\n' > "$T/closure-rc"
+printf '0\n' > "$T/eval-rc"
+printf '' > "$T/eval-out"
 cat > "$T/closure.sh" <<'CSH'
 #!/usr/bin/env bash
 echo "closure-called $*" >> "$T/closure-calls"
@@ -31,10 +33,18 @@ cat > "$T/notify.sh" <<'NSH'
 printf '%s\n' "$*" >> "$T/notify-calls"
 NSH
 chmod +x "$T/closure.sh" "$T/bin/systemctl" "$T/notify.sh"
+cat > "$T/eval.sh" <<'ESH'
+#!/usr/bin/env bash
+echo "eval-called $*" >> "$T/eval-calls"
+cat "$T/eval-out" 2>/dev/null
+exit "$(cat "$T/eval-rc" 2>/dev/null || echo 0)"
+ESH
+chmod +x "$T/eval.sh"
 
 run_check() {
   PATH="$T/bin:$PATH" T="$T" UNSTABLE_BASE="$T/base" UNSTABLE_WEEKLY_SRC="$T/src" \
   UNSTABLE_WEEKLY_IDENTITY="$T/identity.json" UNSTABLE_WEEKLY_CLOSURE_CHECK="$T/closure.sh" \
+  UNSTABLE_WEEKLY_EVAL_CHECK="$T/eval.sh" \
   UNSTABLE_WEEKLY_ATTR_FILE="${ATTR_FILE:-$T/src/nixos/deploy-attr.txt}" \
   UNSTABLE_NOTIFY="$T/notify.sh" UNSTABLE_WEEKLY_READY_LOG="$T/ready.log" \
   UNSTABLE_PUBLISH_UNIT="loongarch64nix-publish.service" \
@@ -42,7 +52,7 @@ run_check() {
 }
 
 echo "== W1 就绪 → 不告警 =="
-: > "$T/notify-calls"; : > "$T/closure-calls"; printf '0\n' > "$T/closure-rc"; printf '' > "$T/closure-out"
+: > "$T/notify-calls"; : > "$T/closure-calls"; : > "$T/eval-calls"; printf '0\n' > "$T/closure-rc"; printf '' > "$T/closure-out"; printf '0\n' > "$T/eval-rc"; printf '' > "$T/eval-out"
 out="$(run_check)"; rc=$?
 [ "$rc" = "0" ] && ok "W1 退出 0" || bad "W1 退出码 $rc"
 has "$out" "台式机周更就绪" "W1 输出就绪"
@@ -90,6 +100,20 @@ echo "== W7 模块接线（周六 20:00、不补跑） =="
 has "$(cat "$MODULE")" "loongarch64nix-weekly-readiness" "W7 模块含就绪巡检单元"
 has "$(cat "$MODULE")" "Sat *-*-* 20:00:00" "W7 周六 20:00 触发"
 has "$(cat "$MODULE")" "Persistent = false" "W7 不补跑"
+
+echo "== W8 运行时闭包齐全但求值输入缺失 → 未就绪；补发后 PASS =="
+: > "$T/notify-calls"; : > "$T/eval-calls"; printf '0\n' > "$T/closure-rc"; printf '' > "$T/closure-out"
+printf '1\n' > "$T/eval-rc"; printf 'FAIL  求值输入缺失：1/2 条不在缓存\n' > "$T/eval-out"
+out="$(run_check)"; rc=$?
+[ "$rc" = "1" ] && ok "W8a 求值输入缺失 → 退出 1" || bad "W8a 退出码 $rc"
+grep -q "求值输入不完整" "$T/notify-calls" && ok "W8a 告警写明求值输入不完整" || bad "W8a 告警文案不对（$(cat "$T/notify-calls")）"
+grep -q -- "--eval-inputs-only" "$T/eval-calls" && ok "W8a 调用 readiness-check --eval-inputs-only" || bad "W8a 未调用求值输入检查"
+printf '0\n' > "$T/eval-rc"; printf 'PASS  求值输入在缓存：2/2 全部 200\n' > "$T/eval-out"
+: > "$T/notify-calls"
+out="$(run_check)"; rc=$?
+[ "$rc" = "0" ] && ok "W8b 补发后求值输入可取 → 退出 0" || bad "W8b 退出码 $rc"
+[ -s "$T/notify-calls" ] && bad "W8b 就绪不应告警" || ok "W8b 没有告警"
+has "$out" "求值输入可取" "W8b 输出写明求值输入可取"
 
 echo
 echo "通过 $pass 项，失败 $fail 项"

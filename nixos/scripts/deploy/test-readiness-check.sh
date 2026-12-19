@@ -25,11 +25,22 @@ mkdir -p "$T/bin" "$T/http/cache"
 cat > "$T/bin/nix" <<'SH'
 #!/bin/sh
 echo "nix $*" >> "${NIX_LOG:-/dev/null}"
+if [ "${FIXTURE_EVAL:-0}" = 1 ] && [ "$1" = "derivation" ] && [ "$2" = "show" ]; then
+  cat "$FIXTURE_EVAL_JSON"
+  exit 0
+fi
 exit 99
 SH
 cat > "$T/bin/nix-store" <<'SH'
 #!/bin/sh
 echo "nix-store $*" >> "${NIX_LOG:-/dev/null}"
+if [ "${FIXTURE_EVAL:-0}" = 1 ]; then
+  case "$*" in
+    *"-qR"*) echo "$FIXTURE_EVAL_RUNTIME"; exit 0 ;;
+    *"--deriver"*) echo "$FIXTURE_EVAL_DRV"; exit 0 ;;
+    *"--outputs"*) echo "$FIXTURE_EVAL_FOD"; exit 0 ;;
+  esac
+fi
 exit 99
 SH
 chmod +x "$T/bin/nix" "$T/bin/nix-store"
@@ -174,6 +185,49 @@ if [ $rc -eq 1 ] \
    && printf '%s' "$out" | grep -q '总结：未通过'; then
   ok "T4c 系统级 mimeapps 指向 Chromium：判失败（退出 1）"
 else bad "T4c rc=$rc out=$(printf '%s' "$out" | grep -E '浏览器|总结' | tr '\n' '|')"; fi
+
+echo "== T5 求值输入缺失 → FAIL；补发后 PASS =="
+H4=dddddddddddddddddddddddddddddddd
+mkdir -p "$T/fake-store/$H4-source"
+: > "$T/fake-store/$H1-top.drv"; : > "$T/fake-store/$H2-fod.drv"
+printf '{"%s/%s-top.drv":{"env":{},"outputs":{},"inputDrvs":{"%s/%s-fod.drv":{"outputs":["out"]}}},"%s/%s-fod.drv":{"env":{"outputHash":"sha256-fixture"},"outputs":{"out":{"path":"%s/%s-source"}}}}\n' \
+  "$T/fake-store" "$H1" "$T/fake-store" "$H2" "$T/fake-store" "$H3" "$T/fake-store" "$H4" > "$T/eval.json"
+EVAL_TOP="$T/fake-store/$H1-top"
+EVAL_ENV="PATH=$T/bin:$PATH FIXTURE_EVAL=1 FIXTURE_EVAL_TOP=$EVAL_TOP \
+FIXTURE_EVAL_RUNTIME=$T/fake-store/$H2-alpha FIXTURE_EVAL_DRV=$T/fake-store/$H1-top.drv \
+FIXTURE_EVAL_FOD=$T/fake-store/$H4-source FIXTURE_EVAL_JSON=$T/eval.json \
+READINESS_STORE_PREFIX=$T/fake-store NIX_LOG=$NIX_LOG"
+rm -f "$T/http/cache/$H4.narinfo"
+out=$(env $EVAL_ENV bash "$SCRIPT" --release-tree "$REPO" --eval-inputs-only --toplevel "$EVAL_TOP" 2>&1); rc=$?
+if [ $rc -eq 1 ] \
+   && printf '%s' "$out" | grep -q '求值输入缺失' \
+   && printf '%s' "$out" | grep -q "$T/fake-store/$H4-source" \
+   && printf '%s' "$out" | grep -q '总结：未通过'; then
+  ok "T5a 运行时闭包齐全但求值输入缺失：求值输入检查 FAIL 并列出路径"
+else bad "T5a rc=$rc out=$(printf '%s' "$out" | grep -E '求值输入|总结' | tr '\n' '|')"; fi
+printf 'StorePath: %s/%s-source\n' "$T/fake-store" "$H4" > "$T/http/cache/$H4.narinfo"
+out=$(env $EVAL_ENV bash "$SCRIPT" --release-tree "$REPO" --eval-inputs-only --toplevel "$EVAL_TOP" 2>&1); rc=$?
+if [ $rc -eq 0 ] \
+   && printf '%s' "$out" | grep -q '求值输入在缓存：1/1 全部 200' \
+   && printf '%s' "$out" | grep -q '总结：全部通过'; then
+  ok "T5b 补发求值输入后：求值输入检查 PASS"
+else bad "T5b rc=$rc out=$(printf '%s' "$out" | grep -E '求值输入|总结' | tr '\n' '|')"; fi
+
+rm -f "$T/http/cache/$H4.narinfo"
+out=$(env $EVAL_ENV bash "$SCRIPT" --release-tree "$REPO" --toplevel "$EVAL_TOP" --jobs 4 2>&1); rc=$?
+if [ $rc -eq 1 ] \
+   && printf '%s' "$out" | grep -q '全闭包核对：1/1 全部 200' \
+   && printf '%s' "$out" | grep -q '求值输入缺失' \
+   && printf '%s' "$out" | grep -q '总结：未通过'; then
+  ok "T5c 正常巡检：运行时闭包齐全（1/1 200），但求值输入缺失 → FAIL"
+else bad "T5c rc=$rc out=$(printf '%s' "$out" | grep -E '全闭包|求值输入|总结' | tr '\n' '|')"; fi
+printf 'StorePath: %s/%s-source\n' "$T/fake-store" "$H4" > "$T/http/cache/$H4.narinfo"
+out=$(env $EVAL_ENV bash "$SCRIPT" --release-tree "$REPO" --toplevel "$EVAL_TOP" --jobs 4 2>&1); rc=$?
+if [ $rc -eq 0 ] \
+   && printf '%s' "$out" | grep -q '求值输入在缓存：1/1 全部 200' \
+   && printf '%s' "$out" | grep -q '总结：全部通过'; then
+  ok "T5d 补发求值输入后：正常巡检 PASS"
+else bad "T5d rc=$rc out=$(printf '%s' "$out" | grep -E '求值输入|总结' | tr '\n' '|')"; fi
 
 echo
 echo "通过 $PASS 项，失败 $FAIL 项"
